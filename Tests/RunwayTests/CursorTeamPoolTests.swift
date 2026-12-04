@@ -199,6 +199,24 @@ final class CursorTeamPoolTests: XCTestCase {
         XCTAssertEqual(limit, 500, accuracy: 0.0001)
     }
 
+    func testExplicitZeroPersonalCapDoesNotFallBackToTeamPool() throws {
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": [
+                    "limitType": "team",
+                    "individualLimit": 0,
+                    "individualUsed": 0,
+                    "pooledLimit": 50_000,
+                    "pooledUsed": 12_000
+                ]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        XCTAssertNil(mapped.lines.first(where: { $0.label == "On-demand" }))
+    }
+
     private func map(_ plan: [String: Any]) throws -> CursorMappedUsage {
         try CursorUsageMapper.mapUsage(
             usage: [
