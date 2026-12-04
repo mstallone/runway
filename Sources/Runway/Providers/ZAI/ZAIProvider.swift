@@ -62,6 +62,9 @@ final class ZAIProvider: ProviderRuntime {
             // A valid key whose account has no GLM Coding Plan gets a 2xx with `success:false`. Surface
             // that as a clear provider warning (the header's amber notice) rather than three blank "No
             // data" meters that don't explain why nothing's there.
+            if ZAIUsageMapper.isUnauthorized(body) {
+                return ProviderSnapshot.error(provider: provider, error: ZAIAuthError.invalidKey)
+            }
             if ZAIUsageMapper.isNoCodingPlan(body) {
                 return ProviderSnapshot.error(provider: provider, error: ZAIUsageError.noCodingPlan)
             }
