@@ -142,6 +142,36 @@ final class ReleaseAppcastBootstrapTests: XCTestCase {
         XCTAssertTrue(empty.stderr.contains("section is empty"), empty.stderr)
     }
 
+    func testReleaseNotesMatchesHeadingExactlyWithoutPrefixCollision() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let changelog = """
+        # Changelog
+
+        ## v0.9.10
+
+        ### Bug Fixes
+        - Ten
+
+        ## v0.9.1
+
+        ### Bug Fixes
+        - One
+        """
+        try changelog.write(to: dir.appendingPathComponent("CHANGELOG.md"), atomically: true, encoding: .utf8)
+
+        let out = dir.appendingPathComponent("Runway-0.9.1.md")
+        let exact = try runReleaseNotes(heading: "v0.9.1", out: out, in: dir)
+        XCTAssertEqual(exact.status, 0, exact.stderr)
+        let extracted = try String(contentsOf: out, encoding: .utf8)
+        XCTAssertTrue(extracted.contains("- One"))
+        XCTAssertFalse(extracted.contains("- Ten"))
+
+        let prefixOnly = try runReleaseNotes(heading: "v0.9", out: dir.appendingPathComponent("prefix.md"), in: dir)
+        XCTAssertEqual(prefixOnly.status, 1, prefixOnly.stderr)
+        XCTAssertTrue(prefixOnly.stderr.contains("has no \"## v0.9\" section"), prefixOnly.stderr)
+    }
+
     private func makeTempDir() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

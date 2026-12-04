@@ -1,6 +1,6 @@
 # Releasing
 
-Releases are automated. When you push a stable tag such as `v0.7.1` on `main`, the pipeline extracts the `## v<version>` section of `CHANGELOG.md` (the categorized summary above `---`), embeds it into `appcast.xml` as Sparkle's update notes (failing before building if the section is missing or empty), and then tests, builds, signs, notarizes, and publishes the new version with its SHA-256 checksum. Prerelease suffixes are rejected. The macOS pipeline is [.github/workflows/release.yml](../.github/workflows/release.yml), which calls the [iOS TestFlight pipeline](../.github/workflows/release-ios.yml) in parallel. The step-by-step is in the `release-swift` skill.
+Releases are automated. When you push a stable tag such as `v0.7.1` on `main`, the pipeline first extracts the `## v<version>` section of `CHANGELOG.md` (the categorized summary above `---`), failing before the build if it is missing or empty. It then tests, builds, signs, notarizes, and publishes the new version with its SHA-256 checksum, and embeds those notes into `appcast.xml` as Sparkle's update notes. Prerelease suffixes are rejected. The macOS pipeline is [.github/workflows/release.yml](../.github/workflows/release.yml), which calls the [iOS TestFlight pipeline](../.github/workflows/release-ios.yml) in parallel. The step-by-step is in the `release-swift` skill.
 
 Release tags are owner-managed. See [CONTRIBUTING.md](../CONTRIBUTING.md). Everything below is one-time setup for the maintainer's fork, not something contributors need.
 

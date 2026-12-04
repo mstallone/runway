@@ -99,13 +99,16 @@ jobs:
           done
 
       # Runs before the build so a release without CHANGELOG.md notes stops before anything is published.
+      # Take the helper from main (like stamp_website_version.sh below) so re-dispatching an older tag
+      # whose tree predates script/release_notes.sh still works against that tag's CHANGELOG.md.
       - name: Extract release notes
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p feed
-          "$GITHUB_WORKSPACE/script/release_notes.sh" "v$VERSION" "feed/Runway-$VERSION.md"
+          git fetch --depth 1 origin main
+          git show FETCH_HEAD:script/release_notes.sh | bash -s -- "v$VERSION" "feed/Runway-$VERSION.md"
 
       - name: Run tests
         run: swift test
