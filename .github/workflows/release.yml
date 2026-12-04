@@ -98,6 +98,20 @@ jobs:
             fi
           done
 
+      # Runs before the build so a release without CHANGELOG.md notes stops before anything is published.
+      # Take the helper from main (like stamp_website_version.sh below) so re-dispatching an older tag
+      # whose tree predates script/release_notes.sh still works against that tag's CHANGELOG.md.
+      # Never pass `--depth` here: this runs before `script/release.sh` computes `CFBundleVersion`
+      # from `git rev-list --count HEAD`, and a shallow fetch would write `.git/shallow` at HEAD.
+      - name: Extract release notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p feed
+          git fetch origin main
+          git show FETCH_HEAD:script/release_notes.sh | bash -s -- "v$VERSION" "feed/Runway-$VERSION.md"
+
       - name: Run tests
         run: swift test
 
@@ -251,15 +265,19 @@ jobs:
             --ed-key-file - \
             --download-url-prefix "$DOWNLOAD_PREFIX" \
             --maximum-versions 0 \
+            --embed-release-notes \
             feed
           "$GITHUB_WORKSPACE/script/normalize_appcast_title.sh" feed/appcast.xml Runway
 
           # Fail loudly if the merge went wrong. The new DMG's enclosure must exist AND carry an EdDSA
           # signature on the same line (generate_appcast silently omits it if SUPublicEDKey doesn't match
-          # the signing key), and the item count must not shrink.
+          # the signing key), the embedded release notes must be non-empty, and the item count must not shrink.
           after=$(grep -c "<item>" feed/appcast.xml || true)
           grep -Eq "$DMG\"[^>]*sparkle:edSignature" feed/appcast.xml \
             || { echo "New item for $DMG is missing or unsigned (SUPublicEDKey/private-key mismatch?)." >&2; exit 1; }
+          xmllint --xpath "string(//item[enclosure[contains(@url, '/$DMG')]]/description)" feed/appcast.xml \
+            | grep -q '[^[:space:]]' \
+            || { echo "New item for $DMG has no release notes in <description>." >&2; exit 1; }
           [ "$after" -ge "$before" ] || { echo "Appcast item count dropped ($before -> $after) — aborting." >&2; exit 1; }
           echo "Appcast OK: $before -> $after items."
 

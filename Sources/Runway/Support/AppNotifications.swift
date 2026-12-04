@@ -52,13 +52,29 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         return ensureAuthorization()
     }
 
-    /// Open System Settings → Notifications so the user can re-enable alerts for Runway after a
-    /// macOS-level denial (the app can't re-prompt once the system has cached a decision). No-op under
+    /// Build the System Settings URL for Runway's own Notifications page when running as a bundled
+    /// app (`?id=<bundleIdentifier>`), falling back to the top-level Notifications pane for an
+    /// unbundled dev binary.
+    static func systemNotificationsSettingsURL(
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) -> URL? {
+        var components = URLComponents()
+        components.scheme = "x-apple.systempreferences"
+        components.path = "com.apple.Notifications-Settings.extension"
+        if let bundleIdentifier {
+            components.queryItems = [URLQueryItem(name: "id", value: bundleIdentifier)]
+        }
+        return components.url
+    }
+
+    /// Open System Settings → Notifications → Runway so the user can re-enable alerts or switch to
+    /// Alerts style in one click (the app can't re-prompt once macOS caches a denial). No-op under
     /// tests.
     func openSystemNotificationsSettings() {
         guard !Self.isRunningUnderTests else { return }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-            NSWorkspace.shared.open(url)
+        guard let url = Self.systemNotificationsSettingsURL(), NSWorkspace.shared.open(url) else {
+            AppLog.error(.notifications, "failed to open System Settings Notifications pane")
+            return
         }
     }
 
