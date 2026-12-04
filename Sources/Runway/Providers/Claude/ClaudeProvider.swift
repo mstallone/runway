@@ -32,7 +32,7 @@ final class ClaudeProvider: ProviderRuntime {
 
     /// Last-good live usage, the rate-limit cooldown, and the launch-cached limits that stand in
     /// for last-good usage on a relaunch's first 429.
-    private var liveUsageCache = ClaudeLiveUsageCache()
+    var liveUsageCache = ClaudeLiveUsageCache()
     /// The account the state file named for the login behind the snapshot this refresh returns
     /// (its limits, or just its plan badge), so the cache entry is stamped with that account. `nil`
     /// when the pass read none for that login: no login, or one the state file does not describe.
@@ -447,8 +447,17 @@ final class ClaudeProvider: ProviderRuntime {
             )
         }
 
-        var mapped = try ClaudeUsageMapper.mapUsageResponse(response, credentials: state.displayOAuth, now: now())
-        mapped.limitsFetchedAt = now()
+        let currentTime = now()
+        var mapped = try ClaudeUsageMapper.mapUsageResponse(response, credentials: state.displayOAuth, now: currentTime)
+        if let resetGrants = await resolveResetGrantsLine(
+            accessToken: state.oauth.accessToken ?? "",
+            usageURL: usageURL,
+            now: currentTime
+        ) {
+            mapped.lines.removeAll { $0.label == ClaudeUsageMapper.resetGrantsLabel }
+            mapped.lines.append(resetGrants)
+        }
+        mapped.limitsFetchedAt = currentTime
         mapped.limitsIdentityKey = state.stateFileIdentityKey
         liveUsageCache.recordLiveUsage(mapped)
         return mapped

@@ -1016,7 +1016,8 @@ final class ClaudeProviderTests: XCTestCase {
         XCTAssertEqual(values(snapshot.lines, "Today"),
                        [MetricValue(number: 0.25, kind: .dollars, estimated: true),
                         MetricValue(number: 150, kind: .count, label: "tokens")])
-        XCTAssertTrue(httpClient.requests.contains { $0.url.absoluteString == "https://api.anthropic.com/api/oauth/usage?cedar_ember=1" })
+        XCTAssertTrue(httpClient.requests.contains { $0.url.absoluteString == "https://api.anthropic.com/api/oauth/usage" })
+        XCTAssertTrue(httpClient.requests.contains { $0.url.absoluteString == "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1" })
     }
 
     func testInferenceOnlyScopeSurfacesReloginWarningAndSkipsUsageCallButKeepsSpendTiles() async throws {
@@ -1248,8 +1249,8 @@ final class ClaudeProviderTests: XCTestCase {
         let clock = TestClock(t0)
         let usageCalls = CallCounter()
         let httpClient = RoutingHTTPClient { request in
-            guard request.url.path.hasSuffix("/api/oauth/usage") else {
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data())
+            guard request.url.path.hasSuffix("/api/oauth/usage"), request.url.query == nil else {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
             }
             if usageCalls.next() == 1 {
                 return HTTPResponse(
@@ -1299,7 +1300,7 @@ final class ClaudeProviderTests: XCTestCase {
         XCTAssertEqual(Self.progress(third.lines, "Session")?.used, 25)
         XCTAssertEqual(third.warning?.hasPrefix("Updates blocked by Anthropic"), true)
         XCTAssertEqual(third.resolvedWarningAction, .wait)
-        XCTAssertEqual(httpClient.requests.filter { $0.url.path.hasSuffix("/api/oauth/usage") }.count, 2)
+        XCTAssertEqual(httpClient.requests.filter { $0.url.path.hasSuffix("/api/oauth/usage") && $0.url.query == nil }.count, 2)
     }
 
     func testRateLimitedSnapshotPicksUpTierChangeFromStateFile() async {
@@ -1310,8 +1311,8 @@ final class ClaudeProviderTests: XCTestCase {
         let clock = TestClock(t0)
         let usageCalls = CallCounter()
         let httpClient = RoutingHTTPClient { request in
-            guard request.url.path.hasSuffix("/api/oauth/usage") else {
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data())
+            guard request.url.path.hasSuffix("/api/oauth/usage"), request.url.query == nil else {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
             }
             if usageCalls.next() == 1 {
                 return HTTPResponse(
@@ -1504,7 +1505,7 @@ private struct ReadableClaudeKeychain: KeychainReading {
 }
 
 /// A monotonic call counter for stateful `RoutingHTTPClient` handlers (e.g. "succeed once, then 429").
-private final class CallCounter: @unchecked Sendable {
+final class CallCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
     func next() -> Int {

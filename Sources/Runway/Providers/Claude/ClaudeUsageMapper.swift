@@ -195,6 +195,21 @@ enum ClaudeUsageMapper {
 
     static let resetGrantsLabel = "Rate Limit Resets"
 
+    /// Maps a `GET /api/oauth/usage?cedar_ember=1&skip_spend=1` response into the optional Rate
+    /// Limit Resets row. Throws on non-2xx or invalid JSON so callers can distinguish a failed read
+    /// from an eligible-false or null-block answer.
+    static func mapResetGrantsResponse(_ response: HTTPResponse, now: Date = Date()) throws -> MetricLine? {
+        guard (200..<300).contains(response.statusCode) else {
+            throw ClaudeUsageError.requestFailed(response.statusCode)
+        }
+        guard let body = ProviderParse.jsonObject(response.body) else {
+            throw ClaudeUsageError.invalidResponse
+        }
+        var lines: [MetricLine] = []
+        appendResetGrants(body["cedar_ember"], now: now, to: &lines)
+        return lines.first
+    }
+
     /// Usage-limit reset grants from the `cedar_ember` block (e.g. a model launch's "one usage-limit
     /// reset for Pro and Max"), shown read-only like Codex's and Grok's reset rows: the row reads
     /// "N available" and each remaining reset's grant deadline (`ends_at`) rides along in `expiriesAt`

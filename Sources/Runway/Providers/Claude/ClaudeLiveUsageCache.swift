@@ -21,10 +21,14 @@ extension ClaudeUsageMapper {
 /// under the account gate in `launchCachedUsage`.
 struct ClaudeLiveUsageCache {
     static let rateLimitCooldown: TimeInterval = 5 * 60
+    static let resetGrantsCheckInterval: TimeInterval = 60 * 60
 
     private var credentialFingerprint: Data?
     private(set) var lastGoodUsage: ClaudeMappedUsage?
     private(set) var rateLimitedUntil: Date?
+    /// The last hourly reset-grants answer for the active credential pair. Cleared when the login
+    /// changes so one account's grants never leak onto another.
+    private(set) var resetGrantsCheck: (nextCheckAt: Date, line: MetricLine?)?
     /// The launch-cached snapshot and the account identity stamped on it (see
     /// `ClaudeProvider.adoptLaunchSnapshot`). Dropped on the first successful live fetch, and as
     /// soon as the card's state file names a different account.
@@ -51,6 +55,24 @@ struct ClaudeLiveUsageCache {
         credentialFingerprint = fingerprint
         lastGoodUsage = nil
         rateLimitedUntil = nil
+        resetGrantsCheck = nil
+    }
+
+    mutating func recordResetGrants(
+        line: MetricLine?,
+        at now: Date,
+        delay: TimeInterval = ClaudeLiveUsageCache.resetGrantsCheckInterval
+    ) {
+        resetGrantsCheck = (nextCheckAt: now.addingTimeInterval(delay), line: line)
+    }
+
+    /// Returns the cached reset-grants line (with lapsed grants pruned) when the last check is
+    /// still within its backoff window, or `isFresh == false` when a fresh read is due.
+    func freshResetGrants(at now: Date) -> (isFresh: Bool, line: MetricLine?) {
+        guard let check = resetGrantsCheck else { return (false, nil) }
+        let pruned = check.line.flatMap { ClaudeUsageMapper.droppingLapsedResetGrants(from: [$0], now: now).first }
+        let isFresh = now < check.nextCheckAt
+        return (isFresh, pruned)
     }
 
     mutating func recordLiveUsage(_ mapped: ClaudeMappedUsage) {

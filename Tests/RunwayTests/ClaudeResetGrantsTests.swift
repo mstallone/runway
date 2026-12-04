@@ -173,26 +173,32 @@ final class ClaudeResetGrantsTests: XCTestCase {
 
     // MARK: - Request
 
-    func testUsageRequestOptsInToResetGrantsAndIdentifiesAsClaudeCode() async throws {
-        // Anthropic gates reset grants by client surface: upstream found the old `claude-code/2.1.69`
-        // string comes back `eligible: false, ineligible_reason: "surface"` with no grants.
+    func testUsageRequestIsPlainAndResetGrantsRequestOptsInAndIdentifiesAsClaudeCode() async throws {
+        // Plain usage reads omit cedar_ember so regular refreshes do not trigger Anthropic's
+        // stricter reset-grants rate limits; the hourly reset-grants call adds cedar_ember=1&skip_spend=1
+        // with Claude Code's User-Agent.
         let http = FakeHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8)))
-        _ = try await ClaudeUsageClient(httpClient: http).fetchUsage(
+        let client = ClaudeUsageClient(httpClient: http)
+        _ = try await client.fetchUsage(
+            accessToken: "token",
+            usageURL: URL(string: "https://api.anthropic.com/api/oauth/usage")!
+        )
+        _ = try await client.fetchResetGrants(
             accessToken: "token",
             usageURL: URL(string: "https://api.anthropic.com/api/oauth/usage")!
         )
 
-        let request = try XCTUnwrap(http.requests.first)
-        XCTAssertEqual(http.requests.count, 1)
-        XCTAssertEqual(request.method, "GET")
-        XCTAssertEqual(request.url.absoluteString, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")
-        XCTAssertEqual(request.headers["User-Agent"], "claude-cli/2.1.280 (external, cli)")
-        XCTAssertEqual(request.headers["Authorization"], "Bearer token")
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertEqual(http.requests[0].method, "GET")
+        XCTAssertEqual(http.requests[0].url.absoluteString, "https://api.anthropic.com/api/oauth/usage")
+        XCTAssertEqual(http.requests[0].headers["User-Agent"], "claude-cli/2.1.294 (external, cli)")
+        XCTAssertEqual(http.requests[0].headers["Authorization"], "Bearer token")
+        XCTAssertEqual(http.requests[1].url.absoluteString, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1")
     }
 
     func testResetGrantFlagKeepsExistingQueryItems() {
-        let url = ClaudeUsageClient.usageURLWithResetGrants(URL(string: "http://localhost:8000/api/oauth/usage?a=b")!)
-        XCTAssertEqual(url.absoluteString, "http://localhost:8000/api/oauth/usage?a=b&cedar_ember=1")
+        let url = ClaudeUsageClient.resetGrantsURL(URL(string: "http://localhost:8000/api/oauth/usage?a=b")!)
+        XCTAssertEqual(url.absoluteString, "http://localhost:8000/api/oauth/usage?a=b&cedar_ember=1&skip_spend=1")
     }
 
     // MARK: - Descriptor and layout
@@ -287,16 +293,20 @@ final class ClaudeResetGrantsTests: XCTestCase {
             guard request.url.path.hasSuffix("/api/oauth/usage") else {
                 return HTTPResponse(statusCode: 404, headers: [:], body: Data())
             }
+            if request.url.query?.contains("cedar_ember=1") == true {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {"cedar_ember":{"eligible":true,"grants":[
+                  {"id":"soon","resets_left":2,"ends_at":"2026-09-21T12:30:00+00:00"},
+                  {"id":"later","resets_left":1,"ends_at":"2026-10-22T16:00:00+00:00"},
+                  {"id":"open","resets_left":1,"ends_at":null}
+                ]}}
+                """.utf8))
+            }
             guard clock.nextCall() == 1 else {
                 return HTTPResponse(statusCode: 429, headers: ["retry-after": "3600"], body: Data())
             }
             return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
-            {"five_hour":{"utilization":25,"resets_at":"2099-01-01T00:00:00.000Z"},
-             "cedar_ember":{"eligible":true,"grants":[
-               {"id":"soon","resets_left":2,"ends_at":"2026-09-21T12:30:00+00:00"},
-               {"id":"later","resets_left":1,"ends_at":"2026-10-22T16:00:00+00:00"},
-               {"id":"open","resets_left":1,"ends_at":null}
-             ]}}
+            {"five_hour":{"utilization":25,"resets_at":"2099-01-01T00:00:00.000Z"}}
             """.utf8))
         }
         let provider = ClaudeProvider(
@@ -335,7 +345,7 @@ final class ClaudeResetGrantsTests: XCTestCase {
         let stale = try XCTUnwrap(countAndExpiries(Self.resetsLine(in: third.lines)))
         XCTAssertEqual(stale.0, 2)
         XCTAssertEqual(stale.1, [later])
-        XCTAssertEqual(httpClient.requests.count, 2, "the cooldown must skip the live call")
+        XCTAssertEqual(httpClient.requests.count, 3, "the cooldown must skip the live call after initial usage + grants + 429")
     }
 }
 
