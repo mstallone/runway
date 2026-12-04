@@ -36,7 +36,7 @@ enum DefaultLayout {
         "opencode.session", "opencode.weekly", "opencode.monthly", "opencode.trend",
         "opencode.today", "opencode.yesterday", "opencode.last30",
 
-        "openrouter.credits", "openrouter.balance",
+        "openrouter.balance",
         "openrouter.today", "openrouter.week", "openrouter.month", "openrouter.keyLimit",
 
         "sakana.session", "sakana.weekly", "sakana.trend",
@@ -75,7 +75,7 @@ enum DefaultLayout {
         "cursor.auto", "cursor.api",
         "copilot.premium",
         "muse.session", "muse.weekly",
-        "openrouter.credits",
+        "openrouter.balance",
         "zai.session", "zai.weekly"
     ]
 
@@ -131,7 +131,7 @@ enum DefaultLayout {
         // OpenCode: the three Go caps (Session/Weekly/Monthly) and Usage Trend stay above the fold —
         // matching every other provider — with the spend tiles (Today/Yesterday/Last 30 Days) below.
         "opencode.today", "opencode.yesterday", "opencode.last30",
-        // OpenRouter: Credits meter + Balance stay above the fold; period spend and the per-key cap
+        // OpenRouter: Balance stays above the fold; period spend and the per-key cap
         // sit below the caret.
         "openrouter.today", "openrouter.week", "openrouter.month", "openrouter.keyLimit",
         // Sakana Fugu: Five-Hour Usage and Weekly Usage stay above the fold; local history sits below.
