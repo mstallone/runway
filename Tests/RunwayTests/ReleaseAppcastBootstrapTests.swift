@@ -134,10 +134,12 @@ final class ReleaseAppcastBootstrapTests: XCTestCase {
         try changelog.write(to: dir.appendingPathComponent("CHANGELOG.md"), atomically: true, encoding: .utf8)
 
         let missing = try runReleaseNotes(heading: "v9.9.9", out: dir.appendingPathComponent("missing.md"), in: dir)
-        XCTAssertNotEqual(missing.status, 0)
+        XCTAssertEqual(missing.status, 1, missing.stderr)
+        XCTAssertTrue(missing.stderr.contains("has no \"## v9.9.9\" section"), missing.stderr)
 
         let empty = try runReleaseNotes(heading: "v0.9.0", out: dir.appendingPathComponent("empty.md"), in: dir)
-        XCTAssertNotEqual(empty.status, 0)
+        XCTAssertEqual(empty.status, 1, empty.stderr)
+        XCTAssertTrue(empty.stderr.contains("section is empty"), empty.stderr)
     }
 
     private func makeTempDir() throws -> URL {

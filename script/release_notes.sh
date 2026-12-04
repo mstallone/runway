@@ -14,7 +14,7 @@ changelog=CHANGELOG.md
 grep -qxF "$heading" "$changelog" || { echo "CHANGELOG.md has no \"$heading\" section." >&2; exit 1; }
 awk -v heading="$heading" '
   $0 == heading { found = 1; next }
-  found && (/^## / || /^---$/) { exit }
+  found && (/^## / || /^---[[:space:]]*$/) { exit }
   found
 ' "$changelog" > "$out"
 grep -q '[^[:space:]]' "$out" || { echo "CHANGELOG.md's \"$heading\" section is empty." >&2; exit 1; }
