@@ -119,6 +119,24 @@ final class PaceNotificationLogicTests: XCTestCase {
         XCTAssertTrue(again.fire.isEmpty)
         XCTAssertEqual(again.newState.previousBucket, .runningOut)
         XCTAssertEqual(again.newState.firedMilestones, state.firedMilestones)
+        XCTAssertEqual(
+            QuotaNotificationEvaluator.resetReasonDescription(
+                delta: shiftedReset.timeIntervalSince(reset),
+                advanced: false,
+                previousReset: reset,
+                now: stillBeforeOldReset
+            ),
+            "sameWindowBeforeOldReset"
+        )
+        XCTAssertEqual(
+            QuotaNotificationEvaluator.resetReasonDescription(
+                delta: 0.5,
+                advanced: false,
+                previousReset: reset,
+                now: reset.addingTimeInterval(10)
+            ),
+            "ignoredJitter"
+        )
     }
 
     func testResetJitterDoesNotRearmRunningOutAlert() {
