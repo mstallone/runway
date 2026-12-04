@@ -75,6 +75,7 @@ final class CodexHistoryRefreshTests: XCTestCase {
         XCTAssertNil(value)
         XCTAssertLessThan(start.duration(to: clock.now), .seconds(1))
 
+        while release == nil { await Task.yield() }
         release?.resume(returning: 4)
         let completed = await refresh.value(wait: .seconds(1)) {
             XCTFail("Duplicate scan")
@@ -98,11 +99,58 @@ final class CodexHistoryRefreshTests: XCTestCase {
     }
 
     func testProviderCatalogAppliesFiveSecondWaitByDefaultAndNilWhenOverridden() throws {
-        let appCodex = try XCTUnwrap(ProviderCatalog.make().compactMap { $0 as? CodexProvider }.first)
+        let suite = "RunwayTests.CodexCatalogWait.\(UUID().uuidString)"
+        let defaults = UserDefaults(testSuiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        let appCodex = try XCTUnwrap(ProviderCatalog.make(defaults: defaults).compactMap { $0 as? CodexProvider }.first)
         XCTAssertEqual(appCodex.localHistoryWait, .seconds(5))
 
-        let cliCodex = try XCTUnwrap(ProviderCatalog.make(codexLocalHistoryWait: nil).compactMap { $0 as? CodexProvider }.first)
+        let cliCodex = try XCTUnwrap(
+            ProviderCatalog.make(defaults: defaults, codexLocalHistoryWait: nil).compactMap { $0 as? CodexProvider }.first
+        )
         XCTAssertNil(cliCodex.localHistoryWait)
+
+        let card = CodexAccountCard(
+            id: "codex@work",
+            displayName: "Codex Work",
+            credentialHomePath: "/tmp/codex-work",
+            logRoots: [URL(fileURLWithPath: "/tmp/codex-work")],
+            receivesPiUsage: false
+        )
+        let appCard = try XCTUnwrap(
+            ProviderCatalog.make(defaults: defaults, codexCards: [card]).compactMap { $0 as? CodexProvider }.first
+        )
+        XCTAssertEqual(appCard.localHistoryWait, .seconds(5))
+
+        let cliCard = try XCTUnwrap(
+            ProviderCatalog.make(defaults: defaults, codexCards: [card], codexLocalHistoryWait: nil)
+                .compactMap { $0 as? CodexProvider }.first
+        )
+        XCTAssertNil(cliCard.localHistoryWait)
+    }
+
+    func testAuthWarningPreservesConnectPromptAndLoginRequiredWhileHistoryPending() async {
+        let gate = PricingGate()
+        let provider = CodexProvider(
+            localHistoryWait: .zero,
+            logUsageScanner: CodexLogFixture.scanner(home: nil),
+            openCodeUsageScanner: CodexLogFixture.inactiveOpenCodeScanner(),
+            pricing: { await gate.value() },
+            piUsageCardID: nil
+        )
+
+        let snapshot = await provider.localUsageSnapshot(
+            mapped: CodexMappedUsage(plan: nil, lines: []),
+            warning: "Codex login found in Keychain",
+            warningIsConnectPrompt: true
+        )
+        XCTAssertEqual(snapshot.warning, "Codex login found in Keychain")
+        XCTAssertEqual(snapshot.warningIsConnectPrompt, true)
+        XCTAssertEqual(snapshot.loginRequired, true)
+        XCTAssertTrue(snapshot.lines.isEmpty, "pending history must not emit a premature No usage data badge")
+
+        await gate.release()
     }
 
     func testPendingHistoryPublishesLiveQuotaWithoutLoginRequiredOrNoDataBadge() async throws {

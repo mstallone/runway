@@ -255,7 +255,7 @@ final class CodexProvider: ProviderRuntime {
         }
 
         let pendingHistoryWarning = history == nil ? "Local token history is still updating." : nil
-        if pendingHistoryWarning != nil {
+        if pendingHistoryWarning != nil && !Task.isCancelled {
             AppLog.warn(LogTag.plugin("codex"), "local history scan deferred; publishing live quota")
         }
         // Pending history is not evidence of no usage; WidgetDataStore may restore last-good history.
