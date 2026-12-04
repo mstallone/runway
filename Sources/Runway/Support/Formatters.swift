@@ -25,8 +25,8 @@ enum Formatters {
             } else {
                 let f = NumberFormatter()
                 f.numberStyle = .currency
-                f.currencyCode = code
                 f.locale = Locale(identifier: "en_US")
+                f.currencyCode = code
                 let digits = min(fractionDigits, f.maximumFractionDigits)
                 f.maximumFractionDigits = digits
                 f.minimumFractionDigits = digits

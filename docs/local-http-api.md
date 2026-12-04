@@ -113,7 +113,7 @@ Charts, colors, subtitles, formatted badges, layout state, and historical spend 
       "label": "Session",
       "used": 42.0,
       "limit": 100.0,
-      "format": { "kind": "percent" },          // or "dollars", or "count" (+ "suffix")
+      "format": { "kind": "percent" },          // or "dollars", "currency" (+ "code", ISO 4217, e.g. "EUR"), or "count" (+ "suffix")
       "resetsAt": "2026-03-26T13:00:00.161Z",   // optional
       "periodDurationMs": 18000000,             // optional
       "color": null
