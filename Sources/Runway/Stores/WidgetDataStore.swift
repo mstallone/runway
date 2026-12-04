@@ -412,7 +412,7 @@ final class WidgetDataStore {
         // worsening fires when the trigger comes back on (see `testOffToggleDoesNotConsumeTheEdge`).
         // Metrics no longer in the layout still prune (cheap — descriptor keys only, no data
         // resolution), so re-adding one starts fresh instead of firing on stale state.
-        guard toggles.underTenPercent || toggles.healthyToClose || toggles.closeToRunningOut else {
+        guard toggles.anyEnabled else {
             let presentKeys = Set(
                 orderedDescriptors()
                     .filter { isProviderEnabled($0.providerID) }

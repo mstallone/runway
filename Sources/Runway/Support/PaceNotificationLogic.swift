@@ -1,6 +1,6 @@
 import Foundation
 
-/// One of the three quota milestones a user can be alerted about. Each maps to a single per-trigger
+/// One of the quota milestones a user can be alerted about. Each maps to a single per-trigger
 /// toggle in Settings and is deduped independently within a reset window.
 enum PaceMilestone: String, CaseIterable, Hashable, Sendable {
     /// First time the remaining share of the quota drops under 10% for the period.
@@ -9,15 +9,23 @@ enum PaceMilestone: String, CaseIterable, Hashable, Sendable {
     case healthyToClose
     /// Pace verdict worsened from close-to-limit (yellow) to running-out (red).
     case closeToRunningOut
+    /// Weekly or monthly limit has over 50% remaining within 24 hours of its reset.
+    case useItOrLoseIt
 }
 
 extension PaceMilestone {
+    /// True for pace-projection milestones driven by `PaceBucket` worsening transitions.
+    var isPace: Bool {
+        self == .healthyToClose || self == .closeToRunningOut
+    }
+
     /// User-facing label for the Settings row and the notification title (they match by design).
     var settingLabel: String {
         switch self {
         case .underTenPercent: return "Almost Out"
         case .healthyToClose: return "Cutting It Close"
         case .closeToRunningOut: return "Will Run Out"
+        case .useItOrLoseIt: return "Use It or Lose It"
         }
     }
 
@@ -31,6 +39,7 @@ extension PaceMilestone {
         case .underTenPercent: return "Under 10% usage remaining for this window."
         case .healthyToClose: return "Projected to finish close to your limit."
         case .closeToRunningOut: return "Projected to finish before the limit resets."
+        case .useItOrLoseIt: return "Over 50% left, resets in under 24 hours."
         }
     }
 
@@ -40,6 +49,7 @@ extension PaceMilestone {
         case .underTenPercent: return "Alert when a limit drops below 10% remaining."
         case .healthyToClose: return "Alert when a limit is projected to finish with little left."
         case .closeToRunningOut: return "Alert when a limit is projected to finish before it resets."
+        case .useItOrLoseIt: return "Alert when a weekly or monthly limit has over 50% left within 24 hours of reset."
         }
     }
 }
@@ -78,17 +88,23 @@ struct NotificationState: Equatable, Sendable {
     var primed: Bool = false
 }
 
-/// Which of the three independent per-milestone toggles are currently on.
+/// Which of the independent per-milestone toggles are currently on.
 struct PaceNotificationToggles: Sendable {
     var underTenPercent: Bool
     var healthyToClose: Bool
     var closeToRunningOut: Bool
+    var useItOrLoseIt: Bool = false
+
+    var anyEnabled: Bool {
+        underTenPercent || healthyToClose || closeToRunningOut || useItOrLoseIt
+    }
 
     func isOn(_ milestone: PaceMilestone) -> Bool {
         switch milestone {
         case .underTenPercent: return underTenPercent
         case .healthyToClose: return healthyToClose
         case .closeToRunningOut: return closeToRunningOut
+        case .useItOrLoseIt: return useItOrLoseIt
         }
     }
 }
@@ -136,6 +152,7 @@ enum PaceNotificationLogic {
         /// (callers pass `WidgetData.remainingFraction`, not the display-mode-dependent `fraction`).
         fraction: Double,
         resetsAt: Date?,
+        unusedNearReset: Bool = false,
         previous: NotificationState,
         toggles: PaceNotificationToggles,
         now: Date
@@ -169,7 +186,7 @@ enum PaceNotificationLogic {
             next.primed = true
             next.previousBucket = currentBucket
             next.wasUnderTenPercent = fraction < 0.10
-            next.firedMilestones = []
+            next.firedMilestones = unusedNearReset ? [.useItOrLoseIt] : []
             return Transition(fire: [], newState: next)
         }
 
@@ -223,7 +240,30 @@ enum PaceNotificationLogic {
             next.wasUnderTenPercent = underNow
         }
 
+        if unusedNearReset {
+            maybeFire(.useItOrLoseIt, into: &fire, state: &next, toggles: toggles)
+        }
+
         return Transition(fire: fire, newState: next)
+    }
+
+    static let useItOrLoseItLead: TimeInterval = 24 * 60 * 60
+
+    /// True when a bounded non-dollar quota whose reset window is longer than a day (e.g. weekly or
+    /// monthly) has over 50% remaining within 24 hours of resetting. Dollar/currency limits are
+    /// spending caps where nothing is forfeited at reset, and short session/daily windows never qualify.
+    static func isUnusedNearReset(_ data: WidgetData, now: Date) -> Bool {
+        guard data.hasData,
+              let limit = data.limit, limit > 0,
+              data.kind != .dollars,
+              let resetsAt = data.resetsAt,
+              let periodDurationMs = data.periodDurationMs,
+              periodDurationMs > MetricPeriod.dayMs
+        else { return false }
+        let untilReset = resetsAt.timeIntervalSince(now)
+        return untilReset > 0
+            && untilReset <= useItOrLoseItLead
+            && Int((data.remainingFraction * 100).rounded()) > 50
     }
 
     /// Returns whether a milestone is a candidate to fire this pass (toggle on, not already fired this
