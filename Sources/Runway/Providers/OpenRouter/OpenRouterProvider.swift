@@ -61,13 +61,26 @@ final class OpenRouterProvider: ProviderRuntime {
 
         var lines: [MetricLine] = []
         var plan: String?
+        var keysFailure: OpenRouterUsageError?
         if case .success(let data) = credits {
             lines += OpenRouterUsageMapper.creditsLines(from: data)
         }
         if case .success(let data) = key {
-            let mapped = OpenRouterUsageMapper.keyMetrics(from: data)
+            let mapped = OpenRouterUsageMapper.keyMetrics(from: data, now: now())
             plan = mapped.plan
-            lines += mapped.lines
+            if mapped.isManagementKey {
+                switch await fetchListedKeysSpend(apiKey: auth.apiKey) {
+                case .success(let spend):
+                    lines += OpenRouterUsageMapper.spendLines(spend)
+                case .failure(let error):
+                    // Never publish a partial sum: log loudly and omit the period spend rows while
+                    // keeping Balance from `/credits` when available.
+                    AppLog.warn(LogTag.plugin("openrouter"), "management key /keys spend fetch failed: \(error.localizedDescription)")
+                    keysFailure = error
+                }
+            } else {
+                lines += mapped.lines
+            }
         }
 
         if !lines.isEmpty {
@@ -80,8 +93,40 @@ final class OpenRouterProvider: ProviderRuntime {
         if credits.isAuthFailure && key.isAuthFailure {
             return ProviderSnapshot.error(provider: provider, error: OpenRouterAuthError.invalidKey)
         }
-        let error = credits.failureError ?? key.failureError ?? OpenRouterUsageError.invalidResponse
+        let error = credits.failureError ?? key.failureError ?? keysFailure ?? OpenRouterUsageError.invalidResponse
         return ProviderSnapshot.error(provider: provider, error: error)
+    }
+
+    /// Paginates `/api/v1/keys` to sum period spend across listed keys in the default workspace for
+    /// a management key. Advances `offset` by each page's actual item count and stops only on an
+    /// empty page so pagination never assumes a fixed server page size. Any page failure aborts the
+    /// whole sum so we never publish a partial total.
+    private func fetchListedKeysSpend(apiKey: String) async -> Result<OpenRouterSpend, OpenRouterUsageError> {
+        var total = OpenRouterSpend.zero
+        var offset = 0
+        for _ in 0..<OpenRouterUsageClient.maxKeysPages {
+            let response: HTTPResponse
+            do {
+                response = try await usageClient.fetchKeysPage(apiKey: apiKey, offset: offset)
+            } catch {
+                return .failure(.connectionFailed)
+            }
+            guard (200..<300).contains(response.statusCode) else {
+                return .failure(.requestFailed(response.statusCode))
+            }
+            let pageSpend: [OpenRouterSpend]
+            do {
+                pageSpend = try OpenRouterUsageMapper.keysPageSpend(from: response.body)
+            } catch {
+                return .failure(.invalidResponse)
+            }
+            if pageSpend.isEmpty {
+                return .success(total)
+            }
+            total = pageSpend.reduce(total, +)
+            offset += pageSpend.count
+        }
+        return .failure(.invalidResponse)
     }
 
     /// Run one endpoint call and classify the outcome: a parsed data object on 2xx, an auth failure on
