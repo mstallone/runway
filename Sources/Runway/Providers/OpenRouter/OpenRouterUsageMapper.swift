@@ -9,7 +9,7 @@ enum OpenRouterUsageMapper {
         ProviderParse.jsonObject(body)?["data"] as? [String: Any]
     }
 
-    /// Credits meter + Balance from `/credits`. Empty when the payload carries no usable total.
+    /// Balance from `/credits`. Empty when the payload carries no usable total.
     static func creditsLines(from data: [String: Any]) -> [MetricLine] {
         guard let totalUsage = ProviderParse.number(data["total_usage"]) else { return [] }
 
@@ -17,18 +17,11 @@ enum OpenRouterUsageMapper {
         // `total_credits` is the lifetime amount added to the account; balance is what's left of it.
         let totalCredits = max(0, ProviderParse.number(data["total_credits"]) ?? 0)
 
-        var lines: [MetricLine] = []
-        // Credits meter: spend against the credits purchased. Only a positive ceiling makes a meter
-        // meaningful (a free/never-topped-up account reports 0 here) — those accounts still get Balance.
-        if totalCredits > 0 {
-            lines.append(.progress(label: "Credits", used: used, limit: totalCredits, format: .dollars))
-        }
         // Balance: prepaid credits remaining. A real zero is shown ("$0.00 left"), never "No data".
-        lines.append(.values(
+        return [.values(
             label: "Balance",
             values: [MetricValue(number: max(0, totalCredits - used), kind: .dollars)]
-        ))
-        return lines
+        )]
     }
 
     /// Period spend + optional per-key cap from `/key`, plus the tier surfaced as the plan name.

@@ -30,7 +30,7 @@ struct SettingsMigration: Sendable {
 enum SettingsSchema {
     /// Current schema version. Keep equal to the highest migration `version` below (or the baseline when
     /// there are none). This is NOT the app version — bump it only alongside a migration you add.
-    static let current = 6
+    static let current = 7
 
     /// The provider IDs that existed when the v2 migration shipped, frozen forever. A migration is a
     /// point-in-time transform: any future build with more providers also contains this migration, so a
@@ -116,6 +116,21 @@ enum SettingsSchema {
                 }
                 defaults.set(pins, forKey: "runway.layout.v1.menuBarPins")
             }
+        },
+        // v7 replaces retired `openrouter.credits` pins with `openrouter.balance` so existing
+        // users who pinned OpenRouter keep their menu-bar pin after the lifetime Credits bar is
+        // removed.
+        SettingsMigration(version: 7) { defaults in
+            let key = "runway.layout.v1.menuBarPins"
+            guard var pins = defaults.stringArray(forKey: key),
+                  let index = pins.firstIndex(of: "openrouter.credits")
+            else { return }
+            if pins.contains("openrouter.balance") {
+                pins.remove(at: index)
+            } else {
+                pins[index] = "openrouter.balance"
+            }
+            defaults.set(pins, forKey: key)
         }
     ]
 

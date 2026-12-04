@@ -94,7 +94,7 @@ For bounded resources, `unit` follows the provider's live metric format. Claude 
 | Grok | `weekly`, `rateLimitResets` |
 | Kimi | `session`, `weekly` |
 | OpenCode | `session`, `weekly`, `monthly` |
-| OpenRouter | `credits`, `balance`, `keyLimit` |
+| OpenRouter | `balance`, `keyLimit` |
 | Sakana Fugu | `session`, `weekly` |
 | Z.ai | `session`, `weekly`, `webSearches` |
 

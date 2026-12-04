@@ -28,9 +28,6 @@ final class OpenRouterProvider: ProviderRuntime {
 
     var widgetDescriptors: [WidgetDescriptor] {
         [
-            .boundedDollars(id: "openrouter.credits", provider: provider, title: "Credits",
-                            metricLabel: "Credits", limit: 100, limitNoun: "purchased")
-                .exportingLimit("credits", unit: "usd"),
             .dollarBalance(id: "openrouter.balance", provider: provider, title: "Balance",
                            metricLabel: "Balance", valueWord: "left")
                 .exportingLimit("balance", kind: .balance, unit: "usd", source: .value(kind: .dollars)),

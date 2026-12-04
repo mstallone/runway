@@ -43,12 +43,10 @@ final class OpenRouterAuthStoreTests: XCTestCase {
 }
 
 final class OpenRouterUsageMapperTests: XCTestCase {
-    func testCreditsLinesGiveMeterAndBalance() throws {
+    func testCreditsLinesGiveBalanceOnly() throws {
         let lines = OpenRouterUsageMapper.creditsLines(from: ["total_credits": 277.47, "total_usage": 178.20])
 
-        let credits = try XCTUnwrap(progress(lines, "Credits"))
-        XCTAssertEqual(credits.used, 178.20, accuracy: 0.001)
-        XCTAssertEqual(credits.limit, 277.47, accuracy: 0.001)
+        XCTAssertNil(progress(lines, "Credits"))
         XCTAssertEqual(try XCTUnwrap(dollars(lines, "Balance")), 99.27, accuracy: 0.001)
     }
 
@@ -56,10 +54,9 @@ final class OpenRouterUsageMapperTests: XCTestCase {
         XCTAssertTrue(OpenRouterUsageMapper.creditsLines(from: ["foo": "bar"]).isEmpty)
     }
 
-    func testNoCreditsMeterWhenNothingPurchased() {
+    func testZeroCreditsStillReportsZeroBalance() {
         let lines = OpenRouterUsageMapper.creditsLines(from: ["total_credits": 0, "total_usage": 0])
 
-        XCTAssertNil(progress(lines, "Credits"))
         // Balance is still shown as a real, measured zero — not "No data".
         XCTAssertEqual(dollars(lines, "Balance"), 0)
     }
@@ -139,7 +136,7 @@ final class OpenRouterProviderTests: XCTestCase {
         let snapshot = await provider.refresh()
 
         XCTAssertEqual(snapshot.plan, "Pay as you go")
-        XCTAssertNotNil(snapshot.line(label: "Credits"))
+        XCTAssertNil(snapshot.line(label: "Credits"))
         XCTAssertNotNil(snapshot.line(label: "Balance"))
         XCTAssertNotNil(snapshot.line(label: "Today"))
     }

@@ -234,7 +234,7 @@ final class LocalLimitsAPITests: XCTestCase {
             "kimi": ["session", "weekly"],
             "muse": ["session", "weekly"],
             "opencode": ["session", "weekly", "monthly"],
-            "openrouter": ["credits", "balance", "keyLimit"],
+            "openrouter": ["balance", "keyLimit"],
             "sakana": ["session", "weekly"],
             "zai": ["session", "weekly", "webSearches"]
         ]

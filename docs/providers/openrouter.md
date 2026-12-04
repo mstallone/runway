@@ -6,14 +6,13 @@ Tracks your [OpenRouter](https://openrouter.ai) credit balance and spend from yo
 
 | Metric | Meaning |
 |---|---|
-| Credits | Lifetime spend against the credits you have purchased (a dollar meter) |
 | Balance | Prepaid credits remaining |
 | Today | Spend so far today |
 | This Week | Spend so far this week |
 | This Month | Spend so far this month |
 | Key Limit | Spend in the current limit window against this key's cap. Shown only when the key has one configured |
 
-Runway shows the reported tier (such as "Pay as you go" or "Free tier") in the provider's header.
+Runway shows the reported tier (such as "Pay as you go" or "Free tier") in the provider's header. Balance has no limit, so it does not trigger Almost Out alerts; only Key Limit can.
 
 ## Where credentials come from
 
@@ -42,7 +41,7 @@ A key saved through the app overrides an environment key, because the config fil
 
 Two REST calls with a `Bearer` token against `https://openrouter.ai/api/v1`:
 
-- `GET /credits`: account-wide `total_credits` and `total_usage`. The Credits meter and Balance come from these.
+- `GET /credits`: account-wide `total_credits` and `total_usage`. Balance comes from `total_credits - total_usage`.
 - `GET /key`: the tier, daily, weekly, and monthly spend, and an optional per-key cap (`limit` minus `limit_remaining` for the current window).
 
 The two calls are independent, and the card renders whatever succeeded: if one fails, the other's metrics still show. OpenRouter restricts some endpoints to certain key types, so the key is reported as invalid only when both calls return 401 or 403.

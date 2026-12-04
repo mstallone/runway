@@ -376,6 +376,51 @@ final class SettingsMigratorTests: XCTestCase {
         XCTAssertEqual(defaults.stringArray(forKey: "runway.enabledProviders.v1"), enabledAfterFirst)
     }
 
+    func testV7MigratesOpenRouterCreditsPinToBalanceWithoutDuplicating() {
+        let (defaults, domain) = makeDefaults("V7CreditsPin")
+        defaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        defaults.set(["claude.session", "openrouter.credits", "zai.session"], forKey: "runway.layout.v1.menuBarPins")
+
+        SettingsMigrator.migrate(defaults: defaults, domainName: domain)
+
+        XCTAssertEqual(
+            defaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
+            ["claude.session", "openrouter.balance", "zai.session"]
+        )
+        // Replaying v7 (an interrupted upgrade) is idempotent.
+        defaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        SettingsMigrator.migrate(defaults: defaults, domainName: domain)
+        XCTAssertEqual(
+            defaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
+            ["claude.session", "openrouter.balance", "zai.session"]
+        )
+
+        let (dupDefaults, dupDomain) = makeDefaults("V7CreditsPinDedup")
+        dupDefaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        dupDefaults.set(["openrouter.credits", "openrouter.balance"], forKey: "runway.layout.v1.menuBarPins")
+
+        SettingsMigrator.migrate(defaults: dupDefaults, domainName: dupDomain)
+
+        XCTAssertEqual(
+            dupDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
+            ["openrouter.balance"]
+        )
+
+        let (absentDefaults, absentDomain) = makeDefaults("V7CreditsPinAbsent")
+        absentDefaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        SettingsMigrator.migrate(defaults: absentDefaults, domainName: absentDomain)
+        XCTAssertNil(absentDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"))
+
+        let (unchangedDefaults, unchangedDomain) = makeDefaults("V7CreditsPinUnchanged")
+        unchangedDefaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        unchangedDefaults.set(["claude.session", "zai.session"], forKey: "runway.layout.v1.menuBarPins")
+        SettingsMigrator.migrate(defaults: unchangedDefaults, domainName: unchangedDomain)
+        XCTAssertEqual(
+            unchangedDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
+            ["claude.session", "zai.session"]
+        )
+    }
+
     // MARK: - Schema integrity
 
     /// Guards against editing the migration list without bumping `current` (or vice versa): every
