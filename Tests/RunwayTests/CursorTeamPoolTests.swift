@@ -217,6 +217,26 @@ final class CursorTeamPoolTests: XCTestCase {
         XCTAssertNil(mapped.lines.first(where: { $0.label == "On-demand" }))
     }
 
+    func testMissingRemainingFieldDefaultsToZeroSpendInsteadOfFullLimit() throws {
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": [
+                    "limitType": "team",
+                    "pooledLimit": 50_000
+                ]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        guard case .progress(_, let used, let limit, _, _, _, _) =
+            mapped.lines.first(where: { $0.label == "On-demand" }) else {
+            return XCTFail("Missing On-demand progress line")
+        }
+        XCTAssertEqual(used, 0, accuracy: 0.0001)
+        XCTAssertEqual(limit, 500, accuracy: 0.0001)
+    }
+
     private func map(_ plan: [String: Any]) throws -> CursorMappedUsage {
         try CursorUsageMapper.mapUsage(
             usage: [
