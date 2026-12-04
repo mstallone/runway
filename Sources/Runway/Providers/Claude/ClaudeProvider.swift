@@ -374,6 +374,7 @@ final class ClaudeProvider: ProviderRuntime {
             provider: provider,
             plan: mapped.plan,
             lines: mapped.lines,
+            lineTitles: ClaudeUsageMapper.lineTitles(plan: mapped.plan),
             // Limits carried through a rate limit keep the time they were fetched, so the card's
             // Outdated tag and every export report their real age.
             refreshedAt: mapped.limitsFetchedAt ?? now(),

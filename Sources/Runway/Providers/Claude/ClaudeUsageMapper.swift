@@ -131,6 +131,12 @@ enum ClaudeUsageMapper {
         return "\(base) \(tier[match])"
     }
 
+    /// An Enterprise organization is billed by what it spends, so its Extra Usage row is the whole
+    /// monthly bill rather than overage beyond a plan.
+    static func lineTitles(plan: String?) -> [String: String] {
+        plan?.hasPrefix("Enterprise") == true ? ["Extra usage spent": "Spend"] : [:]
+    }
+
     private static func appendUsageWindow(_ value: Any?, label: String, periodDurationMs: Int, to lines: inout [MetricLine]) {
         guard let object = value as? [String: Any],
               let used = ProviderParse.number(object["utilization"])
