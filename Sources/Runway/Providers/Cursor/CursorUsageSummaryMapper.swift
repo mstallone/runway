@@ -39,13 +39,14 @@ enum CursorUsageSummaryMapper {
     ) throws -> CursorMappedUsage {
         let cycle = billingCycle(summary: summary, requestUsage: requestUsage)
         var lines: [MetricLine] = []
+        var lineTitles: [String: String] = [:]
 
         let hasRequests = appendRequests(requestUsage, cycle: cycle, to: &lines)
         if !hasRequests {
             appendSummaryTotal(summary, cycle: cycle, to: &lines)
         }
         appendStructuredPercentages(summary, cycle: cycle, to: &lines)
-        appendOnDemand(summary, cycle: cycle, to: &lines)
+        appendOnDemand(summary, cycle: cycle, to: &lines, lineTitles: &lineTitles)
 
         guard !lines.isEmpty else {
             throw CursorUsageError.requestBasedUnavailable(unavailableMessage)
@@ -57,7 +58,8 @@ enum CursorUsageSummaryMapper {
                 planInfoName: planName,
                 membershipType: summaryMembership
             ),
-            lines: lines
+            lines: lines,
+            lineTitles: lineTitles
         )
     }
 
@@ -153,21 +155,28 @@ enum CursorUsageSummaryMapper {
     private static func appendOnDemand(
         _ summary: [String: Any]?,
         cycle: BillingCycle,
-        to lines: inout [MetricLine]
+        to lines: inout [MetricLine],
+        lineTitles: inout [String: String]
     ) {
         let individual = summary?["individualUsage"] as? [String: Any]
         let team = summary?["teamUsage"] as? [String: Any]
         if appendOnDemandBucket(individual?["onDemand"], cycle: cycle, to: &lines) {
             return
         }
-        _ = appendOnDemandBucket(team?["onDemand"], cycle: cycle, to: &lines)
+        if appendOnDemandBucket(team?["onDemand"], cycle: cycle, to: &lines) {
+            lineTitles["On-demand"] = "Team Spend"
+        }
     }
 
     /// Primary `GetCurrentPeriodUsage` mapping can populate model pools while omitting on-demand.
     /// Merge Extra Usage from `usage-summary` without replacing the live pool meters.
-    static func appendMissingOnDemand(from summary: [String: Any], to lines: inout [MetricLine]) {
+    static func appendMissingOnDemand(
+        from summary: [String: Any],
+        to lines: inout [MetricLine],
+        lineTitles: inout [String: String]
+    ) {
         guard !lines.contains(where: { $0.label == "On-demand" }) else { return }
-        appendOnDemand(summary, cycle: billingCycle(summary: summary, requestUsage: nil), to: &lines)
+        appendOnDemand(summary, cycle: billingCycle(summary: summary, requestUsage: nil), to: &lines, lineTitles: &lineTitles)
     }
 
     /// Returns whether a usable row was emitted. An Enterprise response can include an individual

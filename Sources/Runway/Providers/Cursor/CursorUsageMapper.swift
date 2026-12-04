@@ -3,6 +3,7 @@ import Foundation
 struct CursorMappedUsage: Equatable, Sendable {
     var plan: String?
     var lines: [MetricLine]
+    var lineTitles: [String: String] = [:]
 }
 
 /// The handful of facts the three plan-usage decisions read off Cursor's untyped `usage` payload —
@@ -144,6 +145,7 @@ enum CursorUsageMapper {
         }
 
         var lines: [MetricLine] = []
+        var lineTitles: [String: String] = [:]
         appendCredits(creditGrants: creditGrants, stripeBalanceCents: stripeBalanceCents, to: &lines)
 
         let planUsedCents = ProviderParse.number(planUsage["totalSpend"])
@@ -255,9 +257,12 @@ enum CursorUsageMapper {
                     values: [MetricValue(number: ProviderParse.centsToDollars(spent), kind: .dollars)]
                 ))
             }
+            if individualLimit == nil && facts.isTeamByShape && (limit > 0 || spent > 0) {
+                lineTitles["On-demand"] = "Team Spend"
+            }
         }
 
-        return CursorMappedUsage(plan: planLabel(planName), lines: lines)
+        return CursorMappedUsage(plan: planLabel(planName), lines: lines, lineTitles: lineTitles)
     }
 
     private static func onDemandSpendCents(reported: [Double], limit: Double, remaining: Double?) -> Double {
