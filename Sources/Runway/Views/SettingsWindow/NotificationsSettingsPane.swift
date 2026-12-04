@@ -38,6 +38,7 @@ struct NotificationsSettingsPane: View {
                 toggleRow(.underTenPercent, isOn: $notifications.underTenPercent)
                 toggleRow(.healthyToClose, isOn: $notifications.healthyToClose)
                 toggleRow(.closeToRunningOut, isOn: $notifications.closeToRunningOut)
+                toggleRow(.useItOrLoseIt, isOn: $notifications.useItOrLoseIt)
                 Divider()
                 HStack {
                     Text("Reset Expiry Reminders")
@@ -48,7 +49,7 @@ struct NotificationsSettingsPane: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, density.controlRowPadding)
-                SettingsCaption("Remind me before unused Claude, Codex, and Grok resets expire: 48 hours, 24 hours, 2 hours, 1 hour, and 15 minutes. Each reminder replaces the previous one for that reset.")
+                SettingsCaption("Remind me before unused Claude, Codex, Grok, and Z.ai resets expire: 48 hours, 24 hours, 2 hours, 1 hour, and 15 minutes. Each reminder replaces the previous one for that reset.")
                 if notifications.resetExpiryReminders {
                     SettingsCaption("To keep notifications onscreen until dismissed, choose Alerts for Runway in System Settings → Notifications.")
                     if let error = notifications.resetReminderError {

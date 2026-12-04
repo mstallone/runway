@@ -390,8 +390,8 @@ struct WidgetRowView: View {
                         count: data.resetCreditCount, expiries: data.expiriesAt,
                         onHoverChange: { inside in modelHover.detailHover(inside) },
                         onPinChange: { pinned in modelHover.setPinned(pinned) },
-                        // Codex cards bind a claim service; Claude, Grok, and static renders receive nil, so
-                        // the timeline stays read-only (Runway never calls Grok's RedeemReset).
+                        // Codex cards bind a claim service; Claude, Grok, Z.ai, and static renders receive nil, so
+                        // the timeline stays read-only (Runway never spends Claude, Grok, or Z.ai resets).
                         claim: codexResetClaim.map { service in
                             { expiry, redeemRequestID in
                                 await service.claim(creditExpiringAt: expiry, redeemRequestID: redeemRequestID)

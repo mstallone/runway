@@ -96,7 +96,7 @@ For bounded resources, `unit` follows the provider's live metric format. Claude 
 | OpenCode | `session`, `weekly`, `monthly` |
 | OpenRouter | `balance`, `keyLimit` |
 | Sakana Fugu | `session`, `weekly` |
-| Z.ai | `session`, `weekly`, `webSearches` |
+| Z.ai | `session`, `weekly`, `webSearches`, `rateLimitResets` |
 
 Charts, colors, subtitles, formatted badges, layout state, and historical spend periods are not part of this contract. Codex's combined Credits UI row becomes two resources: `credits` and `creditValue`.
 

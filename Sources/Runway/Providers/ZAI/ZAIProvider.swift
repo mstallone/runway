@@ -37,7 +37,21 @@ final class ZAIProvider: ProviderRuntime {
             .boundedCount(id: "zai.webSearches", provider: provider, title: "Web Searches",
                           metricLabel: "Web Searches", limit: 1000, suffix: "searches",
                           periodDurationMs: ZAIUsageMapper.monthlyPeriodMs)
-                .exportingLimit("webSearches", unit: "searches")
+                .exportingLimit("webSearches", unit: "searches"),
+            .values(
+                id: "zai.rateLimitResets",
+                provider: provider,
+                title: "Rate Limit Resets",
+                metricLabel: ZAIResetsMapper.lineLabel,
+                traySuffix: "resets",
+                showsResetExpiries: true
+            )
+                .exportingLimit(
+                    "rateLimitResets",
+                    kind: .balance,
+                    unit: "resets",
+                    source: .value(kind: .count, label: "available")
+                )
         ]
     }
 
@@ -70,7 +84,10 @@ final class ZAIProvider: ProviderRuntime {
                 return ProviderSnapshot.error(provider: provider, error: ZAIUsageError.noCodingPlan)
             }
             do {
-                let mapped = try ZAIUsageMapper.map(quotaBody: body, subscriptionBody: subscription)
+                var mapped = try ZAIUsageMapper.map(quotaBody: body, subscriptionBody: subscription)
+                if let resetsLine = await fetchResetsBestEffort(apiKey: auth.apiKey) {
+                    mapped.lines.append(resetsLine)
+                }
                 return ProviderSnapshot.make(provider: provider, plan: mapped.plan, lines: mapped.lines, refreshedAt: now())
             } catch {
                 return ProviderSnapshot.error(provider: provider, error: error)
@@ -106,6 +123,28 @@ final class ZAIProvider: ProviderRuntime {
             guard (200..<300).contains(response.statusCode) else { return nil }
             return response.body
         } catch {
+            return nil
+        }
+    }
+
+    /// Best-effort read of banked Session/Weekly resets. A network error, non-2xx, or malformed body
+    /// is logged and omits the row rather than failing the quota meters or reporting `0 available`.
+    private func fetchResetsBestEffort(apiKey: String) async -> MetricLine? {
+        let response: HTTPResponse
+        do {
+            response = try await usageClient.fetchResets(apiKey: apiKey)
+        } catch {
+            AppLog.warn(LogTag.plugin("zai"), "reset list fetch failed; omitting row: \(error.localizedDescription)")
+            return nil
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            AppLog.warn(LogTag.plugin("zai"), "reset list fetch failed (HTTP \(response.statusCode)); omitting row")
+            return nil
+        }
+        do {
+            return try ZAIResetsMapper.line(from: response.body, now: now())
+        } catch {
+            AppLog.warn(LogTag.plugin("zai"), "reset list unreadable; omitting row: \(error.localizedDescription)")
             return nil
         }
     }
