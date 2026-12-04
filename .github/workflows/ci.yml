@@ -13,13 +13,14 @@ permissions:
 jobs:
   check:
     name: Build and Test
-    # Builds against the macOS 26 SDK with the package's macOS 15 deployment target (Package.swift
-    # .macOS(.v15)), so this compiles the whole codebase — including the `if #available(macOS 26, *)`
-    # Liquid Glass branches — for the macOS 15 floor. That is the floor's compile guarantee: a binary
-    # built here reports minos 15.0. We do NOT add a macos-15 runner leg — back-deployment compiles
-    # against the newest SDK, and a stock macos-15 runner ships Swift 6.1 without the macOS 26 SDK, so
-    # it cannot build this package. Runtime verification on Sequoia is a manual smoke pass.
-    runs-on: macos-26
+    # Builds against the macOS 27 SDK (Xcode 27) with the package's macOS 15 deployment target
+    # (Package.swift .macOS(.v15)), so this compiles the whole codebase — including the
+    # `if #available(macOS 26, *)` Liquid Glass branches — for the macOS 15 floor. That is the
+    # floor's compile guarantee: a binary built here reports minos 15.0. We do NOT add a macos-15
+    # runner leg — back-deployment compiles against the newest SDK, and a stock macos-15 runner
+    # ships Swift 6.1 without the macOS 26+ SDK, so it cannot build this package. Runtime
+    # verification on Sequoia is a manual smoke pass.
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +40,7 @@ jobs:
   # release-ios.yml. Unsigned simulator build only — signing and upload happen only at release time.
   ios:
     name: Build iOS App
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

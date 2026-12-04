@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-26
+    runs-on: xcode-27
     # actions: write lets this job dispatch deploy-update-feed.yml the moment the feed is published,
     # instead of waiting for the whole run (the iOS jobs below can keep it open for up to an hour).
     permissions:
