@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.8.19
+
+### Chores
+- Move Apple CI and release jobs to the `xcode-27` runner for the iOS 27 SDK ([#207](https://github.com/mstallone/runway/pull/207)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.8.18...v0.8.19](https://github.com/mstallone/runway/compare/v0.8.18...v0.8.19)
+
+- [2772f35](https://github.com/mstallone/runway/commit/2772f3544dd80419f4d6faf09b58bd1c7a8d3faa) ci: move Apple CI and release jobs to xcode-27 runner for iOS 27 SDK (#207) by @mstallone
+
 ## v0.8.18
 
 ### New Features
