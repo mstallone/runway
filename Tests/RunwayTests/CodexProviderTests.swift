@@ -522,9 +522,9 @@ final class CodexUsageMapperTests: XCTestCase {
     // Regression: dollar amounts must group thousands (e.g. "$1,200.00") consistently with the
     // headline, which formats through `Formatters.currency`. Credit lines previously used a bare
     // `$%.2f` that dropped the separator.
-    func testCreditValuesRenderGroupedThousands() {
+    func testCreditValuesRenderGroupedThousands() throws {
         var data = WidgetData(title: "Extra Usage", icon: .providerMark("codex"), kind: .dollars, used: 0, limit: nil)
-        data.values = CodexUsageMapper.creditValues(remaining: 30000)
+        data.values = try XCTUnwrap(CodexUsageMapper.creditValues(remaining: 30000))
         // The row abbreviates ("$1.2K · 30K credits"); the hover tooltip keeps every digit.
         XCTAssertEqual(data.unboundedDetail, "$1.2K · 30K credits")
         XCTAssertEqual(data.unboundedTooltip, "$1,200.00 · 30,000 credits")

@@ -457,7 +457,7 @@ enum CursorUsageMapper {
         guard let cycleStart,
               let cycleEnd,
               cycleEnd > cycleStart,
-              let durationMs = ProviderParse.int(cycleEnd - cycleStart)
+              let durationMs = ProviderParse.nonnegativeInt((cycleEnd - cycleStart).rounded(.towardZero))
         else {
             return (cycleEnd.map { Date(timeIntervalSince1970: $0 / 1000) }, billingPeriodMs)
         }

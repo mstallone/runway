@@ -56,8 +56,8 @@ enum CodexUsageMapper {
         }
 
         if let remaining = readCreditsRemaining(response: response, body: body),
-           ProviderParse.int(remaining.rounded(.down)) != nil {
-            lines.append(.values(label: "Credits", values: creditValues(remaining: remaining)))
+           let values = creditValues(remaining: remaining) {
+            lines.append(.values(label: "Credits", values: values))
         }
 
         // The "no usage data" badge is appended by `CodexProvider` *after* the scanned spend
@@ -230,8 +230,12 @@ enum CodexUsageMapper {
     /// Codex CLI/plugin (so Runway's dollar agrees with Codex's own), which keeps the two values
     /// mutually consistent. Negative balances clamp to zero, so an exhausted balance reads
     /// "$0.00 · 0 credits" — a real, measured zero, not "No data".
-    static func creditValues(remaining: Double) -> [MetricValue] {
-        let credits = max(0, ProviderParse.int(remaining.rounded(.down)) ?? 0)
+    static func creditValues(remaining: Double) -> [MetricValue]? {
+        guard remaining.isFinite,
+              let credits = ProviderParse.nonnegativeInt(max(0, remaining).rounded(.down))
+        else {
+            return nil
+        }
         let usd = Double(credits) * creditUSDRate
         return [
             MetricValue(number: usd, kind: .dollars),
@@ -252,7 +256,7 @@ enum CodexUsageMapper {
     ) -> (count: Int, expiries: [Date])? {
         guard let source = resetCreditsSource(body: body, resetCredits: resetCredits),
               let count = ProviderParse.number(source["available_count"]), count >= 0,
-              let floored = ProviderParse.int(count.rounded(.down))
+              let floored = ProviderParse.nonnegativeInt(count.rounded(.down))
         else {
             return nil
         }

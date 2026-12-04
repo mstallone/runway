@@ -23,7 +23,7 @@ enum KimiUsageMapper {
             guard var row = quotaRow(detail, now: now) else { return nil }
             let window = item["window"] as? [String: Any] ?? [:]
             if let seconds = durationSeconds(item: item, detail: detail, window: window),
-               let periodMs = ProviderParse.int(seconds * 1_000) {
+               let periodMs = ProviderParse.nonnegativeInt((seconds * 1_000).rounded(.towardZero)) {
                 row.periodDurationMs = periodMs
             }
             return ClassifiedRow(row: row, kind: classify(item: item, detail: detail))

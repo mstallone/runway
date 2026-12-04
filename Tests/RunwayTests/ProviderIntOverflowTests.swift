@@ -3,18 +3,8 @@ import XCTest
 @testable import Runway
 
 final class ProviderIntOverflowTests: XCTestCase {
-    func testProviderParseIntRejectsOutOfRangeDoubles() {
-        XCTAssertNil(ProviderParse.int(1e300))
-        XCTAssertNil(ProviderParse.int(-1e300))
-        XCTAssertNil(ProviderParse.int(0x1p63))
-        XCTAssertNil(ProviderParse.int(.infinity))
-        XCTAssertNil(ProviderParse.int(.nan))
-        XCTAssertEqual(ProviderParse.int(42.9), 42)
-        XCTAssertEqual(ProviderParse.int(-0x1p63), Int.min)
-    }
-
     func testCompactDurationClampsHugeSpanInsteadOfTrapping() {
-        XCTAssertNotNil(Formatters.compactDuration(1e300))
+        XCTAssertEqual(Formatters.compactDuration(1e300), "6405119470038038d 18h")
     }
 
     func testCodexRejectsOversizedCreditsAndResetCount() throws {
@@ -32,6 +22,27 @@ final class ProviderIntOverflowTests: XCTestCase {
         let mapped = try CodexUsageMapper.mapUsageResponse(response)
         XCTAssertNil(mapped.lines.first { $0.label == "Credits" })
         XCTAssertNil(mapped.lines.first { $0.label == "Rate Limit Resets" })
+    }
+
+    func testCodexHugeNegativeBalanceClampsToZeroCredits() throws {
+        let response = HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "plan_type": "pro",
+              "credits": { "balance": -1e300 }
+            }
+            """.utf8)
+        )
+        let mapped = try CodexUsageMapper.mapUsageResponse(response)
+        guard case .values(_, let values, _, _, _, _)? = mapped.lines.first(where: { $0.label == "Credits" }) else {
+            return XCTFail("Expected Credits .values line clamped to zero")
+        }
+        XCTAssertEqual(values, CodexUsageMapper.creditValues(remaining: 0))
+        var data = WidgetData(title: "Extra Usage", icon: .providerMark("codex"), kind: .dollars, used: 0, limit: nil)
+        data.values = values
+        XCTAssertEqual(data.unboundedDetail, "$0.00 · 0 credits")
     }
 
     func testCursorFallsBackToDefaultBillingPeriodOnOversizedCycleDiff() throws {
@@ -66,6 +77,10 @@ final class ProviderIntOverflowTests: XCTestCase {
         }
         """.utf8)
         let mapped = try KimiUsageMapper.map(body)
-        XCTAssertFalse(mapped.lines.isEmpty)
+        guard case .progress(_, _, _, _, _, let periodMs, _) =
+            mapped.lines.first(where: { $0.label == "Weekly Usage" }) else {
+            return XCTFail("Expected Weekly Usage progress line")
+        }
+        XCTAssertEqual(periodMs, MetricPeriod.weekMs)
     }
 }

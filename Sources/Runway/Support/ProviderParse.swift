@@ -93,13 +93,6 @@ enum ProviderParse {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    /// Converts a finite `Double` to `Int` without trapping on values outside `Int`'s range.
-    /// `Double(Int.max)` rounds up to 2^63 (which itself traps), so the upper bound is strict `< 0x1p63`.
-    static func int(_ value: Double) -> Int? {
-        guard value.isFinite, value >= -0x1p63, value < 0x1p63 else { return nil }
-        return Int(value)
-    }
-
     /// A whole, non-negative count that fits an `Int`, or nil. `Int(Double)` traps at and above
     /// 2^63, so counts read from a log or an API go through this, `tokenCount` or
     /// `clampedTokenCount` instead of a bare conversion.
