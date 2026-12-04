@@ -38,6 +38,7 @@ struct NotificationsSettingsPane: View {
                 toggleRow(.underTenPercent, isOn: $notifications.underTenPercent)
                 toggleRow(.healthyToClose, isOn: $notifications.healthyToClose)
                 toggleRow(.closeToRunningOut, isOn: $notifications.closeToRunningOut)
+                toggleRow(.useItOrLoseIt, isOn: $notifications.useItOrLoseIt)
                 Divider()
                 HStack {
                     Text("Reset Expiry Reminders")

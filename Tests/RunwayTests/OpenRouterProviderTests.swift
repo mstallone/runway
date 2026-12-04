@@ -103,11 +103,81 @@ final class OpenRouterUsageMapperTests: XCTestCase {
         XCTAssertNil(progress(mapped.lines, "Key Limit"))
     }
 
+    func testKeyLimitDerivesUTCResetWindows() throws {
+        // Wednesday 2026-06-17 15:30:00 UTC
+        let now = RunwayISO8601.date(from: "2026-06-17T15:30:00Z")!
+
+        let daily = OpenRouterUsageMapper.keyMetrics(
+            from: ["limit": 10, "limit_remaining": 4, "limit_reset": "daily"],
+            now: now
+        )
+        let dailyLine = try XCTUnwrap(progressDetails(daily.lines, "Key Limit"))
+        XCTAssertEqual(dailyLine.resetsAt, RunwayISO8601.date(from: "2026-06-18T00:00:00Z"))
+        XCTAssertEqual(dailyLine.periodDurationMs, MetricPeriod.dayMs)
+
+        let weekly = OpenRouterUsageMapper.keyMetrics(
+            from: ["limit": 10, "limit_remaining": 4, "limit_reset": "weekly"],
+            now: now
+        )
+        let weeklyLine = try XCTUnwrap(progressDetails(weekly.lines, "Key Limit"))
+        // ISO-8601 week starting Monday 2026-06-15 ends Monday 2026-06-22 00:00:00 UTC.
+        XCTAssertEqual(weeklyLine.resetsAt, RunwayISO8601.date(from: "2026-06-22T00:00:00Z"))
+        XCTAssertEqual(weeklyLine.periodDurationMs, MetricPeriod.weekMs)
+
+        let monthly = OpenRouterUsageMapper.keyMetrics(
+            from: ["limit": 10, "limit_remaining": 4, "limit_reset": "monthly"],
+            now: now
+        )
+        let monthlyLine = try XCTUnwrap(progressDetails(monthly.lines, "Key Limit"))
+        XCTAssertEqual(monthlyLine.resetsAt, RunwayISO8601.date(from: "2026-07-01T00:00:00Z"))
+        XCTAssertEqual(monthlyLine.periodDurationMs, 30 * MetricPeriod.dayMs)
+
+        let lifetime = OpenRouterUsageMapper.keyMetrics(
+            from: ["limit": 10, "limit_remaining": 4],
+            now: now
+        )
+        let lifetimeLine = try XCTUnwrap(progressDetails(lifetime.lines, "Key Limit"))
+        XCTAssertNil(lifetimeLine.resetsAt)
+        XCTAssertNil(lifetimeLine.periodDurationMs)
+    }
+
+    func testManagementKeyReturnsEmptyKeyLines() {
+        let mapped = OpenRouterUsageMapper.keyMetrics(from: [
+            "is_free_tier": false,
+            "is_management_key": true,
+            "usage_daily": 0,
+            "usage_weekly": 0,
+            "usage_monthly": 0
+        ])
+        XCTAssertEqual(mapped.plan, "Pay as you go")
+        XCTAssertTrue(mapped.isManagementKey)
+        XCTAssertTrue(mapped.lines.isEmpty)
+    }
+
+    func testKeysPageSpendFailsClosedOnMissingFieldOrNonArrayData() {
+        let missingWeekly = Data(#"{"data":[{"usage_daily":1.0,"usage_monthly":3.0}]}"#.utf8)
+        XCTAssertThrowsError(try OpenRouterUsageMapper.keysPageSpend(from: missingWeekly)) { error in
+            XCTAssertEqual(error as? OpenRouterUsageError, .invalidResponse)
+        }
+
+        let nonArrayData = Data(#"{"data":{"usage_daily":1.0,"usage_weekly":2.0,"usage_monthly":3.0}}"#.utf8)
+        XCTAssertThrowsError(try OpenRouterUsageMapper.keysPageSpend(from: nonArrayData)) { error in
+            XCTAssertEqual(error as? OpenRouterUsageError, .invalidResponse)
+        }
+    }
+
     private func progress(_ lines: [MetricLine], _ label: String) -> (used: Double, limit: Double)? {
-        guard case .progress(_, let used, let limit, _, _, _, _) = lines.first(where: { $0.label == label }) else {
+        progressDetails(lines, label).map { ($0.used, $0.limit) }
+    }
+
+    private func progressDetails(
+        _ lines: [MetricLine],
+        _ label: String
+    ) -> (used: Double, limit: Double, resetsAt: Date?, periodDurationMs: Int?)? {
+        guard case .progress(_, let used, let limit, _, let resetsAt, let periodDurationMs, _) = lines.first(where: { $0.label == label }) else {
             return nil
         }
-        return (used, limit)
+        return (used, limit, resetsAt, periodDurationMs)
     }
 
     private func dollars(_ lines: [MetricLine], _ label: String) -> Double? {
@@ -243,6 +313,157 @@ final class OpenRouterProviderTests: XCTestCase {
 
         try provider.deleteAPIKey()
         XCTAssertEqual(provider.apiKeyStatus, .fromEnvironment)
+    }
+
+    func testManagementKeySumsPaginatedKeysSpendRegardlessOfPageSize() async throws {
+        // Short page (2 items) followed by another non-empty page (1 item) then an empty page:
+        // advancing offset by returned count sums every page without assuming a 100-item page size.
+        let page0 = [
+            ["usage_daily": 1.0, "usage_weekly": 2.0, "usage_monthly": 5.0],
+            ["usage_daily": 2.5, "usage_weekly": 4.0, "usage_monthly": 10.0]
+        ]
+        let page1 = [
+            ["usage_daily": 1.5, "usage_weekly": 3.0, "usage_monthly": 7.0]
+        ]
+        let http = RoutingHTTPClient { request in
+            switch request.url.absoluteString {
+            case OpenRouterUsageClient.creditsURL:
+                return jsonResponse(["data": ["total_credits": 100, "total_usage": 25]])
+            case OpenRouterUsageClient.keyURL:
+                return jsonResponse([
+                    "data": [
+                        "is_free_tier": false,
+                        "is_management_key": true,
+                        "usage_daily": 0,
+                        "usage_weekly": 0,
+                        "usage_monthly": 0
+                    ]
+                ])
+            case "\(OpenRouterUsageClient.keysURL)?include_disabled=true&include_expired=true&offset=0":
+                return jsonResponse(["data": page0])
+            case "\(OpenRouterUsageClient.keysURL)?include_disabled=true&include_expired=true&offset=2":
+                return jsonResponse(["data": page1])
+            case "\(OpenRouterUsageClient.keysURL)?include_disabled=true&include_expired=true&offset=3":
+                return jsonResponse(["data": []])
+            default:
+                XCTFail("unexpected request: \(request.url.absoluteString)")
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let provider = OpenRouterProvider(
+            authStore: makeAuthStore(key: "sk-or-mgmt"),
+            usageClient: OpenRouterUsageClient(http: http)
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertEqual(snapshot.plan, "Pay as you go")
+        XCTAssertEqual(try XCTUnwrap(dollarValue(snapshot, "Balance")), 75.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(dollarValue(snapshot, "Today")), 5.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(dollarValue(snapshot, "This Week")), 9.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(dollarValue(snapshot, "This Month")), 22.0, accuracy: 0.001)
+        XCTAssertNil(snapshot.line(label: "Key Limit"))
+    }
+
+    func testManagementKeyOmitsPeriodSpendWhenLaterPageFails() async throws {
+        let page0 = [
+            ["usage_daily": 1.0, "usage_weekly": 2.0, "usage_monthly": 3.0]
+        ]
+        let http = RoutingHTTPClient { request in
+            switch request.url.absoluteString {
+            case OpenRouterUsageClient.creditsURL:
+                return jsonResponse(["data": ["total_credits": 100, "total_usage": 25]])
+            case OpenRouterUsageClient.keyURL:
+                return jsonResponse(["data": ["is_free_tier": false, "is_management_key": true]])
+            case "\(OpenRouterUsageClient.keysURL)?include_disabled=true&include_expired=true&offset=0":
+                return jsonResponse(["data": page0])
+            default:
+                return HTTPResponse(statusCode: 503, headers: [:], body: Data())
+            }
+        }
+        let provider = OpenRouterProvider(
+            authStore: makeAuthStore(key: "sk-or-mgmt"),
+            usageClient: OpenRouterUsageClient(http: http)
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertNil(snapshot.errorText)
+        XCTAssertEqual(try XCTUnwrap(dollarValue(snapshot, "Balance")), 75.0, accuracy: 0.001)
+        XCTAssertNil(snapshot.line(label: "Today"))
+        XCTAssertNil(snapshot.line(label: "This Week"))
+        XCTAssertNil(snapshot.line(label: "This Month"))
+    }
+
+    func testManagementKeySurfacesKeysErrorWhenCreditsAlsoFails() async {
+        let http = RoutingHTTPClient { request in
+            switch request.url.absoluteString {
+            case OpenRouterUsageClient.creditsURL:
+                return HTTPResponse(statusCode: 403, headers: [:], body: Data("{}".utf8))
+            case OpenRouterUsageClient.keyURL:
+                return jsonResponse(["data": ["is_free_tier": false, "is_management_key": true]])
+            default:
+                return HTTPResponse(statusCode: 503, headers: [:], body: Data())
+            }
+        }
+        let provider = OpenRouterProvider(
+            authStore: makeAuthStore(key: "sk-or-mgmt"),
+            usageClient: OpenRouterUsageClient(http: http)
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertEqual(snapshot.errorText, OpenRouterUsageError.requestFailed(503).localizedDescription)
+    }
+
+    func testManagementKeyCapsPaginationAndOmitsSpendWhenUnbounded() async throws {
+        let nonEmptyPage = [
+            ["usage_daily": 0.1, "usage_weekly": 0.1, "usage_monthly": 0.1]
+        ]
+        let http = RoutingHTTPClient { request in
+            switch request.url.absoluteString {
+            case OpenRouterUsageClient.creditsURL:
+                return jsonResponse(["data": ["total_credits": 50, "total_usage": 10]])
+            case OpenRouterUsageClient.keyURL:
+                return jsonResponse(["data": ["is_free_tier": false, "is_management_key": true]])
+            default:
+                return jsonResponse(["data": nonEmptyPage])
+            }
+        }
+        let provider = OpenRouterProvider(
+            authStore: makeAuthStore(key: "sk-or-mgmt"),
+            usageClient: OpenRouterUsageClient(http: http)
+        )
+
+        let snapshot = await provider.refresh()
+
+        let keysCalls = http.requests.filter { $0.url.absoluteString.hasPrefix(OpenRouterUsageClient.keysURL) }
+        XCTAssertEqual(keysCalls.count, OpenRouterUsageClient.maxKeysPages)
+        XCTAssertEqual(try XCTUnwrap(dollarValue(snapshot, "Balance")), 40.0, accuracy: 0.001)
+        XCTAssertNil(snapshot.line(label: "Today"))
+    }
+
+    func testStandardKeyNeverFetchesListedKeys() async {
+        let http = RoutingHTTPClient { request in
+            if request.url.absoluteString == OpenRouterUsageClient.creditsURL {
+                return jsonResponse(["data": ["total_credits": 50, "total_usage": 10]])
+            }
+            return jsonResponse(["data": ["is_free_tier": false, "usage_daily": 1.25]])
+        }
+        let provider = OpenRouterProvider(
+            authStore: makeAuthStore(key: "sk-or-std"),
+            usageClient: OpenRouterUsageClient(http: http)
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertFalse(http.requests.contains { $0.url.absoluteString.hasPrefix(OpenRouterUsageClient.keysURL) })
+        XCTAssertEqual(dollarValue(snapshot, "Today"), 1.25)
+    }
+
+    private func dollarValue(_ snapshot: ProviderSnapshot, _ label: String) -> Double? {
+        guard case .values(_, let values, _, _, _, _) = snapshot.line(label: label) else { return nil }
+        return values.first(where: { $0.kind == .dollars })?.number
     }
 
     private func makeAuthStore(key: String) -> OpenRouterAuthStore {

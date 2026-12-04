@@ -14,6 +14,7 @@ final class NotificationSettingsStore {
     private static let underTenKey = "runway.notifications.underTenPercent"
     private static let healthyToCloseKey = "runway.notifications.healthyToClose"
     private static let closeToRunningOutKey = "runway.notifications.closeToRunningOut"
+    private static let useItOrLoseItKey = "runway.notifications.useItOrLoseIt"
     private static let resetExpiryKey = "runway.notifications.resetExpiryReminders"
 
     var resetExpiryReminders: Bool {
@@ -38,11 +39,17 @@ final class NotificationSettingsStore {
         didSet { defaults.set(closeToRunningOut, forKey: Self.closeToRunningOutKey) }
     }
 
+    /// Alert when a weekly or monthly limit has over 50% left within 24 hours of reset.
+    var useItOrLoseIt: Bool {
+        didSet { defaults.set(useItOrLoseIt, forKey: Self.useItOrLoseItKey) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.underTenPercent = defaults.bool(forKey: Self.underTenKey, default: false)
         self.healthyToClose = defaults.bool(forKey: Self.healthyToCloseKey, default: false)
         self.closeToRunningOut = defaults.bool(forKey: Self.closeToRunningOutKey, default: false)
+        self.useItOrLoseIt = defaults.bool(forKey: Self.useItOrLoseItKey, default: false)
         self.resetExpiryReminders = defaults.bool(forKey: Self.resetExpiryKey, default: false)
     }
 
@@ -51,12 +58,13 @@ final class NotificationSettingsStore {
         PaceNotificationToggles(
             underTenPercent: underTenPercent,
             healthyToClose: healthyToClose,
-            closeToRunningOut: closeToRunningOut
+            closeToRunningOut: closeToRunningOut,
+            useItOrLoseIt: useItOrLoseIt
         )
     }
 
     /// True when at least one trigger is on — used to decide whether to request authorization (when the
     /// first trigger is turned on) and whether the Settings permission notice should show. Turning all
     /// triggers off silences everything.
-    var anyEnabled: Bool { underTenPercent || healthyToClose || closeToRunningOut || resetExpiryReminders }
+    var anyEnabled: Bool { toggles.anyEnabled || resetExpiryReminders }
 }

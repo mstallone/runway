@@ -266,4 +266,24 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
         await store.evaluateNotifications(now: base)   // attempt 2 (re-tried)
         XCTAssertEqual(recorder.posts.count, 2, "failed delivery should retry on the next tick")
     }
+
+    func testUseItOrLoseItFiresThroughTheStoreWhenSoleToggleOn() async {
+        // Regression guard for `WidgetDataStore.evaluateNotifications` (`guard toggles.anyEnabled`):
+        // when Use It or Lose It is the only enabled toggle, the store must still evaluate and fire.
+        let settings = NotificationSettingsStore(defaults: makeUserDefaults("unused-only-settings"))
+        settings.useItOrLoseIt = true
+        let recorder = Recorder()
+        let (store, _, _) = makeStore(used: 20, settings: settings, recorder: recorder, defaultsName: "unused-only")
+        await store.refreshAll(force: true)
+
+        // Prime more than 24 hours before reset.
+        await store.evaluateNotifications(now: resetsAt.addingTimeInterval(-36 * 3600))
+        XCTAssertTrue(recorder.posts.isEmpty)
+
+        // Cross into the last 24 hours with 80% left (>50%).
+        await store.evaluateNotifications(now: resetsAt.addingTimeInterval(-12 * 3600))
+        XCTAssertEqual(recorder.posts.count, 1)
+        XCTAssertEqual(recorder.posts.first?.0, "test.useItOrLoseIt")
+        XCTAssertEqual(recorder.posts.first?.1, "Use It or Lose It")
+    }
 }
