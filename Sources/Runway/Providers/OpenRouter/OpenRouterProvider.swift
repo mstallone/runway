@@ -97,12 +97,14 @@ final class OpenRouterProvider: ProviderRuntime {
         return ProviderSnapshot.error(provider: provider, error: error)
     }
 
-    /// Paginates `/api/v1/keys` to sum account-wide period spend for a management key. Any page
-    /// failure aborts the whole sum so we never understate spend.
+    /// Paginates `/api/v1/keys` to sum period spend across listed keys in the default workspace for
+    /// a management key. Advances `offset` by each page's actual item count and stops only on an
+    /// empty page so pagination never assumes a fixed server page size. Any page failure aborts the
+    /// whole sum so we never publish a partial total.
     private func fetchListedKeysSpend(apiKey: String) async -> Result<OpenRouterSpend, OpenRouterUsageError> {
         var total = OpenRouterSpend.zero
-        for page in 0..<OpenRouterUsageClient.maxKeysPages {
-            let offset = page * OpenRouterUsageClient.keysPageSize
+        var offset = 0
+        for _ in 0..<OpenRouterUsageClient.maxKeysPages {
             let response: HTTPResponse
             do {
                 response = try await usageClient.fetchKeysPage(apiKey: apiKey, offset: offset)
@@ -118,10 +120,11 @@ final class OpenRouterProvider: ProviderRuntime {
             } catch {
                 return .failure(.invalidResponse)
             }
-            total = pageSpend.reduce(total, +)
-            if pageSpend.count < OpenRouterUsageClient.keysPageSize {
+            if pageSpend.isEmpty {
                 return .success(total)
             }
+            total = pageSpend.reduce(total, +)
+            offset += pageSpend.count
         }
         return .failure(.invalidResponse)
     }

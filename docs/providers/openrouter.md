@@ -1,18 +1,18 @@
 # OpenRouter
 
-Tracks your [OpenRouter](https://openrouter.ai) credit balance and spend from your account API key.
+Tracks your [OpenRouter](https://openrouter.ai) credit balance and spend from a standard API key or a Management key.
 
 ## What it tracks
 
 | Metric | Meaning |
 |---|---|
 | Balance | Prepaid credits remaining (account-wide) |
-| Today | Spend so far today (account-wide across workspace keys for a Management key, or this key's own spend for a standard key) |
+| Today | Spend so far today |
 | This Week | Spend so far this week |
 | This Month | Spend so far this month |
 | Key Limit | Spend in the current limit window against this key's cap, with its UTC reset window when `limit_reset` is daily, weekly, or monthly. Shown only for standard keys that have a cap configured |
 
-Runway shows the reported tier (such as "Pay as you go" or "Free tier") in the provider's header. Balance has no limit, so it does not trigger Almost Out alerts; only Key Limit can.
+With a standard key, Today, This Week, and This Month show that key's own spend. With a Management key, they sum the spend across listed keys (including disabled and expired keys, excluding deleted keys) in your default workspace. Runway shows the reported tier (such as "Pay as you go" or "Free tier") in the provider's header. Balance has no limit, so it does not trigger Almost Out alerts; only Key Limit can.
 
 ## Where credentials come from
 
@@ -43,7 +43,7 @@ REST calls with a `Bearer` token against `https://openrouter.ai/api/v1`:
 
 - `GET /credits`: account-wide `total_credits` and `total_usage`. Balance comes from `total_credits - total_usage`.
 - `GET /key`: the tier, `is_management_key`, and (for standard keys) daily, weekly, and monthly spend plus an optional per-key cap (`limit` minus `limit_remaining`, with UTC reset windows for `daily`, `weekly` starting Monday, and `monthly`).
-- `GET /keys?include_disabled=true&include_expired=true&offset=...`: for a Management key (`is_management_key: true`), paginated across up to 50 pages of 100 keys and summed for account-wide Today, This Week, and This Month spend (a management key cannot run inference, so its own `/key` spend is always `$0.00`). If any page fails, the failure is logged and the three period spend rows are omitted rather than publishing a partial sum.
+- `GET /keys?include_disabled=true&include_expired=true&offset=...`: for a Management key (`is_management_key: true`), paginated by advancing `offset` by each page's item count until an empty page is returned (up to 50 pages) and summed for Today, This Week, and This Month spend across listed keys in the default workspace (a management key cannot run inference, so its own `/key` spend is always `$0.00`). If any page fails or pagination does not terminate, the failure is logged and the three period spend rows are omitted rather than publishing a partial sum.
 
 The `/credits` and `/key` calls are independent, and the card renders whatever succeeded: if one fails, the other's metrics still show. OpenRouter restricts some endpoints to certain key types, so the key is reported as invalid only when both calls return 401 or 403.
 

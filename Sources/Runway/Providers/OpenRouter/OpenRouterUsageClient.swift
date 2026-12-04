@@ -4,7 +4,6 @@ struct OpenRouterUsageClient: Sendable {
     static let creditsURL = "https://openrouter.ai/api/v1/credits"
     static let keyURL = "https://openrouter.ai/api/v1/key"
     static let keysURL = "https://openrouter.ai/api/v1/keys"
-    static let keysPageSize = 100
     /// Bounds pagination if OpenRouter ever ignores `offset`.
     static let maxKeysPages = 50
 

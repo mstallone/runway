@@ -15,7 +15,7 @@ struct OpenRouterSpend: Equatable, Sendable {
 /// Builds metric lines from the OpenRouter `/credits`, `/key`, and `/keys` payloads. Each endpoint
 /// maps independently so the provider can show whatever succeeded: `/credits` carries Balance,
 /// `/key` identifies management vs standard keys and carries tier + standard-key spend/cap, and
-/// `/keys` aggregates account-wide period spend for management keys.
+/// `/keys` sums period spend across listed keys in the default workspace for management keys.
 enum OpenRouterUsageMapper {
     /// OpenRouter wraps every payload in `{ "data": { ... } }`.
     static func dataObject(_ body: Data) -> [String: Any]? {
