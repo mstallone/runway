@@ -306,14 +306,16 @@ final class CodexProvider: ProviderRuntime {
         let note = Self.localUsageSourceNote(hasPi: piScan != nil, hasOpenCode: openCodeScan != nil)
         var usageHistory: ProviderUsageHistory?
         // Cancellation must not publish a partial combined history.
-        if !Task.isCancelled, let scan = DailyUsageAccumulator.merged([nativeScan, piScan, openCodeScan]) {
-            usageHistory = ProviderUsageHistory(
-                series: scan.series,
-                modelUsage: scan.modelUsage,
-                unknownModelsByDay: scan.unknownModelsByDay
-            )
+        if !Task.isCancelled {
+            if let scan = DailyUsageAccumulator.merged([nativeScan, piScan, openCodeScan]) {
+                usageHistory = ProviderUsageHistory(
+                    series: scan.series,
+                    modelUsage: scan.modelUsage,
+                    unknownModelsByDay: scan.unknownModelsByDay
+                )
+            }
+            AppLog.info(LogTag.plugin("codex"), "local history scan completed")
         }
-        AppLog.info(LogTag.plugin("codex"), "local history scan completed")
         return CodexLocalHistory(sourceNote: note, usageHistory: usageHistory)
     }
 

@@ -3,30 +3,38 @@ import XCTest
 
 @MainActor
 final class CodexHistoryRefreshTests: XCTestCase {
-    func testSlowScanDoesNotBlockOrRestartAndCompletedResultIsCollected() async {
+    func testSlowScanDoesNotBlockOrRestartAndRetainedResultStartsFreshScanWithoutOverlap() async {
         let refresh = CodexHistoryRefresh<Int>()
-        var continuation: CheckedContinuation<Int, Never>?
+        var continuations: [CheckedContinuation<Int, Never>] = []
         var starts = 0
         let operation: @MainActor () async -> Int = {
             starts += 1
-            return await withCheckedContinuation { continuation = $0 }
+            return await withCheckedContinuation { continuations.append($0) }
         }
 
+        // First call times out; one scan is in flight.
         let first = await refresh.value(wait: .zero, operation: operation)
         XCTAssertNil(first)
-        while continuation == nil { await Task.yield() }
+        while continuations.isEmpty { await Task.yield() }
 
+        // Second call while scan 1 is still running does not start a second scan.
         let second = await refresh.value(wait: .zero, operation: operation)
         XCTAssertNil(second)
         XCTAssertEqual(starts, 1)
 
-        continuation?.resume(returning: 42)
-        let completed = await refresh.value(wait: .seconds(1), operation: operation)
-        XCTAssertEqual(completed, 42)
-        XCTAssertEqual(starts, 1)
+        // Scan 1 finishes; third call collects 42 and starts scan 2 (still slow) without overlap.
+        continuations[0].resume(returning: 42)
+        while !refresh.hasRetainedResult { await Task.yield() }
+        let collected = await refresh.value(wait: .zero, operation: operation)
+        XCTAssertEqual(collected, 42)
+        while continuations.count < 2 { await Task.yield() }
+        XCTAssertEqual(starts, 2)
 
-        let next = await refresh.value(wait: .seconds(1)) { 43 }
-        XCTAssertEqual(next, 43)
+        // Scan 2 finishes; fourth call gets fresh 44 when the next scan lands within budget.
+        continuations[1].resume(returning: 43)
+        while !refresh.hasRetainedResult { await Task.yield() }
+        let next = await refresh.value(wait: .seconds(1)) { 44 }
+        XCTAssertEqual(next, 44, "when the fresh scan lands within budget, it supersedes the retained value")
     }
 
     func testCancelledWaitDoesNotDiscardInFlightScan() async {
@@ -42,12 +50,55 @@ final class CodexHistoryRefreshTests: XCTestCase {
         let cancelled = await waiter.value
         XCTAssertNil(cancelled)
 
-        release?.resume(returning: 9)
-        let recovered = await refresh.value(wait: .seconds(1)) {
-            XCTFail("Duplicate scan")
-            return 0
+        // Start a second waiter while scan 1 is still in flight; it must attach instead of starting a duplicate.
+        let secondWaiter = Task {
+            await refresh.value(wait: .seconds(1)) {
+                XCTFail("Duplicate scan")
+                return 0
+            }
         }
+        await Task.yield()
+        release?.resume(returning: 9)
+        let recovered = await secondWaiter.value
         XCTAssertEqual(recovered, 9)
+    }
+
+    func testCancelledWaitWithRetainedResultDoesNotStartDuplicateScan() async {
+        let refresh = CodexHistoryRefresh<Int>()
+        var continuations: [CheckedContinuation<Int, Never>] = []
+        var starts = 0
+        let operation: @MainActor () async -> Int = {
+            starts += 1
+            return await withCheckedContinuation { continuations.append($0) }
+        }
+
+        // Seed a retained result (10) from scan 1.
+        _ = await refresh.value(wait: .zero, operation: operation)
+        while continuations.isEmpty { await Task.yield() }
+        continuations[0].resume(returning: 10)
+        while !refresh.hasRetainedResult { await Task.yield() }
+
+        // Waiter 2 consumes retained 10, starts scan 2, then gets cancelled before scan 2 finishes.
+        let waiter2 = Task {
+            await refresh.value(wait: .seconds(30), operation: operation)
+        }
+        while continuations.count < 2 { await Task.yield() }
+        XCTAssertEqual(starts, 2)
+        waiter2.cancel()
+        let cancelled = await waiter2.value
+        XCTAssertNil(cancelled)
+
+        // Waiter 3 arrives while scan 2 is still in flight: must NOT start scan 3, and returns retained 10.
+        let fallback = await refresh.value(wait: .zero, operation: operation)
+        XCTAssertEqual(fallback, 10)
+        XCTAssertEqual(starts, 2, "must not start a third scan while scan 2 is still running")
+
+        continuations[1].resume(returning: 20)
+        while !refresh.hasRetainedResult { await Task.yield() }
+        let collected = await refresh.value(wait: .zero, operation: operation)
+        XCTAssertEqual(collected, 20)
+        while continuations.count < 3 { await Task.yield() }
+        continuations[2].resume(returning: 30)
     }
 
     func testNilBudgetWaitsInFullForSlowScan() async {
@@ -208,8 +259,88 @@ final class CodexHistoryRefreshTests: XCTestCase {
         XCTAssertNotNil(completed.line(label: "Today"))
         XCTAssertNil(completed.warning)
         XCTAssertEqual(completed.loginRequired, false)
-        let starts = await gate.starts
-        XCTAssertEqual(starts, 1)
+    }
+
+    func testPendingCodexSnapshotPreservesLastGoodSpendAndUnlocksResetRemindersInStore() async throws {
+        let now = RunwayISO8601.date(from: "2026-06-18T12:00:00Z")!
+        let expiry = now.addingTimeInterval(3 * 24 * 3600)
+        let suite = "RunwayTests.CodexPendingStore.\(UUID().uuidString)"
+        let defaults = UserDefaults(testSuiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        let gate = PricingGate()
+        let home = try CodexLogFixture.makeHome(files: [
+            "sessions/rollout-store.jsonl": [
+                CodexLogFixture.turnContext(timestamp: "2026-06-18T10:00:00Z", model: "gpt-5.2"),
+                CodexLogFixture.tokenCount(
+                    timestamp: "2026-06-18T10:01:00Z",
+                    last: CodexLogFixture.usage(input: 1000, output: 500)
+                )
+            ].joined(separator: "\n")
+        ])
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let codex = CodexProvider(
+            localHistoryWait: .zero,
+            authStore: CodexAuthStore(
+                environment: FakeEnvironment(["CODEX_HOME": "/tmp/codex-pending-store"]),
+                files: FakeFiles(["/tmp/codex-pending-store/auth.json": #"{"tokens":{"access_token":"token"}}"#]),
+                keychain: FakeKeychain(),
+                now: { now }
+            ),
+            usageClient: CodexUsageClient(http: RoutingHTTPClient { request in
+                if request.url == CodexUsageClient.resetCreditsURL {
+                    let iso = RunwayISO8601.string(from: expiry)
+                    return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"available_count":1,"credits":[{"status":"available","expires_at":"\#(iso)"}]}"#.utf8))
+                }
+                return HTTPResponse(
+                    statusCode: 200,
+                    headers: [:],
+                    body: Data(#"{"rate_limit":{"secondary_window":{"used_percent":40,"limit_window_seconds":604800,"reset_after_seconds":3600}}}"#.utf8)
+                )
+            }),
+            logUsageScanner: CodexLogFixture.scanner(home: home),
+            openCodeUsageScanner: CodexLogFixture.inactiveOpenCodeScanner(),
+            now: { now },
+            pricing: { await gate.value() },
+            piUsageCardID: nil
+        )
+
+        // Seed a last-good snapshot with spend history before the slow refresh runs.
+        let seededDay = DailyUsageEntry(date: DailyUsageAccumulator.dayKey(from: now), totalTokens: 5000, costUSD: 2.5)
+        let seededHistory = ProviderUsageHistory(series: DailyUsageSeries(daily: [seededDay]))
+        let seededSnapshot = ProviderSnapshot.make(
+            provider: codex.provider,
+            plan: "Pro",
+            lines: [.values(label: "Today", values: [MetricValue(number: 2.5, kind: .dollars, estimated: true)])],
+            refreshedAt: now.addingTimeInterval(-600),
+            usageHistory: seededHistory
+        )
+        let cache = ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots", ttl: 3600, now: { now })
+        cache.store(seededSnapshot, producedByIdentityKey: codex.snapshotAccountIdentityKey)
+
+        let registry = WidgetRegistry.from([codex])
+        let store = WidgetDataStore(
+            registry: registry,
+            providers: [codex],
+            cache: cache,
+            defaults: defaults,
+            now: { now }
+        )
+        XCTAssertNotNil(store.snapshots["codex"], "seeded last-good snapshot should load from cache")
+
+        // Force refresh hits the gated scan -> publishes live Weekly + resets + pending notice,
+        // preserves last-good Today spend, and unlocks reset-credit reminders (`canNotify == true`).
+        let outcome = await store.refresh(providerID: "codex", force: true)
+        XCTAssertEqual(outcome, .refreshed)
+        XCTAssertEqual(store.snapshots["codex"]?.warning, "Local token history is still updating.")
+        XCTAssertNotNil(store.snapshots["codex"]?.line(label: "Weekly"))
+        XCTAssertNotNil(store.snapshots["codex"]?.line(label: "Today"), "last-good spend history must be preserved while pending")
+        let reminderMetrics = store.resetExpiryNotificationMetrics()
+        XCTAssertEqual(reminderMetrics.count, 1)
+        XCTAssertEqual(reminderMetrics.first?.canNotify, true, "pending-history notice must not block reset reminders")
+
+        await gate.release()
     }
 
     func testCompletedEmptyHistoryStillShowsNoUsageDataBadge() async {

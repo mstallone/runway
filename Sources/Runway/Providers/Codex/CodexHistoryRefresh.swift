@@ -1,14 +1,19 @@
 import Foundation
 
 /// Runs at most one local history scan at a time and bounds how long a live quota refresh waits for
-/// it. If a large rollout archive takes longer than `wait`, the caller gets `nil` and publishes live
-/// quota immediately while the single scan finishes in the background; a later refresh collects the
-/// completed result. Passing `wait: nil` waits in full (used by the one-shot CLI so exiting doesn't
-/// abort an in-flight scan).
+/// it. If a large rollout archive takes longer than `wait`, the caller gets `nil` (or a retained
+/// result from an earlier deferred scan) and publishes live quota immediately while the single scan
+/// finishes in the background. When a retained result is present, the next refresh also kicks off a
+/// fresh scan within its wait budget so consistently slow archives never alternate pending/stale.
+/// Passing `wait: nil` waits in full (used by the one-shot CLI so exiting doesn't abort a scan).
 @MainActor
 final class CodexHistoryRefresh<Value: Sendable> {
     private var task: Task<Void, Never>?
     private var completed: Value?
+
+    var hasRetainedResult: Bool {
+        completed != nil && task == nil
+    }
 
     deinit {
         task?.cancel()
@@ -16,11 +21,15 @@ final class CodexHistoryRefresh<Value: Sendable> {
 
     func value(wait: Duration?, operation: @escaping @MainActor () async -> Value) async -> Value? {
         guard !Task.isCancelled else { return nil }
-        if completed == nil && task == nil {
+        let retained = completed
+        completed = nil
+        if task == nil {
             task = Task(priority: .utility) { [weak self] in
                 let value = await operation()
+                guard let self else { return }
+                self.task = nil
                 guard !Task.isCancelled else { return }
-                self?.completed = value
+                self.completed = value
             }
         }
         if let wait {
@@ -33,9 +42,14 @@ final class CodexHistoryRefresh<Value: Sendable> {
         } else if let inFlight = task {
             await inFlight.value
         }
-        guard !Task.isCancelled, let result = completed else { return nil }
-        completed = nil
-        task = nil
-        return result
+        guard !Task.isCancelled else {
+            if completed == nil { completed = retained }
+            return nil
+        }
+        if let fresh = completed {
+            completed = nil
+            return fresh
+        }
+        return retained
     }
 }
