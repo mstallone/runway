@@ -131,7 +131,8 @@ enum CursorUsageMapper {
         usage: [String: Any],
         planName: String?,
         creditGrants: [String: Any]?,
-        stripeBalanceCents: Double
+        stripeBalanceCents: Double,
+        unified: CursorUnifiedBilling? = nil
     ) throws -> CursorMappedUsage {
         let facts = CursorPlanUsageFacts(usage: usage, planName: planName)
         guard facts.isEnabled,
@@ -146,7 +147,11 @@ enum CursorUsageMapper {
 
         var lines: [MetricLine] = []
         var lineTitles: [String: String] = [:]
-        appendCredits(creditGrants: creditGrants, stripeBalanceCents: stripeBalanceCents, to: &lines)
+        if let unified {
+            appendUnifiedCredits(unified.creditBalance, to: &lines)
+        } else {
+            appendCredits(creditGrants: creditGrants, stripeBalanceCents: stripeBalanceCents, to: &lines)
+        }
 
         let planUsedCents = ProviderParse.number(planUsage["totalSpend"])
             ?? ((facts.limit ?? 0) - (ProviderParse.number(planUsage["remaining"]) ?? 0))
@@ -204,6 +209,11 @@ enum CursorUsageMapper {
                 resetsAt: cycle.resetsAt,
                 periodDurationMs: cycle.periodDurationMs
             ))
+        }
+
+        if let unified {
+            appendAdditionalUsage(unified.usageStatus, to: &lines)
+            return CursorMappedUsage(plan: planLabel(planName), lines: lines)
         }
 
         if let autoPercentUsed = ProviderParse.number(planUsage["autoPercentUsed"]) {
