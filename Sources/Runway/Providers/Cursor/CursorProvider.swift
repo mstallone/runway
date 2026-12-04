@@ -232,9 +232,13 @@ final class CursorProvider: ProviderRuntime {
 
         let creditGrants = await fetchCreditGrants(accessToken: accessToken)
         let stripeBalanceCents = await fetchStripeBalanceCents(accessToken: accessToken)
+        let planInfoFacts = CursorPlanUsageFacts(usage: usage, planName: planInfoName)
+        let mapPlanName = (planInfoFacts.hasLimit || planInfoFacts.hasTotalUsagePercent || planInfoFacts.hasTeamModelPools)
+            ? planInfoName
+            : routingPlanName
         var mapped = try CursorUsageMapper.mapUsage(
             usage: usage,
-            planName: planInfoName,
+            planName: mapPlanName,
             creditGrants: creditGrants,
             stripeBalanceCents: stripeBalanceCents
         )

@@ -151,10 +151,10 @@ struct CursorAuthStore: Sendable {
                    let keychainAccessToken,
                    !isExpired(keychainAccessToken) {
                     return .state(CursorAuthState(
-                    accessToken: keychainAccessToken,
-                    membershipType: sqliteMembershipType,
-                    source: .keychain
-                ))
+                        accessToken: keychainAccessToken,
+                        membershipType: nil,
+                        source: .keychain
+                    ))
                 }
             }
 
@@ -215,6 +215,7 @@ struct CursorAuthStore: Sendable {
             return .none
         }
         let candidate: String?
+        let membershipType: String?
         let source: CursorAuthState.Source
         switch state.source {
         case .sqlite:
@@ -229,9 +230,12 @@ struct CursorAuthStore: Sendable {
                 return load
             }
             candidate = read.trimmedValue
+            membershipType = state.membershipType
             source = .keychain
         case .keychain:
-            candidate = readStateValues([Self.accessTokenKey]).values[Self.accessTokenKey]
+            let stateValues = readStateValues([Self.accessTokenKey, Self.membershipTypeKey]).values
+            candidate = stateValues[Self.accessTokenKey]
+            membershipType = stateValues[Self.membershipTypeKey]?.lowercased() ?? state.membershipType
             source = .sqlite
         }
         guard let candidate,
@@ -241,7 +245,7 @@ struct CursorAuthStore: Sendable {
         else {
             return .none
         }
-        return .state(CursorAuthState(accessToken: candidate, source: source))
+        return .state(CursorAuthState(accessToken: candidate, membershipType: membershipType, source: source))
     }
 
     /// Which failure an `.unavailable` read was, or nil when the item is provably absent. The

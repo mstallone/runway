@@ -56,7 +56,7 @@ enum CursorUsageSummaryMapper {
             plan: CursorUsageMapper.resolvedPlanLabel(
                 planInfoName: planName,
                 membershipType: CursorUsageMapper.preferredMembership(local: nil, summary: summaryMembership)
-            ) ?? CursorUsageMapper.planLabel(planName) ?? CursorUsageMapper.planLabel(summaryMembership),
+            ),
             lines: lines
         )
     }
