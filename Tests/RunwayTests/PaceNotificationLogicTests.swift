@@ -26,12 +26,14 @@ final class PaceNotificationLogicTests: XCTestCase {
         _ state: WidgetData.MeterState,
         fraction: Double = 0.5,
         resetsAt: Date? = nil,
+        now: Date? = nil,
         from previous: NotificationState = NotificationState(),
         toggles: PaceNotificationToggles = .allOn
     ) -> PaceNotificationLogic.Transition {
         PaceNotificationLogic.transitions(
             state: state, fraction: fraction, resetsAt: resetsAt ?? reset,
-            previous: previous, toggles: toggles
+            previous: previous, toggles: toggles,
+            now: now ?? reset.addingTimeInterval(-3600)
         )
     }
 
@@ -94,12 +96,29 @@ final class PaceNotificationLogicTests: XCTestCase {
         var state = step(healthy).newState
         state = step(close, from: state).newState   // fires healthyToClose this window
         XCTAssertTrue(step(close, from: state).fire.isEmpty)   // deduped within the window
-        // A later reset window: same worsening should fire again. Re-enter healthy then close in the
-        // new window so the edge is present.
+        // A later reset window once the old reset has passed: same worsening should fire again.
         let newReset = reset.addingTimeInterval(3600)
-        let rolled = step(healthy, resetsAt: newReset, from: state).newState
-        let refired = step(close, resetsAt: newReset, from: rolled)
+        let afterOldReset = reset.addingTimeInterval(60)
+        let rolled = step(healthy, resetsAt: newReset, now: afterOldReset, from: state).newState
+        let refired = step(close, resetsAt: newReset, now: afterOldReset, from: rolled)
         XCTAssertEqual(refired.fire, [.healthyToClose])
+    }
+
+    func testRollingResetBeforeOldResetPassesDoesNotRearmAlerts() {
+        var state = step(healthy).newState
+        let fired = step(running, fraction: 0.05, from: state)
+        XCTAssertEqual(Set(fired.fire), [.closeToRunningOut, .underTenPercent])
+        state = fired.newState
+        state.firedMilestones.formUnion(fired.fire)
+
+        // Rolling window pushes resetsAt forward by 5 minutes while the old reset is still 55m away.
+        let shiftedReset = reset.addingTimeInterval(5 * 60)
+        let stillBeforeOldReset = reset.addingTimeInterval(-55 * 60)
+        let again = step(running, fraction: 0.05, resetsAt: shiftedReset, now: stillBeforeOldReset, from: state)
+
+        XCTAssertTrue(again.fire.isEmpty)
+        XCTAssertEqual(again.newState.previousBucket, .runningOut)
+        XCTAssertEqual(again.newState.firedMilestones, state.firedMilestones)
     }
 
     func testResetJitterDoesNotRearmRunningOutAlert() {
