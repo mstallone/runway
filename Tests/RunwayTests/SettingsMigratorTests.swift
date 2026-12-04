@@ -398,6 +398,20 @@ final class SettingsMigratorTests: XCTestCase {
             dupDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
             ["openrouter.balance"]
         )
+
+        let (absentDefaults, absentDomain) = makeDefaults("V7CreditsPinAbsent")
+        absentDefaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        SettingsMigrator.migrate(defaults: absentDefaults, domainName: absentDomain)
+        XCTAssertNil(absentDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"))
+
+        let (unchangedDefaults, unchangedDomain) = makeDefaults("V7CreditsPinUnchanged")
+        unchangedDefaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        unchangedDefaults.set(["claude.session", "zai.session"], forKey: "runway.layout.v1.menuBarPins")
+        SettingsMigrator.migrate(defaults: unchangedDefaults, domainName: unchangedDomain)
+        XCTAssertEqual(
+            unchangedDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
+            ["claude.session", "zai.session"]
+        )
     }
 
     // MARK: - Schema integrity
