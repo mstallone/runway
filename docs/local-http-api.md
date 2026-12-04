@@ -78,7 +78,7 @@ Methods other than `GET` and `OPTIONS` return **405**. Unknown routes return **4
 
 `kind` is `consumption` (`used`) or `balance` (`available`). Bounded consumption also carries `limit`, `remaining`, and a 0 to 1 `utilization`. Reset, window, expiry-list, and `estimated` fields appear only when the provider supplies that meaning. A provider or resource with no current value is omitted, never reported as zero. `expiresAt` is `fetchedAt` plus the five-minute freshness interval used by the app and CLI. `stale` says whether that instant has passed. While Anthropic rate-limits Claude, the limits Runway keeps report the `fetchedAt` of their last real fetch, so `expiresAt` is in the past and `stale` is `true` until a fetch succeeds. Refresh failures appear in `errors` as `{"providerId":"…","message":"…"}` while a last-good snapshot remains available.
 
-For bounded resources, `unit` follows the provider's live metric format. Cursor `totalUsage` is `percent` on percentage-based plans, `requests` on request-based Enterprise plans, and `usd` when Cursor reports a dollar pool. Copilot `premiumCredits` is `percent` on paid plans and a `credits` count on org-managed seats that only report personal `credits_used`. OpenCode `session`, `weekly`, and `monthly` and Antigravity `geminiSession`, `geminiWeekly`, `nonGeminiSession`, and `nonGeminiWeekly` are `percent`. An untouched OpenCode `session` or Antigravity window omits `resetsAt` (and Antigravity also omits `windowSeconds` until a reset instant exists). The field appears with the reset instant once the first model call starts the window, even while `used` is still 0, because both report whole percentages.
+For bounded resources, `unit` follows the provider's live metric format. Claude `extraUsage` uses the lowercase ISO currency code (for example `eur` or `jpy`) on non-USD accounts and `usd` otherwise. Cursor `totalUsage` is `percent` on percentage-based plans, `requests` on request-based Enterprise plans, and `usd` when Cursor reports a dollar pool. Copilot `premiumCredits` is `percent` on paid plans and a `credits` count on org-managed seats that only report personal `credits_used`. OpenCode `session`, `weekly`, and `monthly` and Antigravity `geminiSession`, `geminiWeekly`, `nonGeminiSession`, and `nonGeminiWeekly` are `percent`. An untouched OpenCode `session` or Antigravity window omits `resetsAt` (and Antigravity also omits `windowSeconds` until a reset instant exists). The field appears with the reset instant once the first model call starts the window, even while `used` is still 0, because both report whole percentages.
 
 ### Public resources
 
@@ -113,7 +113,7 @@ Charts, colors, subtitles, formatted badges, layout state, and historical spend 
       "label": "Session",
       "used": 42.0,
       "limit": 100.0,
-      "format": { "kind": "percent" },          // or "dollars", or "count" (+ "suffix")
+      "format": { "kind": "percent" },          // or "dollars", "currency" (+ "code", ISO 4217, e.g. "EUR"), or "count" (+ "suffix")
       "resetsAt": "2026-03-26T13:00:00.161Z",   // optional
       "periodDurationMs": 18000000,             // optional
       "color": null

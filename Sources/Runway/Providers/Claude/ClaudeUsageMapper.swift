@@ -184,18 +184,29 @@ enum ClaudeUsageMapper {
             return
         }
 
-        let used = ProviderParse.centsToDollars(ProviderParse.number(object["used_credits"]) ?? 0)
-        if let limitCents = ProviderParse.number(object["monthly_limit"]), limitCents > 0 {
+        let rawCurrency = (object["currency"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+            .nilIfEmpty
+        let nonUSDCurrency = rawCurrency == "USD" ? nil : rawCurrency
+        let decimalPlaces = min(max(ProviderParse.number(object["decimal_places"]) ?? 2, 0), 6)
+        let minorUnits = pow(10, decimalPlaces)
+        let usedMinor = ProviderParse.number(object["used_credits"]) ?? 0
+        let used = usedMinor.rounded() / minorUnits
+        if let limitMinor = ProviderParse.number(object["monthly_limit"]), limitMinor > 0 {
             lines.append(.progress(
                 label: "Extra usage spent",
                 used: used,
-                limit: ProviderParse.centsToDollars(limitCents),
-                format: .dollars
+                limit: limitMinor.rounded() / minorUnits,
+                format: nonUSDCurrency.map { .currency(code: $0) } ?? .dollars
             ))
         } else {
             // No monthly cap: an unbounded spend, carried raw so it formats through `MetricFormatter`
             // (compact like the spend tiles, e.g. "$1.2K spent") instead of a baked full-currency string.
-            lines.append(.values(label: "Extra usage spent", values: [MetricValue(number: used, kind: .dollars)]))
+            lines.append(.values(
+                label: "Extra usage spent",
+                values: [MetricValue(number: used, kind: .dollars, currencyCode: nonUSDCurrency)]
+            ))
         }
     }
 
