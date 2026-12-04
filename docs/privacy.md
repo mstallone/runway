@@ -4,7 +4,7 @@ Runway collects no product analytics or usage statistics. It has no analytics or
 
 On the first launch after upgrading from a version that included analytics, Runway deletes the retired analytics identifier and counters that version stored locally.
 
-Provider usage stays on your Mac except for the network requests needed to read each provider's limits, and the optional services described below, which you can turn off. Provider HTTP requests use an ephemeral session with no URL cache, so responses are not written to macOS's disk URL cache.
+Provider usage stays on your Mac except for the network requests needed to read each provider's limits, and the optional services described below, which you can turn off. Provider HTTP requests use an ephemeral session with no URL cache, so responses are not written to macOS's disk URL cache, and responses cached by earlier versions are cleared on launch.
 
 ## Credentials stored on this Mac
 
