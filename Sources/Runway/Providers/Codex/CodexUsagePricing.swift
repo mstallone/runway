@@ -5,6 +5,14 @@ import Foundation
 /// prompt-cache, and priority-tier rules that must be applied consistently regardless of which local
 /// tool produced the request.
 enum CodexUsagePricing {
+    static let autoReviewModel = "codex-auto-review"
+    /// OpenAI made Codex auto-review free for ChatGPT users starting 2026-10-06 00:00 UTC.
+    static let autoReviewFreeSince = Date(timeIntervalSince1970: 1_791_244_800)
+
+    static func isFreeAutoReview(model: String, timestamp: Date) -> Bool {
+        model == autoReviewModel && timestamp >= autoReviewFreeSince
+    }
+
     /// Everything Codex pricing derives from the model slug alone, resolved once so a scanner pricing
     /// thousands of requests does not re-walk the supplement's alias rules per row.
     struct Prepared: Sendable {
