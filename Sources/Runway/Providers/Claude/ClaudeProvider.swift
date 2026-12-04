@@ -370,6 +370,9 @@ final class ClaudeProvider: ProviderRuntime {
         }
 
         MetricLine.appendNoDataIfNeeded(&mapped.lines)
+        let applicableMetricIDs: Set<String>? = mapped.extraUsageDisabled
+            ? Set(widgetDescriptors.map(\.id)).subtracting(["\(provider.id).extra"])
+            : nil
         return ProviderSnapshot.make(
             provider: provider,
             plan: mapped.plan,
@@ -379,6 +382,7 @@ final class ClaudeProvider: ProviderRuntime {
             // Outdated tag and every export report their real age.
             refreshedAt: mapped.limitsFetchedAt ?? now(),
             usageHistory: usageHistory,
+            applicableMetricIDs: applicableMetricIDs,
             warning: warning,
             warningAction: warningAction,
             warningIsConnectPrompt: warningIsConnectPrompt,

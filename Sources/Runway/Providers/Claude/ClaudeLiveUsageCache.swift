@@ -158,11 +158,14 @@ struct ClaudeLiveUsageCache {
             }
         }
         guard !lines.isEmpty else { return nil }
+        let extraUsageDisabled = launchSnapshot.snapshot.applicableMetricIDs
+            .map { !$0.contains("\(launchSnapshot.snapshot.providerID).extra") } ?? false
         return ClaudeMappedUsage(
             plan: launchSnapshot.snapshot.plan,
             lines: lines,
             limitsFetchedAt: launchSnapshot.snapshot.refreshedAt,
-            limitsIdentityKey: launchSnapshot.identityKey
+            limitsIdentityKey: launchSnapshot.identityKey,
+            extraUsageDisabled: extraUsageDisabled
         )
     }
 
