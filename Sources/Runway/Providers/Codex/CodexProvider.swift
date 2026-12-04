@@ -18,6 +18,11 @@ final class CodexProvider: ProviderRuntime {
 
     let provider: Provider
 
+    private let localHistory = CodexHistoryRefresh<CodexLocalHistory>()
+    /// How long `refresh()` waits for local token-history scans before publishing live quota with a
+    /// pending-history notice. `nil` waits in full (used by the one-shot CLI).
+    let localHistoryWait: Duration?
+
     let authStore: CodexAuthStore
     let usageClient: CodexUsageClient
     let logUsageScanner: CodexLogUsageScanner
@@ -29,6 +34,7 @@ final class CodexProvider: ProviderRuntime {
     let piUsageCardID: String?
 
     init(
+        localHistoryWait: Duration? = nil,
         provider: Provider = CodexProvider.makeProvider(),
         authStore: CodexAuthStore = CodexAuthStore(),
         usageClient: CodexUsageClient = CodexUsageClient(),
@@ -38,6 +44,7 @@ final class CodexProvider: ProviderRuntime {
         pricing: @escaping @Sendable () async -> ModelPricing = ModelPricingStore.livePricing,
         piUsageCardID: String? = "codex"
     ) {
+        self.localHistoryWait = localHistoryWait
         self.provider = provider
         self.authStore = authStore
         self.usageClient = usageClient
@@ -220,63 +227,94 @@ final class CodexProvider: ProviderRuntime {
     /// Assembles the published snapshot from whatever live usage is available plus the always-local
     /// spend tiles and trend (scanned from the Codex CLI's session rollouts, pi's logs, and OpenCode
     /// ChatGPT OAuth rows).
-    private func localUsageSnapshot(
+    func localUsageSnapshot(
         mapped initialMapped: CodexMappedUsage,
-        warning: String?,
+        warning authWarning: String?,
         warningIsConnectPrompt: Bool = false
     ) async -> ProviderSnapshot {
         var mapped = initialMapped
-        let pricing = await pricing()
-        async let native = logUsageScanner.scan(now: now(), pricing: pricing)
-        async let pi = piUsageScan(pricing: pricing)
-        async let openCode = openCodeUsageScan(pricing: pricing)
-        let (nativeScan, piScan, openCodeScan) = await (native, pi, openCode)
-        var usageHistory: ProviderUsageHistory?
-        // Cancellation can land between the local scans. Treat them as one unit so a
-        // partial result cannot replace the last-good combined history in WidgetDataStore.
-        if !Task.isCancelled, let scan = DailyUsageAccumulator.merged([nativeScan, piScan, openCodeScan]) {
-            let note = Self.localUsageSourceNote(hasPi: piScan != nil, hasOpenCode: openCodeScan != nil)
-            usageHistory = ProviderUsageHistory(
-                series: scan.series,
-                modelUsage: scan.modelUsage,
-                unknownModelsByDay: scan.unknownModelsByDay
+        let history = await localHistory.value(wait: localHistoryWait) {
+            [pricing, logUsageScanner, openCodeUsageScanner, piUsageCardID, now] in
+            await Self.scanLocalHistory(
+                pricing: pricing,
+                logUsageScanner: logUsageScanner,
+                openCodeUsageScanner: openCodeUsageScanner,
+                piUsageCardID: piUsageCardID,
+                now: now
             )
+        }
+        if let history, let usage = history.usageHistory {
+            // A retained scan may be collected on a later day; project Today/Yesterday at collection.
             SpendTileMapper.appendTokenUsage(
-                scan.series, to: &mapped.lines, now: now(),
-                unknownModelsByDay: scan.unknownModelsByDay,
-                modelUsage: scan.modelUsage,
-                modelSourceNote: note
+                usage.series, to: &mapped.lines, now: now(),
+                unknownModelsByDay: usage.unknownModelsByDay,
+                modelUsage: usage.modelUsage,
+                modelSourceNote: history.sourceNote
             )
-            SpendTileMapper.appendUsageTrend(scan.series, to: &mapped.lines, now: now(), note: note)
+            SpendTileMapper.appendUsageTrend(usage.series, to: &mapped.lines, now: now(), note: history.sourceNote)
         }
 
-        MetricLine.appendNoDataIfNeeded(&mapped.lines)
+        let pendingHistoryWarning = history == nil ? "Local token history is still updating." : nil
+        if pendingHistoryWarning != nil {
+            AppLog.warn(LogTag.plugin("codex"), "local history scan deferred; publishing live quota")
+        }
+        // Pending history is not evidence of no usage; WidgetDataStore may restore last-good history.
+        if history != nil {
+            MetricLine.appendNoDataIfNeeded(&mapped.lines)
+        }
         return ProviderSnapshot.make(
             provider: provider,
             plan: mapped.plan,
             lines: mapped.lines,
             refreshedAt: now(),
-            usageHistory: usageHistory,
-            warning: warning,
-            warningIsConnectPrompt: warningIsConnectPrompt,
-            loginRequired: warning != nil
+            usageHistory: history?.usageHistory,
+            warning: authWarning ?? pendingHistoryWarning,
+            warningIsConnectPrompt: authWarning != nil && warningIsConnectPrompt,
+            // Only an auth/keychain notice means login is unavailable; a slow local scan never does.
+            loginRequired: authWarning != nil
         )
     }
 
-    /// Pi and OpenCode identify only the Codex family. Extra account cards leave those slices off.
-    private func piUsageScan(pricing: ModelPricing) async -> LogUsageScan? {
-        guard let piUsageCardID else { return nil }
-        return await PiUsageScanner.shared.scan(
-            cardID: piUsageCardID,
-            now: now(),
-            pricing: pricing,
-            estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1) }
-        )
+    private struct CodexLocalHistory: Sendable {
+        var sourceNote: String
+        var usageHistory: ProviderUsageHistory?
     }
 
-    private func openCodeUsageScan(pricing: ModelPricing) async -> LogUsageScan? {
-        guard piUsageCardID != nil else { return nil }
-        return await openCodeUsageScanner.scan(now: now(), pricing: pricing)
+    private static func scanLocalHistory(
+        pricing: @Sendable () async -> ModelPricing,
+        logUsageScanner: CodexLogUsageScanner,
+        openCodeUsageScanner: OpenCodeCodexUsageScanner,
+        piUsageCardID: String?,
+        now: @Sendable () -> Date
+    ) async -> CodexLocalHistory {
+        let pricing = await pricing()
+        async let native = logUsageScanner.scan(now: now(), pricing: pricing)
+        async let pi: LogUsageScan? = {
+            guard let piUsageCardID else { return nil }
+            return await PiUsageScanner.shared.scan(
+                cardID: piUsageCardID,
+                now: now(),
+                pricing: pricing,
+                estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1) }
+            )
+        }()
+        async let openCode: LogUsageScan? = {
+            guard piUsageCardID != nil else { return nil }
+            return await openCodeUsageScanner.scan(now: now(), pricing: pricing)
+        }()
+        let (nativeScan, piScan, openCodeScan) = await (native, pi, openCode)
+        let note = Self.localUsageSourceNote(hasPi: piScan != nil, hasOpenCode: openCodeScan != nil)
+        var usageHistory: ProviderUsageHistory?
+        // Cancellation must not publish a partial combined history.
+        if !Task.isCancelled, let scan = DailyUsageAccumulator.merged([nativeScan, piScan, openCodeScan]) {
+            usageHistory = ProviderUsageHistory(
+                series: scan.series,
+                modelUsage: scan.modelUsage,
+                unknownModelsByDay: scan.unknownModelsByDay
+            )
+        }
+        AppLog.info(LogTag.plugin("codex"), "local history scan completed")
+        return CodexLocalHistory(sourceNote: note, usageHistory: usageHistory)
     }
 
     static func localUsageSourceNote(hasPi: Bool, hasOpenCode: Bool) -> String {

@@ -81,6 +81,10 @@ Safeguards, because a claim is irreversible:
 - Each claim targets one explicit credit (re-matched against a fresh credit list at claim time) and carries an idempotency key, so a retry after a network error can never spend a second credit.
 - If the credit was used elsewhere meanwhile (CLI or web), the popover says it is no longer available and refreshes. If your usage does not need a reset, Codex refuses without spending the credit and the popover says so. After a claim resets usage, the remaining Use buttons disable ("nothing to reset") until the popover is reopened.
 
+### Slow local history
+
+Live quota refreshes in the menu-bar app wait at most five seconds for local token-history processing. If a large rollout archive takes longer, live quota still publishes right away and the card shows a "Local token history is still updating." notice (which does not mark the login unavailable or block reset-credit reminders). One background scan per Codex card continues without overlapping; a later refresh collects its result, and previously loaded spend history is retained while waiting. Pending history does not show a premature "No usage data" badge. The one-shot `runway` CLI waits for the local scan in full before exiting.
+
 When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved; independent model pools affect only their own session bar. See [Dashboard](../dashboard.md) for details.
 
 If this account is pinned and its login becomes unavailable, its menu-bar icon stays visible but faded, with no usage values, until a refresh confirms a usable login. See [Menu Bar](../menu-bar.md#login-unavailable).
