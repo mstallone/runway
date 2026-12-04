@@ -6,7 +6,7 @@ import XCTest
 final class ClaudeResetGrantsCadenceTests: XCTestCase {
     func testResetGrantsAreCheckedHourlyAndFirstFailureRetriesNextRefresh() async throws {
         let t0 = date("2026-09-21T12:00:00+00:00")
-        let clock = CadenceClock(t0)
+        let clock = ClaudeLaunchClock(t0)
         let grantsCalls = CallCounter()
         let httpClient = RoutingHTTPClient { request in
             if request.url.query?.contains("cedar_ember=1") == true {
@@ -49,7 +49,7 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
 
     func testFirstResetGrants429BacksOffWithoutPollingEveryRefresh() async throws {
         let t0 = date("2026-09-21T12:00:00+00:00")
-        let clock = CadenceClock(t0)
+        let clock = ClaudeLaunchClock(t0)
         let httpClient = RoutingHTTPClient { request in
             if request.url.query?.contains("cedar_ember=1") == true {
                 return HTTPResponse(statusCode: 429, headers: ["retry-after": "5400"], body: Data())
@@ -80,7 +80,7 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
 
     func testLaterResetGrantsFailureKeepsCachedRowPrunesLapsedAndWaitsAnHour() async throws {
         let t0 = date("2026-09-21T12:00:00+00:00")
-        let clock = CadenceClock(t0)
+        let clock = ClaudeLaunchClock(t0)
         let grantsCalls = CallCounter()
         let httpClient = RoutingHTTPClient { request in
             if request.url.query?.contains("cedar_ember=1") == true {
@@ -144,7 +144,7 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeProvider(httpClient: RoutingHTTPClient, clock: CadenceClock) -> ClaudeProvider {
+    private func makeProvider(httpClient: RoutingHTTPClient, clock: ClaudeLaunchClock) -> ClaudeProvider {
         ClaudeProvider(
             authStore: ClaudeAuthStore(
                 environment: FakeEnvironment(["CLAUDE_CONFIG_DIR": "/tmp/claude"]),
@@ -179,14 +179,4 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
     private func date(_ iso: String) -> Date {
         RunwayISO8601.date(from: iso)!
     }
-}
-
-private final class CadenceClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var current: Date
-
-    init(_ date: Date) { current = date }
-
-    var now: Date { lock.withLock { current } }
-    func set(_ date: Date) { lock.withLock { current = date } }
 }
