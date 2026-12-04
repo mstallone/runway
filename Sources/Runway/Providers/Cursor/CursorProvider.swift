@@ -191,16 +191,24 @@ final class CursorProvider: ProviderRuntime {
         guard let usage = ProviderParse.jsonObject(usageResponse.body) else {
             throw CursorUsageError.invalidResponse
         }
-        let (planName, planInfoUnavailable) = await fetchPlanName(accessToken: accessToken)
+        let (planInfoName, planInfoUnavailable) = await fetchPlanName(accessToken: accessToken)
+        let routingPlanName = CursorUsageMapper.routingPlanName(
+            planInfoName: planInfoName,
+            membershipType: authState.membershipType
+        )
+        let displayPlanName = CursorUsageMapper.resolvedPlanName(
+            planInfoName: planInfoName,
+            membershipType: authState.membershipType
+        )
         let fallback = CursorUsageMapper.shouldUseRequestBasedFallback(
             usage: usage,
-            planName: planName,
+            planName: routingPlanName,
             planInfoUnavailable: planInfoUnavailable
         )
         if fallback.shouldFallback {
             var mapped = try await usageSummaryAndRequestResult(
                 accessToken: accessToken,
-                planName: planName,
+                planName: displayPlanName,
                 unavailableMessage: fallback.message
             )
             await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
@@ -208,11 +216,11 @@ final class CursorProvider: ProviderRuntime {
             return snapshot(mapped, usageHistory: history)
         }
 
-        if shouldTryGenericRequestFallback(usage: usage, planName: planName) {
+        if shouldTryGenericRequestFallback(usage: usage, planName: routingPlanName) {
             do {
                 var mapped = try await requestBasedResult(
                     accessToken: accessToken,
-                    planName: planName,
+                    planName: displayPlanName,
                     unavailableMessage: "Cursor request-based usage data unavailable. Try again later."
                 )
                 await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
@@ -224,15 +232,69 @@ final class CursorProvider: ProviderRuntime {
 
         let creditGrants = await fetchCreditGrants(accessToken: accessToken)
         let stripeBalanceCents = await fetchStripeBalanceCents(accessToken: accessToken)
+        let planInfoFacts = CursorPlanUsageFacts(usage: usage, planName: planInfoName)
+        let mapPlanName = (planInfoFacts.hasLimit || planInfoFacts.hasTotalUsagePercent || planInfoFacts.hasTeamModelPools)
+            ? planInfoName
+            : routingPlanName
         var mapped = try CursorUsageMapper.mapUsage(
             usage: usage,
-            planName: planName,
+            planName: mapPlanName,
             creditGrants: creditGrants,
             stripeBalanceCents: stripeBalanceCents
+        )
+        mapped.plan = CursorUsageMapper.resolvedPlanLabel(
+            planInfoName: planInfoName,
+            membershipType: authState.membershipType
+        )
+        await enrichPrimaryUsageFromSummaryIfNeeded(
+            accessToken: accessToken,
+            usage: usage,
+            planInfoName: planInfoName,
+            routingPlanName: routingPlanName,
+            membershipType: authState.membershipType,
+            mapped: &mapped
         )
         await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
         let history = await appendSpendLines(to: &mapped.lines, accessToken: accessToken)
         return snapshot(mapped, usageHistory: history)
+    }
+
+    /// Model-pool and percent-only Enterprise/Team seats often keep a usable primary usage payload
+    /// while omitting on-demand spend there; `usage-summary` still carries Extra Usage and the real
+    /// org membership.
+    private func enrichPrimaryUsageFromSummaryIfNeeded(
+        accessToken: String,
+        usage: [String: Any],
+        planInfoName: String?,
+        routingPlanName: String?,
+        membershipType: String?,
+        mapped: inout CursorMappedUsage
+    ) async {
+        let needsOnDemand = !mapped.lines.contains(where: { $0.label == "On-demand" })
+        let facts = CursorPlanUsageFacts(usage: usage, planName: planInfoName)
+        let isOrg = routingPlanName.map { CursorUsageMapper.orgMembershipTypes.contains($0.lowercased()) } ?? false
+        guard isOrg || facts.isTeamByShape else { return }
+        if isOrg, !needsOnDemand { return }
+
+        guard let summary = await fetchOptionalJSONObject(label: "usage-summary", request: {
+            try await self.usageClient.fetchUsageSummary(accessToken: accessToken)
+        }) else {
+            return
+        }
+        guard CursorUsageSummaryMapper.hasUsableSummaryPayload(summary) else {
+            AppLog.warn(LogTag.plugin("cursor"), "optional usage-summary response contained no usable usage fields")
+            return
+        }
+        if needsOnDemand {
+            CursorUsageSummaryMapper.appendMissingOnDemand(from: summary, to: &mapped.lines)
+        }
+        let summaryMembership = (summary["membershipType"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        mapped.plan = CursorUsageMapper.resolvedPlanLabel(
+            planInfoName: planInfoName,
+            membershipType: CursorUsageMapper.preferredMembership(local: membershipType, summary: summaryMembership)
+        )
     }
 
     /// Grok Bot uses the same Cursor account but keeps a separate weekly allowance. Missing access is
@@ -351,7 +413,9 @@ final class CursorProvider: ProviderRuntime {
             return nil
         }
         guard let hasCreditGrants = body["hasCreditGrants"] as? Bool else {
-            AppLog.warn(LogTag.plugin("cursor"), "optional credit-grants response contained invalid grant metadata")
+            if body["hasCreditGrants"] != nil {
+                AppLog.warn(LogTag.plugin("cursor"), "optional credit-grants response contained invalid grant metadata")
+            }
             return nil
         }
         if hasCreditGrants {
