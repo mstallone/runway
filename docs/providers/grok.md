@@ -7,7 +7,7 @@ Tracks Grok Build credit usage using the login from the Grok CLI.
 | Metric | Meaning |
 |---|---|
 | Weekly | The shared weekly pool's usage percent (the limit Grok's unified billing enforces), with the weekly reset countdown |
-| Extra Usage | Pay-as-you-go cap as a status (`2500 cap` or `Disabled`) |
+| Extra Usage | Pay-as-you-go cap as a status (`$25.00 cap` or `Disabled`) |
 | Rate Limit Resets | Banked usage-limit reset tokens, shown as a count (`1 available`) with a colored dot for the soonest expiry. Hover the value for a timeline of each token's expiry |
 | Today / Yesterday / Last 30 Days | Local cost and tokens estimated from Grok CLI session activity |
 

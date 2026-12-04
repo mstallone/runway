@@ -90,17 +90,21 @@ enum ClaudeUsageMapper {
         return .text(label: "Note", value: noteText)
     }
 
+    static let maxRetryAfterSeconds = 60 * 60
+
     static func parseRetryAfterSeconds(_ response: HTTPResponse, now: Date = Date()) -> Int? {
         guard let raw = response.header("retry-after")?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty
         else {
             return nil
         }
-        if let seconds = Int(raw), seconds >= 0 {
-            return seconds
+        if let seconds = Double(raw), seconds.isFinite, seconds >= 0 {
+            return Int(min(seconds, Double(Self.maxRetryAfterSeconds)).rounded(.up))
         }
         if let date = HTTPDateFormatter.date(from: raw) {
-            return max(0, Int(ceil(date.timeIntervalSince(now))))
+            let seconds = date.timeIntervalSince(now)
+            guard seconds.isFinite else { return nil }
+            return max(0, Int(min(seconds, Double(Self.maxRetryAfterSeconds)).rounded(.up)))
         }
         return nil
     }
@@ -115,10 +119,13 @@ enum ClaudeUsageMapper {
         // subscription family (a Team seat can ride a `claude_max_*` bucket). Family freshness comes
         // from the state file's explicit `organizationType` instead, via `displayOAuth`.
         let base = raw.titleCased(separator: { $0 == " " }, lowercasingTail: true)
+        let tier = (rateLimitTier ?? "").lowercased()
+        if base == "Ultra" || (base == "Max" && (tier.contains("ultra") || tier.contains("20x"))) {
+            return "Ultra"
+        }
+        if base == "Max" { return "Max" }
 
-        guard let tier = rateLimitTier,
-              let match = tier.range(of: #"\d+x"#, options: .regularExpression)
-        else {
+        guard let match = tier.range(of: #"\d+x"#, options: .regularExpression) else {
             return base
         }
         return "\(base) \(tier[match])"

@@ -90,13 +90,13 @@ final class ClaudeAuthStoreTests: XCTestCase {
                 subscriptionType: state?.displayOAuth.subscriptionType,
                 rateLimitTier: state?.displayOAuth.rateLimitTier
             ),
-            "Max 20x"
+            "Ultra"
         )
     }
 
     func testPlanBadgeFollowsFamilyChangeFromStateFileOrganizationType() {
-        // Upgrading Pro → Max without a re-login: the blob still says "pro", but the state file's
-        // plan-shaped organizationType carries the current family, so the badge must read "Max 20x" —
+        // Upgrading Pro → Ultra without a re-login: the blob still says "pro", but the state file's
+        // plan-shaped organizationType carries the current family, so the badge must read "Ultra" —
         // never the contradictory "Pro 20x".
         let files = FakeFiles([
             "/tmp/claude/.credentials.json": #"{"claudeAiOauth":{"accessToken":"file-token","subscriptionType":"pro"}}"#,
@@ -115,7 +115,7 @@ final class ClaudeAuthStoreTests: XCTestCase {
                 subscriptionType: state?.displayOAuth.subscriptionType,
                 rateLimitTier: state?.displayOAuth.rateLimitTier
             ),
-            "Max 20x"
+            "Ultra"
         )
     }
 
@@ -421,7 +421,7 @@ final class ClaudeUsageMapperTests: XCTestCase {
             credentials: ClaudeOAuth(subscriptionType: "max", rateLimitTier: "claude_max_subscription_20x")
         )
 
-        XCTAssertEqual(mapped.plan, "Max 20x")
+        XCTAssertEqual(mapped.plan, "Ultra")
         XCTAssertEqual(progress(mapped.lines, "Session")?.used, 10)
         XCTAssertEqual(progress(mapped.lines, "Weekly")?.periodDurationMs, ClaudeUsageMapper.weeklyPeriodMs)
         XCTAssertEqual(progress(mapped.lines, "Sonnet")?.used, 5)
@@ -557,6 +557,25 @@ final class ClaudeUsageMapperTests: XCTestCase {
             "Team 5x"
         )
         XCTAssertEqual(ClaudeUsageMapper.formatPlan(subscriptionType: "pro", rateLimitTier: nil), "Pro")
+        XCTAssertEqual(ClaudeUsageMapper.formatPlan(subscriptionType: "max", rateLimitTier: "default_claude_max_5x"), "Max")
+        XCTAssertEqual(ClaudeUsageMapper.formatPlan(subscriptionType: "max", rateLimitTier: "default_claude_max_20x"), "Ultra")
+        XCTAssertEqual(ClaudeUsageMapper.formatPlan(subscriptionType: "max", rateLimitTier: "default_claude_ultra"), "Ultra")
+        XCTAssertEqual(ClaudeUsageMapper.formatPlan(subscriptionType: "ultra", rateLimitTier: nil), "Ultra")
+    }
+
+    func testParseRetryAfterSecondsCapsHugeNumbersAndFarFutureDatesAtOneHour() {
+        let now = RunwayISO8601.date(from: "2026-10-31T00:00:00.000Z")!
+        let huge = HTTPResponse(statusCode: 429, headers: ["retry-after": "18446744073709551615"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(huge, now: now), 3600)
+
+        let twoHours = HTTPResponse(statusCode: 429, headers: ["retry-after": "7200"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(twoHours, now: now), 3600)
+
+        let farDate = HTTPResponse(statusCode: 429, headers: ["retry-after": "Wed, 21 Oct 2099 07:28:00 GMT"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(farDate, now: now), 3600)
+
+        let normal = HTTPResponse(statusCode: 429, headers: ["retry-after": "600"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(normal, now: now), 600)
     }
 
     func testRateLimitRetryAfterBadge() {
@@ -1043,7 +1062,7 @@ final class ClaudeProviderTests: XCTestCase {
         XCTAssertFalse(httpClient.requests.contains { $0.url.path.hasSuffix("/api/oauth/usage") })
         // Local spend tiles are unaffected and still load.
         XCTAssertNotNil(values(snapshot.lines, "Today"))
-        XCTAssertEqual(snapshot.plan, "Max 5x")
+        XCTAssertEqual(snapshot.plan, "Max")
     }
 
     func testUsage401NeverRetriesWithARefreshAndNeverWritesTheCredentialsFile() async {
@@ -1321,7 +1340,7 @@ final class ClaudeProviderTests: XCTestCase {
         )
 
         let first = await provider.refresh()
-        XCTAssertEqual(first.plan, "Max 5x")
+        XCTAssertEqual(first.plan, "Max")
 
         // The user upgrades: Claude Code's profile refetch rewrites the state file tier.
         files.files["/tmp/claude/.claude.json"] =
@@ -1330,12 +1349,12 @@ final class ClaudeProviderTests: XCTestCase {
         // 429 serving the cached bars: the badge still moves to the new tier.
         let second = await provider.refresh()
         XCTAssertEqual(Self.progress(second.lines, "Session")?.used, 25)
-        XCTAssertEqual(second.plan, "Max 20x")
+        XCTAssertEqual(second.plan, "Ultra")
 
         // Inside the cooldown (live call skipped entirely) the fresh tier also holds.
         clock.set(t0.addingTimeInterval(60))
         let third = await provider.refresh()
-        XCTAssertEqual(third.plan, "Max 20x")
+        XCTAssertEqual(third.plan, "Ultra")
     }
 
     func testUsageServerErrorSurfacesRequestFailureNotARenewalNotice() async {

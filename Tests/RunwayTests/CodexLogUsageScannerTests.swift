@@ -630,6 +630,35 @@ final class CodexLogUsageScannerTests: XCTestCase {
         )
     }
 
+    func testAggregateTreatsAutoReviewAsFreeFromOctober6UTCWhileKeepingEarlierPaidEvents() {
+        let beforeCutoff = makeEvent(
+            "2026-10-05T23:59:59.000Z", model: "codex-auto-review",
+            input: 100_000, output: 0, pricingModel: "gpt-5.6-luna"
+        )
+        let atCutoff = makeEvent(
+            "2026-10-06T00:00:00.000Z", model: "codex-auto-review",
+            input: 100_000, output: 0, pricingModel: "gpt-5.6-luna"
+        )
+        let scan = CodexLogUsageScanner.aggregate(
+            events: [beforeCutoff, atCutoff], since: .distantPast, pricing: pricing
+        )
+
+        let totalCost = scan.series.daily.reduce(0.0) { $0 + ($1.costUSD ?? 0) }
+        let totalTokens = scan.series.daily.reduce(0) { $0 + $1.totalTokens }
+        XCTAssertEqual(totalCost, 0.02, accuracy: 0.0001)
+        XCTAssertEqual(totalTokens, 200_000)
+
+        let freeOnly = CodexLogUsageScanner.aggregate(
+            events: [atCutoff], since: .distantPast, pricing: pricing
+        )
+        XCTAssertEqual(freeOnly.series.daily.first?.costUSD ?? -1, 0, accuracy: 0.0001)
+        XCTAssertEqual(freeOnly.series.daily.first?.totalTokens, 100_000)
+        XCTAssertEqual(
+            freeOnly.modelUsage?.daily.first?.models,
+            [ModelUsageEntry(model: "codex-auto-review", totalTokens: 100_000, costUSD: 0)]
+        )
+    }
+
     func testAggregateFeedsSingleModelTodayBreakdown() throws {
         let now = Date()
         let event = CodexLogUsageScanner.Event(

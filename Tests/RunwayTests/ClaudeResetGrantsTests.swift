@@ -288,12 +288,12 @@ final class ClaudeResetGrantsTests: XCTestCase {
                 return HTTPResponse(statusCode: 404, headers: [:], body: Data())
             }
             guard clock.nextCall() == 1 else {
-                return HTTPResponse(statusCode: 429, headers: ["retry-after": "7200"], body: Data())
+                return HTTPResponse(statusCode: 429, headers: ["retry-after": "3600"], body: Data())
             }
             return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
             {"five_hour":{"utilization":25,"resets_at":"2099-01-01T00:00:00.000Z"},
              "cedar_ember":{"eligible":true,"grants":[
-               {"id":"soon","resets_left":2,"ends_at":"2026-09-21T13:00:00+00:00"},
+               {"id":"soon","resets_left":2,"ends_at":"2026-09-21T12:30:00+00:00"},
                {"id":"later","resets_left":1,"ends_at":"2026-10-22T16:00:00+00:00"},
                {"id":"open","resets_left":1,"ends_at":null}
              ]}}
@@ -313,7 +313,7 @@ final class ClaudeResetGrantsTests: XCTestCase {
             now: { clock.now },
             pricing: { TestPricing.bundled }
         )
-        let soon = date("2026-09-21T13:00:00+00:00")
+        let soon = date("2026-09-21T12:30:00+00:00")
         let later = date("2026-10-22T16:00:00+00:00")
 
         let first = await provider.refresh()
@@ -330,7 +330,7 @@ final class ClaudeResetGrantsTests: XCTestCase {
 
         // Still inside the cooldown, but past the first grant's deadline: its two resets leave both
         // the count and the expiry list. The deadline-free reset and the later grant stay.
-        clock.set(t0.addingTimeInterval(90 * 60))
+        clock.set(t0.addingTimeInterval(45 * 60))
         let third = await provider.refresh()
         let stale = try XCTUnwrap(countAndExpiries(Self.resetsLine(in: third.lines)))
         XCTAssertEqual(stale.0, 2)
