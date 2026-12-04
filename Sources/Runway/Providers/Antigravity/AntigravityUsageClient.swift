@@ -1,142 +1,239 @@
 import Foundation
 
-/// Outcome of a Cloud Code call, split so the orchestrator can tell a genuine auth failure (refresh)
-/// apart from a transient outage (try the next base URL / strategy, don't refresh).
-enum CloudCodeOutcome: Sendable {
-    case ok(Data)
-    case authFailed
-    case unavailable
+/// Output captured from a successful `agy -p "/usage"` invocation.
+struct AntigravityCLIOutput: Sendable, Equatable {
+    var stdout: String
+    var stderr: String
+
+    var combined: String {
+        [stderr, stdout]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
 }
 
-/// Result of a Google OAuth token refresh, split so a dead refresh token reads as expired auth while a
-/// 5xx/network failure reads as a transient outage.
-enum TokenRefreshOutcome: Sendable {
-    case refreshed(accessToken: String, expiresIn: Double)
-    case authFailed
-    case unavailable
-}
-
-/// All network I/O for Antigravity: the local language-server RPC (loopback HTTPS, self-signed), the
-/// Google Cloud Code endpoints, and the Google OAuth token refresh.
+/// Locates the `agy` CLI and runs `agy -p "/usage"` to read Antigravity quota usage.
 struct AntigravityUsageClient: Sendable {
-    static let lsService = "exa.language_server_pb.LanguageServerService"
-    static let cloudCodeURLs = [
-        "https://daily-cloudcode-pa.googleapis.com",
-        "https://cloudcode-pa.googleapis.com"
+    static let executableName = "agy"
+    static let usageArguments = ["-p", "/usage"]
+    static let commandTimeout: TimeInterval = 20
+    static let defaultFallbackDirectories = [
+        "~/.local/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin"
     ]
-    static let fetchModelsPath = "/v1internal:fetchAvailableModels"
-    static let loadCodeAssistPath = "/v1internal:loadCodeAssist"
-    static let retrieveQuotaPath = "/v1internal:retrieveUserQuota"
-    static let quotaSummaryPath = "/v1internal:retrieveUserQuotaSummary"
-    static let googleOAuthURL = "https://oauth2.googleapis.com/token"
-    // Google OAuth "installed application" client credentials, extracted verbatim from the Antigravity
-    // app bundle — the same pair the shipped Antigravity app uses. For installed-app OAuth
-    // clients Google does not treat the "secret" as confidential (it ships in every copy of the client),
-    // so committing it here is an intentional, accepted trade-off, not a leaked private key. It's required
-    // for the refresh-token grant — without it we can't refresh the keychain token when the app is closed.
-    static let googleClientID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
-    static let googleClientSecret = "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"
-    static let lsMetadata = ["ideName": "antigravity", "extensionName": "antigravity", "ideVersion": "unknown", "locale": "en"]
 
-    /// Loopback session that trusts the LS's self-signed cert; remote calls use full validation.
-    var lsHTTP: HTTPClient
-    var http: HTTPClient
+    var processRunner: ProcessRunning
+    var processPath: @Sendable () -> String?
+    var loginShellPath: @Sendable () -> String?
+    var fallbackDirectories: [String]
+    var isExecutableFile: @Sendable (String) -> Bool
 
     init(
-        lsHTTP: HTTPClient = URLSessionHTTPClient(allowsInsecureLoopback: true),
-        http: HTTPClient = URLSessionHTTPClient()
+        processRunner: ProcessRunning = SystemProcessRunner(),
+        processPath: @escaping @Sendable () -> String? = { ProcessInfo.processInfo.environment["PATH"] },
+        loginShellPath: @escaping @Sendable () -> String? = { LoginShellEnvironment.shared.value(for: "PATH") },
+        fallbackDirectories: [String] = Self.defaultFallbackDirectories,
+        isExecutableFile: @escaping @Sendable (String) -> Bool = Self.defaultIsExecutableFile
     ) {
-        self.lsHTTP = lsHTTP
-        self.http = http
+        self.processRunner = processRunner
+        self.processPath = processPath
+        self.loginShellPath = loginShellPath
+        self.fallbackDirectories = fallbackDirectories
+        self.isExecutableFile = isExecutableFile
     }
 
-    /// Call a language-server RPC method. Returns nil on a transport failure (port not the live one).
-    func callLS(scheme: String, port: Int, csrf: String, method: String) async -> HTTPResponse? {
-        guard let url = URL(string: "\(scheme)://127.0.0.1:\(port)/\(Self.lsService)/\(method)") else { return nil }
-        let body = try? JSONSerialization.data(withJSONObject: ["metadata": Self.lsMetadata])
-        let request = HTTPRequest(
-            method: "POST",
-            url: url,
-            headers: [
-                "Content-Type": "application/json",
-                "Connect-Protocol-Version": "1",
-                "x-codeium-csrf-token": csrf
-            ],
-            body: body,
-            timeout: 10
-        )
-        return try? await lsHTTP.send(request)
-    }
+    /// Resolve `agy` without touching the network: process `PATH` first, then the captured login
+    /// shell `PATH` (for GUI launches where launchd strips user paths), then standard install dirs.
+    /// Relative `PATH` entries (such as `.`) are skipped to avoid CWD hijacking. Potentially
+    /// invokes the one-time login-shell capture, so call off the main actor.
+    func resolveExecutable() -> String? {
+        var seenDirectories = Set<String>()
 
-    /// POST a Cloud Code endpoint, trying each base URL in turn. A 401/403 short-circuits to `.authFailed`
-    /// (same token would fail on the other base); other non-2xx / transport errors fall through to the
-    /// next base and finally `.unavailable`.
-    func cloudCode(path: String, token: String, userAgent: String, body: [String: String]) async -> CloudCodeOutcome {
-        let payload = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
-        for base in Self.cloudCodeURLs {
-            guard let url = URL(string: base + path) else { continue }
-            let request = HTTPRequest(
-                method: "POST",
-                url: url,
-                headers: [
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer \(token)",
-                    "User-Agent": userAgent
-                ],
-                body: payload,
-                timeout: 15
-            )
-            guard let response = try? await http.send(request) else { continue }
-            if ProviderAuthRetry.isAuthFailure(response) { return .authFailed }
-            if (200..<300).contains(response.statusCode) { return .ok(response.body) }
-        }
-        return .unavailable
-    }
-
-    /// Exchange a Google refresh token for a fresh access token. Distinguishes a dead refresh token
-    /// (4xx, e.g. `invalid_grant`) from a transient failure (5xx / network / undecodable) so the caller
-    /// can report "sign-in expired" vs "temporarily unavailable" correctly.
-    func refreshGoogleToken(_ refreshToken: String) async -> TokenRefreshOutcome {
-        guard let url = URL(string: Self.googleOAuthURL) else { return .unavailable }
-        let form = [
-            "client_id=\(Self.googleClientID.urlFormEncoded)",
-            "client_secret=\(Self.googleClientSecret.urlFormEncoded)",
-            "refresh_token=\(refreshToken.urlFormEncoded)",
-            "grant_type=refresh_token"
-        ].joined(separator: "&")
-        let request = HTTPRequest(
-            method: "POST",
-            url: url,
-            headers: ["Content-Type": "application/x-www-form-urlencoded"],
-            body: Data(form.utf8),
-            timeout: 15
-        )
-        guard let response = try? await http.send(request) else { return .unavailable }
-        switch response.statusCode {
-        case 200..<300:
-            guard let decoded = try? JSONDecoder().decode(GoogleTokenResponse.self, from: response.body),
-                  let access = decoded.accessToken?.nilIfEmpty
-            else {
-                return .unavailable // 2xx but undecodable / empty — treat as transient
+        func search(_ directories: [String]) -> String? {
+            for expanded in Self.normalizedAbsoluteDirectories(directories) {
+                guard seenDirectories.insert(expanded).inserted else { continue }
+                let candidate = (expanded as NSString).appendingPathComponent(Self.executableName)
+                if isExecutableFile(candidate) {
+                    return candidate
+                }
             }
-            return .refreshed(accessToken: access, expiresIn: decoded.expiresIn ?? 3600)
-        case 408, 429:
-            return .unavailable // request timeout / rate limited — transient, not a revoked token
-        case 400..<500:
-            return .authFailed // invalid_grant / invalid_client — refresh token revoked or expired
-        default:
-            return .unavailable // 5xx and anything else — transient
+            return nil
+        }
+
+        if let path = search(Self.splitPath(processPath())) {
+            return path
+        }
+        if let path = search(Self.splitPath(loginShellPath())) {
+            return path
+        }
+        return search(fallbackDirectories)
+    }
+
+    /// Execute `agy -p "/usage"` and return its stdout/stderr. Blocking subprocess I/O — call off
+    /// the main actor.
+    func fetchUsage() throws -> AntigravityCLIOutput {
+        let currentProcessPath = processPath()
+        let processDirs = Self.splitPath(currentProcessPath)
+
+        var seenDirectories = Set<String>()
+        func search(_ directories: [String]) -> String? {
+            for expanded in Self.normalizedAbsoluteDirectories(directories) {
+                guard seenDirectories.insert(expanded).inserted else { continue }
+                let candidate = (expanded as NSString).appendingPathComponent(Self.executableName)
+                if isExecutableFile(candidate) {
+                    return candidate
+                }
+            }
+            return nil
+        }
+
+        var shellDirs: [String]?
+        let executable: String?
+        if let fromProcess = search(processDirs) {
+            executable = fromProcess
+        } else {
+            let loadedShellDirs = Self.splitPath(loginShellPath())
+            shellDirs = loadedShellDirs
+            executable = search(loadedShellDirs) ?? search(fallbackDirectories)
+        }
+
+        guard let executable else {
+            AppLog.info(LogTag.plugin("antigravity"), "agy CLI not found on PATH or in standard locations")
+            throw AntigravityError.cliNotFound
+        }
+
+        let environment = Self.subprocessEnvironment(
+            executablePath: executable,
+            processDirectories: processDirs,
+            loginShellDirectories: shellDirs ?? Self.splitPath(loginShellPath()),
+            fallbackDirectories: fallbackDirectories
+        )
+
+        let result: ProcessResult
+        do {
+            result = try processRunner.run(
+                executable: executable,
+                arguments: Self.usageArguments,
+                environment: environment,
+                timeout: Self.commandTimeout
+            )
+        } catch {
+            AppLog.warn(LogTag.plugin("antigravity"), "agy -p \"/usage\" failed to run: \(error.localizedDescription)")
+            throw AntigravityError.unavailable
+        }
+
+        let output = AntigravityCLIOutput(stdout: result.stdout, stderr: result.stderr)
+        guard result.succeeded else {
+            let combined = output.combined
+            let preview = LogRedaction.bodyPreview(combined)
+            AppLog.warn(
+                LogTag.plugin("antigravity"),
+                "agy -p \"/usage\" exited \(result.exitCode)\(preview.isEmpty ? "" : ": \(preview)")"
+            )
+            if let authError = Self.classifyAuthError(in: combined) {
+                throw authError
+            }
+            throw AntigravityError.unavailable
+        }
+
+        return output
+    }
+
+    /// Inspect CLI error text for login/expiry signals so the UI can distinguish "sign in again"
+    /// from a transient outage. Strips ANSI formatting first and matches auth-specific phrases so
+    /// unrelated text (such as "See log in /tmp/agy.log") never marks a valid login disconnected.
+    static func classifyAuthError(in text: String) -> AntigravityError? {
+        let lower = AntigravityUsageMapper.stripANSI(text).lowercased()
+        let expiredSignals = [
+            "token expired",
+            "session expired",
+            "credentials expired",
+            "invalid_grant",
+            "reauthenticate",
+            "re-authenticate",
+            "re-login"
+        ]
+        if expiredSignals.contains(where: { lower.contains($0) }) {
+            return .authExpired
+        }
+        let notSignedInSignals = [
+            "not logged in",
+            "not signed in",
+            "not authenticated",
+            "logged out",
+            "signed out",
+            "login required",
+            "please sign in",
+            "please log in",
+            "must sign in",
+            "must log in",
+            "need to sign in",
+            "need to log in",
+            "run agy to sign in",
+            "run agy to log in",
+            "run `agy` to sign in",
+            "run `agy` to log in",
+            "unauthenticated",
+            "unauthorized",
+            "no credentials",
+            "missing credentials",
+            "authentication required"
+        ]
+        if notSignedInSignals.contains(where: { lower.contains($0) }) {
+            return .notSignedIn
+        }
+        return nil
+    }
+
+    private static func subprocessEnvironment(
+        executablePath: String,
+        processDirectories: [String],
+        loginShellDirectories: [String],
+        fallbackDirectories: [String]
+    ) -> [String: String] {
+        let executableDirectory = (executablePath as NSString).deletingLastPathComponent
+        var seen = Set<String>()
+        var merged: [String] = []
+        for directory in normalizedAbsoluteDirectories(
+            [executableDirectory] + processDirectories + loginShellDirectories + fallbackDirectories
+        ) {
+            if seen.insert(directory).inserted {
+                merged.append(directory)
+            }
+        }
+        var env = ["NO_COLOR": "1"]
+        if !merged.isEmpty {
+            env["PATH"] = merged.joined(separator: ":")
+        }
+        return env
+    }
+
+    private static func splitPath(_ path: String?) -> [String] {
+        guard let path else { return [] }
+        return path.split(separator: ":").map(String.init)
+    }
+
+    private static func normalizedAbsoluteDirectories(_ directories: [String]) -> [String] {
+        directories.compactMap { rawDirectory in
+            let trimmed = rawDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let expanded = NSString(string: trimmed).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { return nil }
+            return expanded
         }
     }
-}
 
-struct GoogleTokenResponse: Decodable {
-    let accessToken: String?
-    let expiresIn: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token"
-        case expiresIn = "expires_in"
+    /// `FileManager.isExecutableFile` returns true for directories (because of the traverse bit),
+    /// so verify the candidate is a regular file or symlink to one.
+    private static func defaultIsExecutableFile(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+              !isDirectory.boolValue
+        else {
+            return false
+        }
+        return FileManager.default.isExecutableFile(atPath: path)
     }
 }

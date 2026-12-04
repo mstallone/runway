@@ -138,7 +138,7 @@ enum ProviderParse {
         return json
     }
 
-    /// Unwrap a `go-keyring-base64:`-prefixed value — how Go tools (`gh`, `agy`) store secrets in the
+    /// Unwrap a `go-keyring-base64:`-prefixed value — how Go tools (such as `gh`) store secrets in the
     /// macOS Keychain — returning the decoded string. A value without the prefix is returned trimmed
     /// as-is; an empty result is `nil`. Shared by every provider that reads a go-keyring-stored token.
     static func unwrapGoKeyring(_ raw: String) -> String? {

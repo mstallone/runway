@@ -9,7 +9,7 @@ enum NonInteractiveKeychainRead: Equatable, Sendable {
 }
 
 /// Read-only view of the Keychain. Stores that consume another app's credentials (Claude, Copilot,
-/// Antigravity, the default-account observer) receive ONLY this type, so writing a foreign
+/// Codex, the default-account observer) receive ONLY this type, so writing a foreign
 /// credential store is unrepresentable there at compile time — the ownership rule "only the app
 /// that owns a credential may modify it", enforced by the type system.
 protocol KeychainReading: Sendable {
@@ -26,8 +26,7 @@ protocol KeychainReading: Sendable {
     func readGenericPasswordWithoutUserInteraction(service: String) -> NonInteractiveKeychainRead
     func readGenericPasswordForCurrentUserWithoutUserInteraction(service: String) -> NonInteractiveKeychainRead
     /// Read a generic password scoped to an explicit account (`-a`). Used when another app stored the
-    /// item under a known account name (e.g. Antigravity's `agy` token under service `gemini`,
-    /// account `antigravity`) rather than the current user.
+    /// item under a known account name rather than the current user.
     func readGenericPassword(service: String, account: String) throws -> String?
     /// Account-scoped variants of the non-interactive / explicit-user-action reads, for foreign
     /// items stored under a known account name. Automatic refreshes use the non-interactive form

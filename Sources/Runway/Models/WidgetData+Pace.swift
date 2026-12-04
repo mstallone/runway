@@ -113,14 +113,12 @@ extension WidgetData {
     /// How a session-window meter tells a not-yet-started window from an in-flight one.
     enum SessionStartSignal: Hashable {
         /// Zero usage with a reset still ahead is the fresh signal: the provider reports a reset instant
-        /// even for an untouched window, so `used == 0` is what marks it as fresh. Providers that report
-        /// 0 utilization directly remain at 0, and Antigravity's mapper rounds its fraction-derived
-        /// percent (so a pool under ~0.5% used also reads 0).
+        /// even for an untouched window, so `used == 0` is what marks it as fresh.
         case zeroUsage
         /// A missing reset date is the fresh signal: by the time a row carries a reset instant, the
-        /// window has started. Zero usage is NOT trusted here. OpenCode reports whole percents, so an
-        /// in-flight window under 1% also reads 0; `OpenCodeUsageMapper` drops the placeholder reset
-        /// OpenCode reports for an untouched window, so the reset date is what tells the two apart.
+        /// window has started. Zero usage is NOT trusted here. OpenCode and `agy -p "/usage"` report
+        /// whole percents, so an in-flight window under 1% also reads 0; their mappers drop the
+        /// placeholder reset reported for an untouched window, so the reset date tells the two apart.
         case missingResetDate
     }
 

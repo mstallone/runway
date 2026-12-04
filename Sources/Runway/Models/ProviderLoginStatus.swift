@@ -25,7 +25,12 @@ enum ProviderLoginStatus {
         case let error as ZAIAuthError:
             return error == .missingKey || error == .invalidKey
         case let error as AntigravityError:
-            return error != .unavailable
+            switch error {
+            case .cliNotFound, .notSignedIn, .authExpired:
+                return true
+            case .invalidOutput, .unavailable:
+                return false
+            }
         case let error as OpenCodeUsageError:
             switch error {
             case .notLoggedIn, .credentialsUnreadable, .unauthorized: return true

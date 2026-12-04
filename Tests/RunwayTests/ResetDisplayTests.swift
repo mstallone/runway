@@ -105,10 +105,9 @@ final class ResetDisplayTests: XCTestCase {
         // and a passed reset falls back to the normal label.
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let descriptors = ([
-            ClaudeProvider(), AntigravityProvider(), KimiProvider(), MuseProvider(), SakanaProvider()
+            ClaudeProvider(), KimiProvider(), MuseProvider(), SakanaProvider()
         ] as [ProviderRuntime]).flatMap(\.widgetDescriptors)
-        for id in ["claude.session", "antigravity.geminiPro", "antigravity.claude",
-                   "kimi.session", "muse.session", "sakana.session"] {
+        for id in ["claude.session", "kimi.session", "muse.session", "sakana.session"] {
             let sample = try XCTUnwrap(descriptors.first { $0.id == id }, id).sample
             let ahead = now.addingTimeInterval(4 * 3600)
 
@@ -123,6 +122,21 @@ final class ResetDisplayTests: XCTestCase {
 
             let used = liveRow(sample, used: 1, resetsAt: ahead)
             XCTAssertEqual(used.boundedTrailingText(now: now)?.hasPrefix("Resets in "), true, id)
+        }
+
+        // Antigravity and OpenCode use `.missingResetDate`: whole-percent output means 0% used with
+        // a real future reset is in-flight, while a dropped placeholder (`resetsAt == nil`) reads
+        // "Not started".
+        let missingResetDescriptors = ([
+            AntigravityProvider(), OpenCodeProvider()
+        ] as [ProviderRuntime]).flatMap(\.widgetDescriptors)
+        for id in ["antigravity.geminiPro", "antigravity.claude", "opencode.session"] {
+            let sample = try XCTUnwrap(missingResetDescriptors.first { $0.id == id }, id).sample
+            let ahead = now.addingTimeInterval(4 * 3600)
+
+            XCTAssertEqual(liveRow(sample, used: 0, resetsAt: nil).boundedTrailingText(now: now), "Not started", id)
+            XCTAssertEqual(liveRow(sample, used: 0, resetsAt: ahead).boundedTrailingText(now: now)?.hasPrefix("Resets in "), true, id)
+            XCTAssertNotEqual(liveRow(sample, used: 1, resetsAt: nil).boundedTrailingText(now: now), "Not started", id)
         }
 
         // Codex carries no signal: a zero-usage Session row keeps its countdown.
@@ -160,8 +174,8 @@ final class ResetDisplayTests: XCTestCase {
             descriptor.sample.sessionStartSignal.map { (descriptor.id, $0) }
         })
         XCTAssertEqual(signals, ["claude.session": .zeroUsage,
-                                 "antigravity.geminiPro": .zeroUsage,
-                                 "antigravity.claude": .zeroUsage,
+                                 "antigravity.geminiPro": .missingResetDate,
+                                 "antigravity.claude": .missingResetDate,
                                  "kimi.session": .zeroUsage,
                                  "muse.session": .zeroUsage,
                                  "sakana.session": .zeroUsage,
