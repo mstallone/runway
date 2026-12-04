@@ -53,12 +53,28 @@ final class PopoverKeyReaderTests: XCTestCase {
         let qwertzY = try XCTUnwrap(keyDown(characters: "y", modifiers: .command, keyCode: 6))
         XCTAssertNil(PopoverKeyReader.Action(qwertzY))
 
-        // AZERTY: comma is at keyCode 46 (US M), while keyCode 43 (US comma) types semicolon.
+        // AZERTY: comma is at keyCode 46 (US M), while keyCode 43 (US comma) types semicolon,
+        // and keyCode 41 (US semicolon) types M.
         let azertySettings = try XCTUnwrap(keyDown(characters: ",", modifiers: .command, keyCode: 46))
         XCTAssertEqual(PopoverKeyReader.Action(azertySettings), .settings)
 
         let azertySemicolon = try XCTUnwrap(keyDown(characters: ";", modifiers: .command, keyCode: 43))
         XCTAssertNil(PopoverKeyReader.Action(azertySemicolon))
+
+        let azertyMemory = try XCTUnwrap(keyDown(characters: "m", modifiers: .command, keyCode: 41))
+        XCTAssertEqual(PopoverKeyReader.Action(azertyMemory), .memory)
+
+        // Dvorak - QWERTY Cmd: holding Cmd remaps keyCode 6 to "z" in `characters` while
+        // `charactersIgnoringModifiers` stays ";".
+        let dvorakQwertyUndo = try XCTUnwrap(
+            keyDown(characters: "z", charactersIgnoringModifiers: ";", modifiers: .command, keyCode: 6)
+        )
+        XCTAssertEqual(PopoverKeyReader.Action(dvorakQwertyUndo), .undo)
+
+        let ignoredModifierMismatch = try XCTUnwrap(
+            keyDown(characters: ";", charactersIgnoringModifiers: "z", modifiers: .command, keyCode: 6)
+        )
+        XCTAssertNil(PopoverKeyReader.Action(ignoredModifierMismatch))
 
         // Shift+Cmd+Z (redo) and bare z must not trigger undo.
         let redo = try XCTUnwrap(keyDown(characters: "Z", modifiers: [.command, .shift], keyCode: 6))
@@ -77,7 +93,12 @@ final class PopoverKeyReaderTests: XCTestCase {
         XCTAssertEqual(PopoverKeyReader.Action(ret), .return)
     }
 
-    private func keyDown(characters: String, modifiers: NSEvent.ModifierFlags, keyCode: UInt16) -> NSEvent? {
+    private func keyDown(
+        characters: String,
+        charactersIgnoringModifiers: String? = nil,
+        modifiers: NSEvent.ModifierFlags,
+        keyCode: UInt16
+    ) -> NSEvent? {
         NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -86,7 +107,7 @@ final class PopoverKeyReaderTests: XCTestCase {
             windowNumber: 0,
             context: nil,
             characters: characters,
-            charactersIgnoringModifiers: characters,
+            charactersIgnoringModifiers: charactersIgnoringModifiers ?? characters,
             isARepeat: false,
             keyCode: keyCode
         )
