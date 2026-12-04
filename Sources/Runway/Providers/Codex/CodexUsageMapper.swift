@@ -55,7 +55,8 @@ enum CodexUsageMapper {
             ))
         }
 
-        if let remaining = readCreditsRemaining(response: response, body: body) {
+        if let remaining = readCreditsRemaining(response: response, body: body),
+           ProviderParse.int(remaining.rounded(.down)) != nil {
             lines.append(.values(label: "Credits", values: creditValues(remaining: remaining)))
         }
 
@@ -230,7 +231,7 @@ enum CodexUsageMapper {
     /// mutually consistent. Negative balances clamp to zero, so an exhausted balance reads
     /// "$0.00 · 0 credits" — a real, measured zero, not "No data".
     static func creditValues(remaining: Double) -> [MetricValue] {
-        let credits = max(0, Int(remaining.rounded(.down)))
+        let credits = max(0, ProviderParse.int(remaining.rounded(.down)) ?? 0)
         let usd = Double(credits) * creditUSDRate
         return [
             MetricValue(number: usd, kind: .dollars),
@@ -250,11 +251,12 @@ enum CodexUsageMapper {
         resetCredits: HTTPResponse?
     ) -> (count: Int, expiries: [Date])? {
         guard let source = resetCreditsSource(body: body, resetCredits: resetCredits),
-              let count = ProviderParse.number(source["available_count"]), count >= 0
+              let count = ProviderParse.number(source["available_count"]), count >= 0,
+              let floored = ProviderParse.int(count.rounded(.down))
         else {
             return nil
         }
-        return (Int(count.rounded(.down)), availableExpiries(in: source["credits"]))
+        return (floored, availableExpiries(in: source["credits"]))
     }
 
     /// The dictionary the count and expiry list are read from: the dedicated endpoint's body when it
