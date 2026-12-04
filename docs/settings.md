@@ -44,7 +44,7 @@ While Settings is open, Runway briefly appears in the Dock, the same as during a
 
 ## Notifications
 
-Runway can send a macOS notification when a metric runs low, its pace gets worse, or an unused reset credit is about to expire. Alerts work while the app runs in the menu bar, even with the popover closed.
+Runway can send a macOS notification when a metric runs low, its pace gets worse, a weekly or monthly limit is about to reset mostly unused, or an unused reset credit is about to expire. Alerts work while the app runs in the menu bar, even with the popover closed.
 
 | Setting | Options | What it does |
 |---|---|---|
