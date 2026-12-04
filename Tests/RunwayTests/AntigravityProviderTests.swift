@@ -15,526 +15,417 @@ final class AntigravityProviderTests: XCTestCase {
         return resetsAt
     }
 
-    func testGoogleRefreshFormEncodesReservedCharactersInRequestBody() async throws {
-        let http = FakeHTTPClient(response: HTTPResponse(
-            statusCode: 200,
-            headers: [:],
-            body: Data(#"{"access_token":"new-token","expires_in":3600}"#.utf8)
-        ))
-        let client = AntigravityUsageClient(lsHTTP: http, http: http)
+    private func periodMs(_ line: MetricLine?) -> Int? {
+        guard case .progress(_, _, _, _, _, let periodMs, _)? = line else { return nil }
+        return periodMs
+    }
 
-        _ = await client.refreshGoogleToken("refresh token&=+/?%")
+    private let sampleTSV = """
+    Gemini Models\tWeekly Limit Remaining\t31%\t2026-12-08T06:52:23Z
+    Gemini Models\tFive Hour Limit Remaining\t92%\t2026-12-04T11:37:18Z
+    Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z
+    Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
+    """
 
-        let request = try XCTUnwrap(http.requests.first)
-        XCTAssertEqual(request.method, "POST")
-        XCTAssertEqual(request.headers["Content-Type"], "application/x-www-form-urlencoded")
-        XCTAssertEqual(
-            String(data: try XCTUnwrap(request.body), encoding: .utf8),
-            "client_id=\(AntigravityUsageClient.googleClientID)" +
-                "&client_secret=\(AntigravityUsageClient.googleClientSecret)" +
-                "&refresh_token=refresh%20token%26%3D%2B%2F%3F%25" +
-                "&grant_type=refresh_token"
+    private let sampleTTY = """
+    Quota:
+    Gemini Models          Weekly Limit Remaining     31%   2026-12-07 22:52 PST
+    Gemini Models          Five Hour Limit Remaining  92%   2026-12-04 03:37 PST
+    Claude and GPT models  Weekly Limit Remaining     100%  1969-12-31 16:00 PST
+    Claude and GPT models  Five Hour Limit Remaining  100%  1969-12-31 16:00 PST
+    """
+
+    // MARK: - Mapper: TSV & TTY output parsing
+
+    func testParseTSVOutputProducesFourOrderedLinesWithEpochZeroCleared() throws {
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(sampleTSV))
+
+        // Canonical descriptor order: Session, Weekly, Claude, Claude Weekly (even though agy prints
+        // Weekly before Five Hour).
+        XCTAssertEqual(lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
+        XCTAssertEqual(lines.map { used($0) }, [8, 69, 0, 0])
+        XCTAssertEqual(resetsAt(lines[0]), RunwayISO8601.date(from: "2026-12-04T11:37:18Z"))
+        XCTAssertEqual(resetsAt(lines[1]), RunwayISO8601.date(from: "2026-12-08T06:52:23Z"))
+        // Unix epoch zero (`1970-01-01T00:00:00Z`) represents an unstarted window -> nil resetsAt
+        // and nil periodDurationMs so weekly meters don't display a static "Resets in 7d" label.
+        XCTAssertNil(resetsAt(lines[2]))
+        XCTAssertNil(resetsAt(lines[3]))
+        XCTAssertEqual(lines.map { periodMs($0) }, [
+            MetricPeriod.sessionMs, MetricPeriod.weekMs, nil, nil
+        ])
+    }
+
+    @MainActor
+    func testUntouchedWeeklyMeterOmitsCountdownWhileSessionReadsNotStarted() throws {
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(sampleTSV))
+        let descriptors = AntigravityProvider().widgetDescriptors
+        let claudeSession = try XCTUnwrap(descriptors.first { $0.id == AntigravityMetric.claudeID })
+        let claudeWeekly = try XCTUnwrap(descriptors.first { $0.id == AntigravityMetric.claudeWeeklyID })
+
+        let sessionLine = try XCTUnwrap(lines.first { $0.label == AntigravityMetric.claudeLabel })
+        let weeklyLine = try XCTUnwrap(lines.first { $0.label == AntigravityMetric.claudeWeeklyLabel })
+
+        var sessionData = WidgetData(
+            title: claudeSession.sample.title,
+            icon: claudeSession.sample.icon,
+            kind: .percent,
+            used: used(sessionLine) ?? -1,
+            limit: 100
         )
+        sessionData.sessionStartSignal = claudeSession.sample.sessionStartSignal
+        sessionData.resetsAt = resetsAt(sessionLine)
+        sessionData.periodDurationMs = periodMs(sessionLine)
+        XCTAssertEqual(sessionData.boundedTrailingText(), "Not started")
+
+        var weeklyData = WidgetData(
+            title: claudeWeekly.sample.title,
+            icon: claudeWeekly.sample.icon,
+            kind: .percent,
+            used: used(weeklyLine) ?? -1,
+            limit: 100
+        )
+        weeklyData.sessionStartSignal = claudeWeekly.sample.sessionStartSignal
+        weeklyData.resetsAt = resetsAt(weeklyLine)
+        weeklyData.periodDurationMs = periodMs(weeklyLine)
+        XCTAssertNil(weeklyData.boundedTrailingText(), "untouched weekly meter must not show a bogus 'Resets in 7d' countdown")
     }
 
-    // MARK: - Mapper: pooling
+    func testParseTTYTableOutputMatchesExpectedMetricsAndClearsEpochZero() throws {
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(sampleTTY))
 
-    func testBuildLinesPoolsAndOrders() {
-        let configs = [
-            AntigravityModelConfig(label: "Gemini 3 Pro (High)", modelID: "a", remainingFraction: 0.8, resetTime: nil),
-            AntigravityModelConfig(label: "Gemini 3 Pro (Low)", modelID: "b", remainingFraction: 0.5, resetTime: nil),
-            AntigravityModelConfig(label: "Gemini 3.5 Flash (Medium)", modelID: "c", remainingFraction: 1.0, resetTime: nil),
-            AntigravityModelConfig(label: "Claude Sonnet 4.6 (Thinking)", modelID: "d", remainingFraction: 0.3, resetTime: nil),
-            AntigravityModelConfig(label: "GPT-OSS 120B (Medium)", modelID: "e", remainingFraction: 0.9, resetTime: nil)
-        ]
-        let lines = AntigravityUsageMapper.buildLines(configs)
-
-        // Pro and Flash share one pool since Antigravity's 2026-05-19 quota merge, so all Gemini
-        // models collapse into a single "Session" meter (worst fraction wins across the whole pool).
-        XCTAssertEqual(lines.map(\.label), ["Session", "Claude"])
-        XCTAssertEqual(used(lines[0]), 50)  // worst Gemini fraction (Pro Low 0.5) -> 50% used
-        XCTAssertEqual(used(lines[1]), 70)  // worst non-Gemini (Claude 0.3) -> 70% used
+        XCTAssertEqual(lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
+        XCTAssertEqual(lines.map { used($0) }, [8, 69, 0, 0])
+        XCTAssertEqual(resetsAt(lines[0]), RunwayISO8601.date(from: "2026-12-04T11:37:00Z"))
+        XCTAssertEqual(resetsAt(lines[1]), RunwayISO8601.date(from: "2026-12-08T06:52:00Z"))
+        // 1969-12-31 16:00 PST == Unix epoch zero -> nil resetsAt & nil periodDurationMs.
+        XCTAssertNil(resetsAt(lines[2]))
+        XCTAssertNil(resetsAt(lines[3]))
+        XCTAssertEqual(lines.map { periodMs($0) }, [MetricPeriod.sessionMs, MetricPeriod.weekMs, nil, nil])
     }
 
-    func testBuildLinesDedupKeepsWorstFractionAndItsReset() {
-        let earlier = Date(timeIntervalSince1970: 1_000)
-        let later = Date(timeIntervalSince1970: 2_000)
-        let configs = [
-            AntigravityModelConfig(label: "Gemini 3 Pro (High)", modelID: "a", remainingFraction: 0.9, resetTime: later),
-            AntigravityModelConfig(label: "Gemini 3 Pro (Low)", modelID: "b", remainingFraction: 0.2, resetTime: earlier)
-        ]
-        let lines = AntigravityUsageMapper.buildLines(configs)
+    func testParseTTYNumericTimezoneOffsetsAndSeconds() throws {
+        let output = """
+        Gemini Models          Weekly Limit Remaining     0%    2026-12-08 14:52 +08
+        Gemini Models          Five Hour Limit Remaining  50%   2026-12-04 08:37:15 -0300
+        Claude and GPT models  Weekly Limit Remaining     100%  N/A
+        Claude and GPT models  Five Hour Limit Remaining  100%  none
+        """
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(output))
+
+        XCTAssertEqual(lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
+        XCTAssertEqual(lines.map { used($0) }, [50, 100, 0, 0])
+        XCTAssertEqual(resetsAt(lines[0]), RunwayISO8601.date(from: "2026-12-04T11:37:15Z"))
+        XCTAssertEqual(resetsAt(lines[1]), RunwayISO8601.date(from: "2026-12-08T06:52:00Z"))
+        XCTAssertNil(resetsAt(lines[2]))
+        XCTAssertNil(resetsAt(lines[3]))
+    }
+
+    func testParseStripsANSIEscapeSequencesIncludingColonSGR() throws {
+        let colored = "\u{001B}[1mQuota:\u{001B}[0m\n\u{001B}[38:5:196mGemini Models\u{001B}[0m\tFive Hour Limit Remaining\t75%\t2026-12-04T11:37:18Z\n"
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(colored))
+
+        XCTAssertEqual(lines.map(\.label), ["Session"])
+        XCTAssertEqual(used(lines[0]), 25)
+    }
+
+    func testParseSupportsUsedWindowDirectionAndClamping() throws {
+        let output = """
+        Gemini Models\tFive Hour Limit Used\t120%\t2026-12-04T11:37:18Z
+        Claude and GPT models\tWeekly Limit Remaining\t-10%\t-
+        """
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(output))
+
+        XCTAssertEqual(lines.map(\.label), ["Session", "Claude Weekly"])
+        XCTAssertEqual(used(lines[0]), 100)
+        XCTAssertEqual(used(lines[1]), 100)
+        XCTAssertNil(resetsAt(lines[1]))
+    }
+
+    func testParseSkipsUnknownPoolsAmbiguousWindowsEmptyCellsAndMalformedRows() throws {
+        let output = """
+        Gemini Image Models\tFive Hour Limit Remaining\t10%\t2026-12-04T11:37:18Z
+        Claude and Gemini\tFive Hour Limit Remaining\t10%\t2026-12-04T11:37:18Z
+        Garbage line without delimiter
+        Gemini Models\tFive Hour Limit\t50%\t2026-12-04T11:37:18Z
+        Gemini Models\tFive Hour Remaining Used\t50%\t2026-12-04T11:37:18Z
+        Gemini Models\t\tFive Hour Limit Remaining\t50%
+        Claude and GPT models\tFive Hour Limit Remaining\tnot-a-percent\t2026-12-04T11:37:18Z
+        Gemini Models\tWeekly Limit Remaining\t40%\tnot-a-timestamp
+        Claude and other models\tFive Hour Limit Remaining\t80%
+        """
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(output))
+
+        XCTAssertEqual(lines.map(\.label), ["Weekly", "Claude"])
+        XCTAssertEqual(used(lines[0]), 60)
+        XCTAssertNil(resetsAt(lines[0]))
+        XCTAssertEqual(used(lines[1]), 20)
+        XCTAssertNil(resetsAt(lines[1]))
+    }
+
+    func testParseKeepsFirstRowOnDuplicateBuckets() throws {
+        let output = """
+        Gemini Models\tFive Hour Limit Remaining\t80%\t2026-12-04T11:37:18Z
+        Gemini Models\tFive Hour Limit Remaining\t20%\t2026-12-04T12:00:00Z
+        """
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(output))
+
         XCTAssertEqual(lines.count, 1)
-        XCTAssertEqual(used(lines[0]), 80)              // worst fraction 0.2
-        XCTAssertEqual(resetsAt(lines[0]), earlier)     // reset of the kept (worst) entry
+        XCTAssertEqual(used(lines[0]), 20)
+        XCTAssertEqual(resetsAt(lines[0]), RunwayISO8601.date(from: "2026-12-04T11:37:18Z"))
     }
 
-    func testBuildLinesDropsBlacklistedAndEmptyLabels() {
-        let configs = [
-            AntigravityModelConfig(label: "Gemini 2.5 Pro", modelID: "MODEL_GOOGLE_GEMINI_2_5_PRO", remainingFraction: 1, resetTime: nil),
-            AntigravityModelConfig(label: "   ", modelID: "x", remainingFraction: 1, resetTime: nil),
-            AntigravityModelConfig(label: "Gemini 3.1 Pro (High)", modelID: "ok", remainingFraction: 0.6, resetTime: nil)
-        ]
-        let lines = AntigravityUsageMapper.buildLines(configs)
-        XCTAssertEqual(lines.map(\.label), ["Session"])
-        XCTAssertEqual(used(lines[0]), 40)
+    func testParseReturnsNilWhenNoRecognizableQuotaRowsExist() {
+        XCTAssertNil(AntigravityUsageMapper.parseUsageOutput(""))
+        XCTAssertNil(AntigravityUsageMapper.parseUsageOutput("Quota:\n"))
+        XCTAssertNil(AntigravityUsageMapper.parseUsageOutput("Error: something went wrong"))
     }
 
-    func testBuildLinesClampsOutOfRangeFractions() {
-        let configs = [
-            AntigravityModelConfig(label: "Gemini 3 Pro", modelID: "a", remainingFraction: 1.5, resetTime: nil),
-            AntigravityModelConfig(label: "Claude Opus", modelID: "b", remainingFraction: -0.2, resetTime: nil)
-        ]
-        let lines = AntigravityUsageMapper.buildLines(configs)
-        XCTAssertEqual(used(lines.first { $0.label == "Session" }), 0)   // clamped to full
-        XCTAssertEqual(used(lines.first { $0.label == "Claude" }), 100)  // clamped to empty
+    @MainActor
+    func testDescriptorLabelsMatchMapperBucketLabels() throws {
+        let descriptorLabels = Set(AntigravityProvider().widgetDescriptors.map(\.metricLabel))
+        XCTAssertEqual(Set(AntigravityUsageMapper.Bucket.allCases.map(\.label)), descriptorLabels)
+
+        let parsedLabels = Set(try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(sampleTSV)).map(\.label))
+        XCTAssertEqual(parsedLabels, descriptorLabels)
     }
 
-    func testPoolLabelClassification() {
-        // Pro and Flash merged into one shared Gemini pool (2026-05-19 quota restructure), shown as
-        // the "Session" meter.
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("Gemini 3.1 Pro"), "Session")
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("Gemini 3.5 Flash"), "Session")
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("Gemini 3.1 Flash Lite"), "Session")
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("Claude Opus 4.6"), "Claude")
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("GPT-OSS 120B"), "Claude")
-        // Any Gemini model must stay in the Gemini pool, never Claude.
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("Gemini Ultra"), "Session")
-        XCTAssertEqual(AntigravityUsageMapper.poolLabel("gemini-3"), "Session")
-    }
+    // MARK: - Executable resolution
 
-    func testNormalizeLabelStripsTrailingParenthetical() {
-        XCTAssertEqual(AntigravityUsageMapper.normalizeLabel("Gemini 3 Pro (High)"), "Gemini 3 Pro")
-        XCTAssertEqual(AntigravityUsageMapper.normalizeLabel("Claude Sonnet 4.6"), "Claude Sonnet 4.6")
-    }
-
-    // MARK: - Mapper: plan normalization
-
-    func testFormatPlan() {
-        XCTAssertEqual(AntigravityUsageMapper.formatPlan("Google AI Pro"), "Pro")
-        XCTAssertEqual(AntigravityUsageMapper.formatPlan("Google AI Ultra"), "Ultra")
-        XCTAssertEqual(AntigravityUsageMapper.formatPlan("Gemini Code Assist in Google One AI Pro"), "Pro")
-        XCTAssertEqual(AntigravityUsageMapper.formatPlan("Gemini Code Assist"), "Gemini Code Assist")
-        XCTAssertNil(AntigravityUsageMapper.formatPlan("   "))
-        XCTAssertNil(AntigravityUsageMapper.formatPlan(nil))
-    }
-
-    // MARK: - Mapper: response parsing
-
-    func testParseUserStatusPrefersUserTier() {
-        let json = """
-        {"userStatus":{"userTier":{"name":"Google AI Pro"},
-        "planStatus":{"planInfo":{"planName":"Pro"}},
-        "cascadeModelConfigData":{"clientModelConfigs":[
-          {"label":"Gemini 3.1 Pro (High)","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M16"},
-           "quotaInfo":{"remainingFraction":0.5,"resetTime":"2026-06-26T09:37:05Z"}},
-          {"label":"Claude Sonnet 4.6 (Thinking)","modelOrAlias":{"model":"MODEL_PLACEHOLDER_M35"},
-           "quotaInfo":{"remainingFraction":1,"resetTime":"2026-06-26T09:47:54Z"}}
-        ]}}}
-        """
-        let parsed = AntigravityUsageMapper.parseUserStatus(Data(json.utf8))
-        XCTAssertEqual(parsed?.plan, "Pro")
-        let lines = AntigravityUsageMapper.buildLines(parsed?.configs ?? [])
-        XCTAssertEqual(lines.map(\.label), ["Session", "Claude"])
-        XCTAssertEqual(used(lines[0]), 50)
-        XCTAssertEqual(used(lines[1]), 0)
-        XCTAssertNotNil(resetsAt(lines[0]))
-    }
-
-    func testParseUserStatusReturnsNilWithoutUserStatus() {
-        XCTAssertNil(AntigravityUsageMapper.parseUserStatus(Data("{}".utf8)))
-    }
-
-    func testParseCloudCodeModelsDropsInternalAndEmptyLabel() {
-        let json = """
-        {"models":{
-          "a":{"model":"MODEL_OK","displayName":"Gemini 3.1 Pro (High)","quotaInfo":{"remainingFraction":1}},
-          "b":{"model":"MODEL_CHAT_23310","displayName":"chat_23310","isInternal":true,"quotaInfo":{"remainingFraction":1}},
-          "c":{"model":"MODEL_GOOGLE_GEMINI_2_5_PRO","displayName":"Gemini 2.5 Pro","quotaInfo":{"remainingFraction":1}},
-          "d":{"model":"MODEL_EMPTY","displayName":"","quotaInfo":{"remainingFraction":1}}
-        }}
-        """
-        let configs = AntigravityUsageMapper.parseCloudCodeModels(Data(json.utf8))
-        // isInternal (b) and empty-displayName (d) dropped at parse; blacklist (c) survives to buildLines.
-        XCTAssertEqual(configs.count, 2)
-        let lines = AntigravityUsageMapper.buildLines(configs)
-        XCTAssertEqual(lines.map(\.label), ["Session"])  // c filtered by blacklist
-    }
-
-    func testParseCloudCodeModelsTreatsMissingQuotaAsDepleted() {
-        let json = """
-        {"models":{"a":{"model":"MODEL_OK","displayName":"Gemini 3.1 Pro (High)"}}}
-        """
-        let lines = AntigravityUsageMapper.buildLines(AntigravityUsageMapper.parseCloudCodeModels(Data(json.utf8)))
-        XCTAssertEqual(used(lines.first), 100)  // no quotaInfo -> fully used
-    }
-
-    func testParseLoadCodeAssistPlan() {
-        let json = """
-        {"currentTier":{"name":"Gemini Code Assist"},"paidTier":{"name":"Gemini Code Assist in Google One AI Pro"}}
-        """
-        XCTAssertEqual(AntigravityUsageMapper.parseLoadCodeAssistPlan(Data(json.utf8)), "Pro")
-    }
-
-    func testParseQuotaBuckets() {
-        let json = """
-        {"buckets":[{"modelId":"gemini-3-pro-preview","remainingFraction":0.5,"resetTime":"2026-06-27T04:44:01Z"},
-                    {"modelId":"gemini-3-flash-preview","remainingFraction":1}]}
-        """
-        let lines = AntigravityUsageMapper.buildLines(AntigravityUsageMapper.parseQuotaBuckets(Data(json.utf8)))
-        // Pro and Flash buckets pool into the one "Session" meter; the worst fraction (0.5) wins.
-        XCTAssertEqual(lines.map(\.label), ["Session"])
-        XCTAssertEqual(used(lines[0]), 50)
-    }
-
-    // MARK: - Language server discovery (pure parsing)
-
-    func testExtractFlagBothForms() {
-        let command = "/bin/language_server --csrf_token ABC-123 --extension_server_port=42 --foo"
-        XCTAssertEqual(LanguageServerDiscovery.extractFlag(command: command, flag: "--csrf_token"), "ABC-123")
-        XCTAssertEqual(LanguageServerDiscovery.extractFlag(command: command, flag: "--extension_server_port"), "42")
-        XCTAssertNil(LanguageServerDiscovery.extractFlag(command: command, flag: "--missing"))
-    }
-
-    func testParseListeningPorts() {
-        let lsof = """
-        COMMAND    PID   USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
-        language_ 4276 rebers    6u  IPv4 0xb01a07fcc634a8e1      0t0  TCP 127.0.0.1:52168 (LISTEN)
-        language_ 4276 rebers    7u  IPv4 0x7eb2d525b7317601      0t0  TCP 127.0.0.1:52169 (LISTEN)
-        """
-        XCTAssertEqual(LanguageServerDiscovery.parseListeningPorts(lsof), [52168, 52169])
-    }
-
-    func testMarkerRankExactFlagBeatsPathSubstring() {
-        let withFlag = "/x/language_server --app_data_dir antigravity --csrf_token z"
-        XCTAssertEqual(LanguageServerDiscovery.markerRank(command: withFlag, markersLower: ["antigravity"]), 0)
-
-        let pathOnly = "/opt/antigravity/bin/language_server --standalone"
-        XCTAssertEqual(LanguageServerDiscovery.markerRank(command: pathOnly, markersLower: ["antigravity"]), 1)
-
-        let mismatch = "/x/language_server --app_data_dir windsurf"
-        XCTAssertNil(LanguageServerDiscovery.markerRank(command: mismatch, markersLower: ["antigravity"]))
-
-        XCTAssertEqual(LanguageServerDiscovery.markerRank(command: "anything", markersLower: []), 0)
-    }
-
-    func testCommandMatchesProcess() {
-        let ls = "/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone"
-        XCTAssertTrue(LanguageServerDiscovery.commandMatchesProcess(command: ls, processNameLower: "language_server"))
-        let agy = "/Users/x/.local/bin/agy"
-        XCTAssertTrue(LanguageServerDiscovery.commandMatchesProcess(command: agy, processNameLower: "agy"))
-        XCTAssertFalse(LanguageServerDiscovery.commandMatchesProcess(command: ls, processNameLower: "agy"))
-    }
-
-    func testRankedCandidatesFindsLanguageServer() {
-        let ps = """
-        4221 /Applications/Antigravity.app/Contents/MacOS/Antigravity
-        4276 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --csrf_token tok --app_data_dir antigravity
-        4278 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer) --type=renderer
-        """
-        let options = LanguageServerDiscovery.Options(
-            processName: "language_server",
-            markers: ["antigravity", "antigravity-ide"],
-            csrfFlag: "--csrf_token",
-            portFlag: "--extension_server_port"
+    func testResolveExecutablePrefersProcessPathThenLoginShellThenFallbacksAndExpandsTilde() {
+        let clientFromProcessPath = AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { "/custom/bin:/usr/bin" },
+            loginShellPath: {
+                XCTFail("login shell PATH should not be consulted once process PATH resolves agy")
+                return "/shell/bin"
+            },
+            fallbackDirectories: ["/fallback/bin"],
+            isExecutableFile: { $0 == "/custom/bin/agy" || $0 == "/fallback/bin/agy" }
         )
-        let candidates = LanguageServerDiscovery.rankedCandidates(psOutput: ps, options: options)
-        XCTAssertEqual(candidates.map(\.pid), [4276])
+        XCTAssertEqual(clientFromProcessPath.resolveExecutable(), "/custom/bin/agy")
+
+        let clientFromLoginShell = AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { "/usr/bin:/bin" },
+            loginShellPath: { "/shell/bin:/usr/bin" },
+            fallbackDirectories: ["/fallback/bin"],
+            isExecutableFile: { $0 == "/shell/bin/agy" }
+        )
+        XCTAssertEqual(clientFromLoginShell.resolveExecutable(), "/shell/bin/agy")
+
+        let expandedHome = NSString(string: "~/.local/bin").expandingTildeInPath
+        let clientFromTildeFallback = AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { "/usr/bin:/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: ["~/.local/bin"],
+            isExecutableFile: { $0 == "\(expandedHome)/agy" }
+        )
+        XCTAssertEqual(clientFromTildeFallback.resolveExecutable(), "\(expandedHome)/agy")
     }
 
-    // MARK: - Keychain token extraction
-
-    func testExtractTokenFromGoKeyringWrappedJSON() {
-        let inner = """
-        {"token":{"access_token":"ya29.test","refresh_token":"1//refresh","expiry":"2099-01-01T00:00:00Z","token_type":"Bearer"},"auth_method":"consumer"}
-        """
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let token = AntigravityAuthStore.extractToken(fromKeychainRaw: wrapped)
-        XCTAssertEqual(token?.accessToken, "ya29.test")
-        XCTAssertEqual(token?.refreshToken, "1//refresh")
-        XCTAssertEqual(token?.expiry, RunwayISO8601.date(from: "2099-01-01T00:00:00Z"))
+    func testResolveExecutableIgnoresRelativePathEntries() {
+        let client = AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { ".:./bin:relative/bin" },
+            loginShellPath: { "./shell-bin" },
+            fallbackDirectories: [],
+            isExecutableFile: { _ in true }
+        )
+        XCTAssertNil(client.resolveExecutable())
     }
 
-    func testExtractTokenFromRawJSONAndBearerAndPlain() {
-        let plainJSON = #"{"access_token":"abc","refresh_token":"r"}"#
-        XCTAssertEqual(AntigravityAuthStore.extractToken(fromKeychainRaw: plainJSON)?.accessToken, "abc")
-        XCTAssertEqual(AntigravityAuthStore.extractToken(fromKeychainRaw: "Bearer xyz")?.accessToken, "xyz")
-        XCTAssertEqual(AntigravityAuthStore.extractToken(fromKeychainRaw: "rawtoken")?.accessToken, "rawtoken")
+    func testResolveExecutableIgnoresDirectoryAndNonExecutableRegularFileNamedAgy() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RunwayTests.agy-check.\(UUID().uuidString)", isDirectory: true)
+        let dirCase = tempDir.appendingPathComponent("dir-case", isDirectory: true)
+        let fileCase = tempDir.appendingPathComponent("file-case", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirCase.appendingPathComponent("agy", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fileCase, withIntermediateDirectories: true)
+        let nonExecFile = fileCase.appendingPathComponent("agy")
+        try Data("#!/bin/sh\n".utf8).write(to: nonExecFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nonExecFile.path)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let client = AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { "\(dirCase.path):\(fileCase.path)" },
+            loginShellPath: { nil },
+            fallbackDirectories: []
+        )
+        XCTAssertNil(client.resolveExecutable())
     }
 
-    func testAutomaticKeychainLoadIsPromptFreeAndManualLoadMayPrompt() throws {
-        // Automatic refreshes and launch detection must never touch a prompt-capable Keychain path;
-        // only a manual refresh may use the interactive read (one prompt, for Runway itself).
-        let keychain = ReadModeTrackingKeychain(value: "rawtoken")
-        let store = AntigravityAuthStore(keychain: keychain, files: FakeFiles())
+    // MARK: - Auth error classification
 
-        XCTAssertEqual(try store.loadKeychainToken()?.accessToken, "rawtoken")
-        XCTAssertEqual(keychain.interactiveReads, 0)
-        XCTAssertEqual(keychain.nonInteractiveReads, 1)
-        XCTAssertEqual(keychain.plainReads, 0, "the subprocess-style read path must not be used")
-
-        XCTAssertEqual(try store.loadKeychainToken(allowKeychainInteraction: true)?.accessToken, "rawtoken")
-        XCTAssertEqual(keychain.interactiveReads, 1)
-        XCTAssertEqual(keychain.plainReads, 0)
-    }
-
-    func testLockedKeychainSaysUnlockRatherThanApprove() {
-        // An inconclusive existence probe means the keychain itself couldn't be read. Telling the
-        // user to choose Always Allow there is wrong advice — there is nothing to approve yet.
-        let store = AntigravityAuthStore(keychain: IndeterminateAntigravityKeychain(), files: FakeFiles())
-
-        XCTAssertThrowsError(try store.loadKeychainToken()) { error in
-            XCTAssertEqual(error as? AntigravityError, .credentialStoreUnreadable)
+    func testClassifyAuthErrorHandlesPrecedenceANSIAndAvoidsFalsePositives() {
+        // Expired wins when both expiry and sign-in instructions are present.
+        XCTAssertEqual(
+            AntigravityUsageClient.classifyAuthError(in: "Token expired. Please sign in again."),
+            .authExpired
+        )
+        // ANSI-styled auth messages still classify.
+        XCTAssertEqual(
+            AntigravityUsageClient.classifyAuthError(in: "\u{001B}[31mNot \u{001B}[1mlogged in\u{001B}[0m"),
+            .notSignedIn
+        )
+        XCTAssertEqual(
+            AntigravityUsageClient.classifyAuthError(in: "\u{001B}[31mCredentials\u{001B}[0m expired"),
+            .authExpired
+        )
+        // Unrelated text containing "log in" / "sign in" substrings must not mark the user logged out.
+        for benign in [
+            "See error log in /tmp/agy.log",
+            "log info: upstream 503",
+            "failed to load catalog in region us-west",
+            "design info unavailable"
+        ] {
+            XCTAssertNil(AntigravityUsageClient.classifyAuthError(in: benign), benign)
         }
     }
 
-    func testUnavailableKeychainOffersTheConnectPromptWithoutFallingBackToAPrompt() {
-        // An existing item whose secret simply hasn't been loaded this process surfaces the neutral
-        // connect prompt — not a permission warning (nothing was denied), and not "unlock Keychain
-        // or sign in again" — and must not prompt on its own.
-        let store = AntigravityAuthStore(keychain: UnavailableKeychain(), files: FakeFiles())
+    // MARK: - Provider integration
 
-        XCTAssertThrowsError(try store.loadKeychainToken()) { error in
-            XCTAssertEqual(error as? AntigravityError, .keychainConnectRequired)
-        }
+    @MainActor
+    func testHasLocalCredentialsMatchesExecutableResolution() async {
+        let present = AntigravityProvider(usageClient: AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { "/opt/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { $0 == "/opt/bin/agy" }
+        ))
+        let missing = AntigravityProvider(usageClient: AntigravityUsageClient(
+            processRunner: RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: ""))),
+            processPath: { "/usr/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { _ in false }
+        ))
+
+        let presentDetected = await present.hasLocalCredentials()
+        let missingDetected = await missing.hasLocalCredentials()
+        XCTAssertTrue(presentDetected)
+        XCTAssertFalse(missingDetected)
     }
 
-    func testLoadCachedTokenAppliesRefreshBuffer() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        func store(expiresInSeconds: Double) -> AntigravityAuthStore {
-            let store = AntigravityAuthStore(keychain: FakeKeychain(nil), files: FakeFiles(), now: { now })
-            store.cacheToken(
-                "ya29.cached",
-                expiresIn: expiresInSeconds,
-                sourceRefreshToken: "refresh"
+    @MainActor
+    func testRefreshInvokesAgyPrintUsageWithMergedPathAndMapsFourMeters() async {
+        let runner = RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: sampleTSV, stderr: "")))
+        let client = AntigravityUsageClient(
+            processRunner: runner,
+            processPath: { "/usr/bin:/bin" },
+            loginShellPath: { "/Users/test/.local/bin:/opt/homebrew/bin" },
+            fallbackDirectories: ["/usr/local/bin"],
+            isExecutableFile: { $0 == "/Users/test/.local/bin/agy" }
+        )
+        let provider = AntigravityProvider(usageClient: client)
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertNil(snapshot.errorText)
+        XCTAssertNil(snapshot.plan)
+        XCTAssertEqual(runner.invocations.count, 1)
+        XCTAssertEqual(runner.invocations.first?.executable, "/Users/test/.local/bin/agy")
+        XCTAssertEqual(runner.invocations.first?.arguments, ["-p", "/usage"])
+        XCTAssertEqual(runner.invocations.first?.environment["NO_COLOR"], "1")
+        XCTAssertEqual(
+            runner.invocations.first?.environment["PATH"],
+            "/Users/test/.local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
+        )
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
+        XCTAssertEqual(snapshot.lines.map { used($0) }, [8, 69, 0, 0])
+    }
+
+    @MainActor
+    func testRefreshReportsCLIMissingWhenAgyNotFound() async {
+        let runner = RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: sampleTSV, stderr: "")))
+        let client = AntigravityUsageClient(
+            processRunner: runner,
+            processPath: { "/usr/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { _ in false }
+        )
+        let provider = AntigravityProvider(usageClient: client)
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertEqual(snapshot.errorText, AntigravityError.cliNotFound.localizedDescription)
+        XCTAssertTrue(runner.invocations.isEmpty)
+    }
+
+    @MainActor
+    func testRefreshClassifiesAuthAndTransientCLIFailures() async {
+        func run(result: Result<ProcessResult, Error>) async -> ProviderSnapshot {
+            let runner = RecordingProcessRunner(result: result)
+            let client = AntigravityUsageClient(
+                processRunner: runner,
+                processPath: { "/opt/bin" },
+                loginShellPath: { nil },
+                fallbackDirectories: [],
+                isExecutableFile: { $0 == "/opt/bin/agy" }
             )
-            return store
-        }
-        let source = AntigravityKeychainToken(accessToken: nil, refreshToken: "refresh", expiry: nil)
-        // Within the 60s refresh buffer -> treated as expired (avoids a near-certain 401 + extra refresh).
-        XCTAssertNil(store(expiresInSeconds: 30).loadCachedToken(matching: source))
-        XCTAssertEqual(store(expiresInSeconds: 7200).loadCachedToken(matching: source), "ya29.cached")
-    }
-
-    func testLoadKeychainTokenThroughStore() throws {
-        let inner = #"{"token":{"access_token":"ya29.kc","refresh_token":"1//r"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let store = AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles())
-        let token = try store.loadKeychainToken()
-        XCTAssertEqual(token?.accessToken, "ya29.kc")
-        XCTAssertEqual(token?.refreshToken, "1//r")
-    }
-
-    // MARK: - Provider integration (Cloud Code path, no language server)
-
-    @MainActor
-    func testRefreshUsesCloudCodeWhenNoLanguageServer() async {
-        let modelsJSON = """
-        {"models":{
-          "p":{"model":"MODEL_P","displayName":"Gemini 3.1 Pro (High)","quotaInfo":{"remainingFraction":0.4,"resetTime":"2026-06-26T09:37:05Z"}},
-          "f":{"model":"MODEL_F","displayName":"Gemini 3.5 Flash (Low)","quotaInfo":{"remainingFraction":1,"resetTime":"2026-06-26T09:37:05Z"}},
-          "c":{"model":"MODEL_C","displayName":"Claude Opus 4.6 (Thinking)","quotaInfo":{"remainingFraction":0.7,"resetTime":"2026-06-26T09:44:00Z"}}
-        }}
-        """
-        let planJSON = #"{"paidTier":{"name":"Google AI Pro"}}"#
-
-        let routing = RoutingHTTPClient { request in
-            let path = request.url.path
-            // Builds without the summary RPC 404 it — this test also covers summary-404 → legacy.
-            if path.contains("retrieveUserQuotaSummary") {
-                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
-            }
-            if path.contains("fetchAvailableModels") {
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(modelsJSON.utf8))
-            }
-            if path.contains("loadCodeAssist") {
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(planJSON.utf8))
-            }
-            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            return await AntigravityProvider(usageClient: client).refresh()
         }
 
-        let inner = #"{"token":{"access_token":"ya29.kc","refresh_token":"1//r","expiry":"2099-01-01T00:00:00Z"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
+        let notSignedInStderr = await run(result: .success(ProcessResult(exitCode: 1, stdout: "", stderr: "Error: not logged in. Run agy to sign in.")))
+        XCTAssertEqual(notSignedInStderr.errorText, AntigravityError.notSignedIn.localizedDescription)
 
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
+        let notSignedInStdout = await run(result: .success(ProcessResult(exitCode: 1, stdout: "Not authenticated. Please sign in.", stderr: "")))
+        XCTAssertEqual(notSignedInStdout.errorText, AntigravityError.notSignedIn.localizedDescription)
 
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.plan, "Pro")
-        // Legacy per-model data merges into the two pool meters (worst fraction per pool).
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Claude"])
-        XCTAssertEqual(used(snapshot.lines[0]), 60)
-        XCTAssertEqual(used(snapshot.lines[1]), 30)
-    }
+        let expired = await run(result: .success(ProcessResult(exitCode: 1, stdout: "", stderr: "oauth2: token expired (invalid_grant)")))
+        XCTAssertEqual(expired.errorText, AntigravityError.authExpired.localizedDescription)
 
-    @MainActor
-    func testRefreshErrorsWhenNothingAvailable() async {
-        let routing = RoutingHTTPClient { _ in HTTPResponse(statusCode: 500, headers: [:], body: Data()) }
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(nil), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.errorText, AntigravityError.notSignedIn.localizedDescription)
-    }
+        let transient = await run(result: .success(ProcessResult(exitCode: 1, stdout: "", stderr: "upstream 503; see log in /tmp/agy.log")))
+        XCTAssertEqual(transient.errorText, AntigravityError.unavailable.localizedDescription)
 
-    @MainActor
-    func testRefreshReportsUnavailableWhenSignedInButCloudCodeDown() async {
-        // Valid keychain token, but every Cloud Code endpoint is down. A signed-in user should see a
-        // transient failure, not "not signed in."
-        let routing = RoutingHTTPClient { _ in HTTPResponse(statusCode: 503, headers: [:], body: Data()) }
-        let inner = #"{"token":{"access_token":"ya29.kc","refresh_token":"1//r","expiry":"2099-01-01T00:00:00Z"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.errorText, AntigravityError.unavailable.localizedDescription)
-    }
+        let timedOut = await run(result: .failure(ProcessRunnerError.timedOut(executable: "/opt/bin/agy", timeout: 20)))
+        XCTAssertEqual(timedOut.errorText, AntigravityError.unavailable.localizedDescription)
 
-    @MainActor
-    func testDeadRefreshTokenReportsAuthExpired() async {
-        // Access token already expired (skipped); refresh returns 400 invalid_grant. A dead refresh
-        // token should surface as an error, not as an empty successful result.
-        let routing = RoutingHTTPClient { request in
-            if request.url.host == "oauth2.googleapis.com" {
-                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"invalid_grant"}"#.utf8))
-            }
-            return HTTPResponse(statusCode: 503, headers: [:], body: Data())
-        }
-        let inner = #"{"token":{"access_token":"ya29.old","refresh_token":"1//dead","expiry":"2000-01-01T00:00:00Z"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.errorText, AntigravityError.authExpired.localizedDescription)
-    }
+        let invalid = await run(result: .success(ProcessResult(exitCode: 0, stdout: "unexpected output", stderr: "")))
+        XCTAssertEqual(invalid.errorText, AntigravityError.invalidOutput.localizedDescription)
 
-    @MainActor
-    func testAuthFailureThenThrottledRefreshReportsUnavailable() async {
-        // A usable token 401s (sawAuthFailure), then the OAuth refresh hits 503. An expired access token
-        // is normal and the refresh token may be fine, so this should still surface as an error.
-        let routing = RoutingHTTPClient { request in
-            if request.url.host == "oauth2.googleapis.com" {
-                return HTTPResponse(statusCode: 503, headers: [:], body: Data())
-            }
-            return HTTPResponse(statusCode: 401, headers: [:], body: Data())
-        }
-        let inner = #"{"token":{"access_token":"ya29.kc","refresh_token":"1//r","expiry":"2099-01-01T00:00:00Z"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.errorText, AntigravityError.unavailable.localizedDescription)
-    }
+        let exitZeroStdoutAuth = await run(result: .success(ProcessResult(exitCode: 0, stdout: "Please sign in first.", stderr: "")))
+        XCTAssertEqual(exitZeroStdoutAuth.errorText, AntigravityError.notSignedIn.localizedDescription)
 
-    @MainActor
-    func testRateLimitedRefreshReportsUnavailable() async {
-        // Access token expired; refresh hits 429 (rate limited). It should surface as an error.
-        let routing = RoutingHTTPClient { request in
-            if request.url.host == "oauth2.googleapis.com" {
-                return HTTPResponse(statusCode: 429, headers: [:], body: Data())
-            }
-            return HTTPResponse(statusCode: 503, headers: [:], body: Data())
-        }
-        let inner = #"{"token":{"access_token":"ya29.old","refresh_token":"1//r","expiry":"2000-01-01T00:00:00Z"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.errorText, AntigravityError.unavailable.localizedDescription)
-    }
-
-    @MainActor
-    func testRefreshAfterSuccessfulRefreshTreatsOutageAsUnavailable() async {
-        // First fetch 401 -> OAuth refresh succeeds -> retry fetch 503. The refreshed token is valid, so
-        // this should surface as an error.
-        let fetchCount = Counter()
-        let routing = RoutingHTTPClient { request in
-            if request.url.host == "oauth2.googleapis.com" {
-                return HTTPResponse(statusCode: 200, headers: [:],
-                                    body: Data(#"{"access_token":"ya29.new","expires_in":3600}"#.utf8))
-            }
-            if request.url.path.contains("fetchAvailableModels") {
-                return HTTPResponse(statusCode: fetchCount.next() == 0 ? 401 : 503, headers: [:], body: Data())
-            }
-            return HTTPResponse(statusCode: 503, headers: [:], body: Data())
-        }
-        let inner = #"{"token":{"access_token":"ya29.kc","refresh_token":"1//r","expiry":"2099-01-01T00:00:00Z"}}"#
-        let wrapped = "go-keyring-base64:" + Data(inner.utf8).base64EncodedString()
-        let provider = AntigravityProvider(
-            authStore: AntigravityAuthStore(keychain: FakeKeychain(wrapped), files: FakeFiles()),
-            usageClient: AntigravityUsageClient(lsHTTP: routing, http: routing),
-            discovery: LanguageServerDiscovery(processRunner: EmptyProcessRunner())
-        )
-        let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.errorText, AntigravityError.unavailable.localizedDescription)
+        let exitZeroStderrAuth = await run(result: .success(ProcessResult(exitCode: 0, stdout: "", stderr: "Error: session expired")))
+        XCTAssertEqual(exitZeroStderrAuth.errorText, AntigravityError.authExpired.localizedDescription)
     }
 }
 
-/// Returns empty output for every subprocess — makes language-server discovery find nothing, so a
-/// provider test exercises the Cloud Code path deterministically.
-private struct EmptyProcessRunner: ProcessRunning {
-    func run(executable: String, arguments: [String], environment: [String: String], timeout: TimeInterval) throws -> ProcessResult {
-        ProcessResult(exitCode: 0, stdout: "", stderr: "")
+private final class RecordingProcessRunner: ProcessRunning, @unchecked Sendable {
+    struct Invocation: Sendable {
+        var executable: String
+        var arguments: [String]
+        var environment: [String: String]
+        var timeout: TimeInterval
     }
-}
 
-/// Serial call counter for routing handlers that must vary their response across requests.
-private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
-    private var value = 0
-    func next() -> Int {
-        lock.lock(); defer { lock.unlock() }
-        defer { value += 1 }
-        return value
-    }
-}
+    private let result: Result<ProcessResult, Error>
+    private var _invocations: [Invocation] = []
 
-/// A Keychain whose non-interactive reads report `.unavailable` because the automatic path
-/// deferred the secret read — "present, just not loaded into this process yet".
-private final class UnavailableKeychain: KeychainReading, @unchecked Sendable {
-    func readGenericPassword(service: String) throws -> String? {
-        XCTFail("the subprocess-style read path must not be used")
-        return nil
+    init(result: Result<ProcessResult, Error>) {
+        self.result = result
     }
 
-    func readGenericPasswordWithoutUserInteraction(service: String, account: String) -> NonInteractiveKeychainRead {
-        .unavailable
+    var invocations: [Invocation] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _invocations
     }
 
-    func lastReadFailure(service: String, account: String) -> KeychainReadFailure? {
-        .manualReadDeferred
-    }
-}
-
-/// Reads are unavailable and the failure was NOT an ACL denial — the locked-keychain shape.
-private final class IndeterminateAntigravityKeychain: KeychainReading, @unchecked Sendable {
-    func readGenericPassword(service: String) throws -> String? {
-        XCTFail("the subprocess-style read path must not be used")
-        return nil
-    }
-
-    func readGenericPasswordWithoutUserInteraction(service: String, account: String) -> NonInteractiveKeychainRead {
-        .unavailable
-    }
-
-    func lastReadFailure(service: String, account: String) -> KeychainReadFailure? {
-        .unreadable
+    func run(
+        executable: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval
+    ) throws -> ProcessResult {
+        lock.lock()
+        _invocations.append(Invocation(executable: executable, arguments: arguments, environment: environment, timeout: timeout))
+        lock.unlock()
+        return try result.get()
     }
 }

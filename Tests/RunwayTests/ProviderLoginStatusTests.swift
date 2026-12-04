@@ -6,6 +6,7 @@ final class ProviderLoginStatusTests: XCTestCase {
     func testTypedLoginFailuresExcludeNetworkAndSubscriptionErrors() {
         let failures: [Error] = [ClaudeAuthError.loginRenewalRequired, CodexAuthError.notLoggedIn,
                                  CursorAuthError.loginRenewalRequired, CopilotAuthError.tokenInvalid,
+                                 AntigravityError.cliNotFound, AntigravityError.notSignedIn,
                                  AntigravityError.authExpired, GrokAuthError.expired,
                                  KimiAuthError.sessionExpired, MuseAuthError.sessionExpired,
                                  SakanaAuthError.invalidCookie, DevinAuthError.notLoggedIn,
@@ -13,6 +14,7 @@ final class ProviderLoginStatusTests: XCTestCase {
                                  OpenCodeUsageError.unauthorized]
         for failure in failures { XCTAssertTrue(ProviderLoginStatus.requiresLogin(failure)) }
         for failure: Error in [URLError(.notConnectedToInternet), AntigravityError.unavailable,
+                               AntigravityError.invalidOutput,
                                OpenCodeUsageError.noGoSubscription, OpenCodeUsageError.requestFailed(500)] {
             XCTAssertFalse(ProviderLoginStatus.requiresLogin(failure))
         }
