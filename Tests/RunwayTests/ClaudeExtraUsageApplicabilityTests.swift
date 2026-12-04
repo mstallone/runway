@@ -1,4 +1,3 @@
-import os
 import XCTest
 @testable import Runway
 
@@ -30,14 +29,37 @@ final class ClaudeExtraUsageApplicabilityTests: XCTestCase {
         }
     }
 
-    func testRateLimitedRefreshPreservesDisabledExtraUsageFromLastGoodUsage() async {
-        let calls = OSAllocatedUnfairLock(initialState: 0)
-        let http = StubClaudeHTTPClient { _ in
-            let count = calls.withLock { state -> Int in
-                state += 1
-                return state
+    func testEnablingExtraUsageLaterRestoresApplicabilityAndLine() async {
+        let calls = ClaudeLaunchCounter()
+        let http = RoutingHTTPClient { _ in
+            if calls.next() == 1 {
+                return HTTPResponse(
+                    statusCode: 200,
+                    headers: [:],
+                    body: Data(#"{"five_hour":{"utilization":20,"resets_at":"2026-06-18T15:00:00Z"},"extra_usage":{"is_enabled":false}}"#.utf8)
+                )
             }
-            if count == 1 {
+            return HTTPResponse(
+                statusCode: 200,
+                headers: [:],
+                body: Data(#"{"five_hour":{"utilization":25,"resets_at":"2026-06-18T15:00:00Z"},"extra_usage":{"is_enabled":true,"used_credits":500,"monthly_limit":2000}}"#.utf8)
+            )
+        }
+        let provider = makeProvider(http: http)
+
+        let disabled = await provider.refresh()
+        XCTAssertFalse(disabled.applicableMetricIDs?.contains("claude.extra") ?? true)
+        XCTAssertNil(disabled.line(label: "Extra usage spent"))
+
+        let enabled = await provider.refresh()
+        XCTAssertNil(enabled.applicableMetricIDs)
+        XCTAssertNotNil(enabled.line(label: "Extra usage spent"))
+    }
+
+    func testRateLimitedRefreshPreservesDisabledExtraUsageFromLastGoodUsage() async {
+        let calls = ClaudeLaunchCounter()
+        let http = RoutingHTTPClient { _ in
+            if calls.next() == 1 {
                 return HTTPResponse(
                     statusCode: 200,
                     headers: [:],
@@ -57,7 +79,7 @@ final class ClaudeExtraUsageApplicabilityTests: XCTestCase {
     }
 
     func testRateLimitedRefreshPreservesDisabledExtraUsageFromLaunchSnapshot() async {
-        let http = StubClaudeHTTPClient { _ in
+        let http = RoutingHTTPClient { _ in
             HTTPResponse(statusCode: 429, headers: ["retry-after": "60"], body: Data())
         }
         let provider = makeProvider(
@@ -86,6 +108,36 @@ final class ClaudeExtraUsageApplicabilityTests: XCTestCase {
         let rateLimited = await provider.refresh()
         XCTAssertFalse(rateLimited.applicableMetricIDs?.contains("claude.extra") ?? true)
         XCTAssertTrue(rateLimited.applicableMetricIDs?.contains("claude.session") ?? false)
+    }
+
+    func testRateLimitedRefreshKeepsNilApplicabilityFromLaunchSnapshot() async {
+        let http = RoutingHTTPClient { _ in
+            HTTPResponse(statusCode: 429, headers: ["retry-after": "60"], body: Data())
+        }
+        let provider = makeProvider(
+            http: http,
+            stateFile: #"{"oauthAccount":{"accountUuid":"acct-1","organizationUuid":"org-1"}}"#
+        )
+        let launchSnapshot = ProviderSnapshot.make(
+            provider: provider.provider,
+            plan: "Pro",
+            lines: [
+                .progress(
+                    label: "Session",
+                    used: 30,
+                    limit: 100,
+                    format: .percent,
+                    resetsAt: Self.now.addingTimeInterval(3600),
+                    periodDurationMs: MetricPeriod.sessionMs
+                )
+            ],
+            refreshedAt: Self.now.addingTimeInterval(-60),
+            applicableMetricIDs: nil
+        )
+        provider.adoptLaunchSnapshot(launchSnapshot, producedByIdentityKey: "acct-1|org-1")
+
+        let rateLimited = await provider.refresh()
+        XCTAssertNil(rateLimited.applicableMetricIDs)
     }
 
     private func makeProvider(
@@ -117,7 +169,7 @@ final class ClaudeExtraUsageApplicabilityTests: XCTestCase {
             keychain: FakeKeychain(),
             now: { Self.now }
         )
-        let client = ClaudeUsageClient(httpClient: http ?? StubClaudeHTTPClient { _ in
+        let client = ClaudeUsageClient(httpClient: http ?? RoutingHTTPClient { _ in
             HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8))
         })
         let scanner = ClaudeLogUsageScanner(
@@ -132,17 +184,5 @@ final class ClaudeExtraUsageApplicabilityTests: XCTestCase {
             now: { Self.now },
             pricing: { TestPricing.bundled }
         )
-    }
-}
-
-private final class StubClaudeHTTPClient: HTTPClient, @unchecked Sendable {
-    private let handler: @Sendable (HTTPRequest) throws -> HTTPResponse
-
-    init(handler: @escaping @Sendable (HTTPRequest) throws -> HTTPResponse) {
-        self.handler = handler
-    }
-
-    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        try handler(request)
     }
 }

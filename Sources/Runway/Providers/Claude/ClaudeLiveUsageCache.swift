@@ -131,12 +131,15 @@ struct ClaudeLiveUsageCache {
     ///   candidate), and the state file read with these credentials must still name that account.
     ///
     /// Only live-limit windows whose reset is still ahead are reused, so nothing outlives its own
-    /// window: a row with no reset time (Extra Usage, a Session that has not started) is never
+    /// window: a row with no reset time (Extra Usage values, a Session that has not started) is never
     /// carried, and a window whose reset has passed is dropped rather than shown with its pre-reset
-    /// value. Rate Limit Resets follows the same rule per reset: only resets whose deadline is still
-    /// ahead are carried, and the row goes when none is left. Spend tiles are recomputed by the
-    /// provider and an old notice is not replayed. The result keeps the cached snapshot's own time,
-    /// never the time of the 429.
+    /// value. When the saved snapshot recorded Extra Usage as turned off via `applicableMetricIDs`,
+    /// that off state IS carried so the row stays hidden until a live fetch confirms otherwise (this
+    /// relies on `<providerID>.extra` being the only metric ID `ClaudeProvider` ever omits from
+    /// `applicableMetricIDs`). Rate Limit Resets follows the same rule per reset: only resets whose
+    /// deadline is still ahead are carried, and the row goes when none is left. Spend tiles are
+    /// recomputed by the provider and an old notice is not replayed. The result keeps the cached
+    /// snapshot's own time, never the time of the 429.
     func launchCachedUsage(for state: ClaudeCredentialState, now: Date) -> ClaudeMappedUsage? {
         guard let launchSnapshot,
               state.stateFileIdentityKey == launchSnapshot.identityKey
@@ -158,6 +161,8 @@ struct ClaudeLiveUsageCache {
             }
         }
         guard !lines.isEmpty else { return nil }
+        // Relies on `<providerID>.extra` being the only ID `ClaudeProvider` ever removes from
+        // `applicableMetricIDs`: a non-nil set omitting `.extra` means Extra Usage was reported off.
         let extraUsageDisabled = launchSnapshot.snapshot.applicableMetricIDs
             .map { !$0.contains("\(launchSnapshot.snapshot.providerID).extra") } ?? false
         return ClaudeMappedUsage(
