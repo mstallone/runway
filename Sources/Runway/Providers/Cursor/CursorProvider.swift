@@ -520,6 +520,7 @@ final class CursorProvider: ProviderRuntime {
             provider: provider,
             plan: mapped.plan,
             lines: mapped.lines,
+            lineTitles: mapped.lineTitles,
             refreshedAt: now(),
             usageHistory: usageHistory
         )

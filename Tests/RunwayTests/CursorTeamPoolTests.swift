@@ -237,6 +237,42 @@ final class CursorTeamPoolTests: XCTestCase {
         XCTAssertEqual(limit, 500, accuracy: 0.0001)
     }
 
+    @MainActor
+    func testTeamPoolOnDemandRowIsTitledTeamSpendAndPersonalLimitStaysExtraUsage() throws {
+        let teamMapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": ["limitType": "team", "pooledLimit": 50_000, "pooledUsed": 12_000]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        XCTAssertEqual(teamMapped.lineTitles["On-demand"], "Team Spend")
+
+        let personalMapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": ["limitType": "team", "individualLimit": 10_000, "individualUsed": 2000]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        XCTAssertNil(personalMapped.lineTitles["On-demand"])
+
+        let cursor = CursorProvider()
+        let descriptor = try XCTUnwrap(cursor.widgetDescriptors.first { $0.id == "cursor.onDemand" })
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "CursorTeamPoolTests.\(UUID().uuidString)"))
+        let store = WidgetDataStore(registry: .from([cursor]), providers: [cursor], defaults: defaults)
+        store.snapshots["cursor"] = ProviderSnapshot.make(
+            provider: cursor.provider,
+            plan: teamMapped.plan,
+            lines: teamMapped.lines,
+            lineTitles: teamMapped.lineTitles,
+            refreshedAt: Date()
+        )
+        XCTAssertEqual(store.data(for: descriptor).title, "Team Spend")
+    }
+
     private func map(_ plan: [String: Any]) throws -> CursorMappedUsage {
         try CursorUsageMapper.mapUsage(
             usage: [
