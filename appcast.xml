@@ -3,6 +3,19 @@
     <channel>
         <title>Runway</title>
         <item>
+            <title>0.8.19</title>
+            <pubDate>Fri, 04 Dec 2026 23:52:32 +0000</pubDate>
+            <sparkle:version>705</sparkle:version>
+            <sparkle:shortVersionString>0.8.19</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+### Chores
+- Move Apple CI and release jobs to the `xcode-27` runner for the iOS 27 SDK ([#207](https://github.com/mstallone/runway/pull/207)) by @mstallone
+
+]]></description>
+            <enclosure url="https://github.com/mstallone/runway/releases/download/v0.8.19/Runway-0.8.19.dmg" length="21812370" type="application/octet-stream" sparkle:edSignature="TN3t0Nfb5f66+JPJmgtsaQA/zWfmN86E1RF19hXdckQUu0THUZBabiy+ZTnxifDATaeGnyD7xBWoN7ajSGPnCQ=="/>
+        </item>
+        <item>
             <title>0.8.18</title>
             <pubDate>Fri, 04 Dec 2026 23:31:05 +0000</pubDate>
             <sparkle:version>703</sparkle:version>
