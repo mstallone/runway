@@ -89,8 +89,8 @@ final class PricingBundledResourceTests: XCTestCase {
         XCTAssertEqual(pricing.resolve(model: "claude-4.6-opus-max-thinking")?.inputPerMillion, 5)
         XCTAssertEqual(pricing.resolve(model: "claude-4.6-opus-max-thinking-fast")?.inputPerMillion, 30)
         XCTAssertEqual(pricing.resolve(model: "gpt-5.5-xhigh-fast")?.inputPerMillion, 12.5)
-        XCTAssertEqual(pricing.resolve(model: "gpt-5.6-sol-ultra")?.inputPerMillion, 4)
-        XCTAssertEqual(pricing.resolve(model: "gpt-5.6-sol-ultra-fast")?.inputPerMillion, 8)
+        XCTAssertEqual(pricing.resolve(model: "gpt-5.6-sol-ultra")?.inputPerMillion, 5)
+        XCTAssertEqual(pricing.resolve(model: "gpt-5.6-sol-ultra-fast")?.inputPerMillion, 10)
         XCTAssertEqual(pricing.resolve(model: "gpt-5.6-terra-high")?.inputPerMillion, 2)
         XCTAssertEqual(pricing.resolve(model: "gpt-5.6-terra-high-fast")?.inputPerMillion, 4)
         XCTAssertEqual(pricing.resolve(model: "gpt-5.6-luna")?.inputPerMillion, 0.2)
@@ -227,16 +227,16 @@ final class PricingBundledResourceTests: XCTestCase {
     func testGPT56PricingAndAliases() throws {
         let pricing = Self.pricing
         let sol = try XCTUnwrap(pricing.resolve(model: "gpt-5.6-sol-ultra"))
-        // Catalog rates; OpenAI and Cursor list this promotion through November 21, 2026.
-        XCTAssertEqual(sol.inputPerMillion, 4.0)
-        XCTAssertEqual(sol.cacheWritePerMillion, 5.0)
-        XCTAssertEqual(sol.cacheReadPerMillion, 0.4, accuracy: 0.000_001)
-        XCTAssertEqual(sol.outputPerMillion, 20.0)
+        // Standard catalog rates (post-November 21, 2026 promotion).
+        XCTAssertEqual(sol.inputPerMillion, 5.0)
+        XCTAssertEqual(sol.cacheWritePerMillion, 6.25)
+        XCTAssertEqual(sol.cacheReadPerMillion, 0.5, accuracy: 0.000_001)
+        XCTAssertEqual(sol.outputPerMillion, 30.0)
         let solFast = try XCTUnwrap(pricing.resolve(model: "gpt-5.6-sol-ultra-fast"))
-        XCTAssertEqual(solFast.inputPerMillion, 8.0)
-        XCTAssertEqual(solFast.cacheWritePerMillion, 10.0)
-        XCTAssertEqual(solFast.cacheReadPerMillion, 0.8, accuracy: 0.000_001)
-        XCTAssertEqual(solFast.outputPerMillion, 40.0)
+        XCTAssertEqual(solFast.inputPerMillion, 10.0)
+        XCTAssertEqual(solFast.cacheWritePerMillion, 12.5)
+        XCTAssertEqual(solFast.cacheReadPerMillion, 1.0, accuracy: 0.000_001)
+        XCTAssertEqual(solFast.outputPerMillion, 60.0)
 
         let terra = try XCTUnwrap(pricing.resolve(model: "gpt-5.6-terra-high"))
         XCTAssertEqual(terra.inputPerMillion, 2.0)
