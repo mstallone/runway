@@ -513,7 +513,9 @@ enum CursorUsageMapper {
         guard limitCents != 0 else { return }
         let used = ProviderParse.centsToDollars(max(0, ProviderParse.number(monthly["usedCents"]) ?? 0))
         guard let limitCents, limitCents > 0 else {
-            lines.append(.values(label: "On-demand", values: [MetricValue(number: used, kind: .dollars)]))
+            if used > 0 {
+                lines.append(.values(label: "On-demand", values: [MetricValue(number: used, kind: .dollars)]))
+            }
             return
         }
         let resetsAt = (monthly["resetsAt"] as? String).flatMap(RunwayISO8601.date(from:))
