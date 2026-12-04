@@ -49,6 +49,40 @@ final class CursorOptionalEndpointTests: XCTestCase {
         XCTAssertTrue(logs.contains("optional prepaid-balance request could not be prepared from the current session"), logs)
     }
 
+    func testCreditGrantsOmittingFlagIsSilentWhileWrongTypeWarns() async throws {
+        let silentProvider = makeProvider { request in
+            switch request.url {
+            case CursorUsageClient.usageURL:
+                return Self.primaryUsageResponse
+            case CursorUsageClient.creditsURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let (_, silentLogs) = try await captureLogs { await silentProvider.refresh() }
+        XCTAssertFalse(
+            silentLogs.contains("optional credit-grants response contained invalid grant metadata"),
+            silentLogs
+        )
+
+        let badTypeProvider = makeProvider { request in
+            switch request.url {
+            case CursorUsageClient.usageURL:
+                return Self.primaryUsageResponse
+            case CursorUsageClient.creditsURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"hasCreditGrants":"yes"}"#.utf8))
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let (_, badTypeLogs) = try await captureLogs { await badTypeProvider.refresh() }
+        XCTAssertTrue(
+            badTypeLogs.contains("optional credit-grants response contained invalid grant metadata"),
+            badTypeLogs
+        )
+    }
+
     func testGrokBotRequestFailureDoesNotDiscardPrimaryUsage() async throws {
         let provider = makeProvider { request in
             switch request.url {

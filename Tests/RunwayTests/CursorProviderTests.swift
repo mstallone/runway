@@ -436,6 +436,50 @@ final class CursorProviderTests: XCTestCase {
         let personalSnapshot = await personalProvider.refresh()
         XCTAssertEqual(personalSnapshot.plan, "Pro")
         XCTAssertFalse(personalHTTP.requests.contains { $0.url == CursorUsageClient.usageSummaryURL })
+
+        // 3. Enterprise seat from GetPlanInfo with no local membership and percent-only primary
+        //    payload (no limit, no pools, no team spendLimitUsage): still enriches On-demand from
+        //    usage-summary.
+        let enterprisePercentOnlyHTTP = RoutingHTTPClient { request in
+            let url = request.url.absoluteString
+            if url.contains("GetCurrentPeriodUsage") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "enabled": true,
+                  "planUsage": { "totalPercentUsed": 25 }
+                }
+                """.utf8))
+            }
+            if url.contains("GetPlanInfo") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"Enterprise"}}"#.utf8))
+            }
+            if request.url == CursorUsageClient.usageSummaryURL {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "membershipType": "enterprise",
+                  "individualUsage": {
+                    "onDemand": { "enabled": true, "used": 1500, "limit": 5000 }
+                  }
+                }
+                """.utf8))
+            }
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        }
+        let enterprisePercentOnlyProvider = CursorProvider(
+            authStore: CursorAuthStore(
+                sqlite: FakeSQLite(values: [CursorAuthStore.accessTokenKey: accessToken]),
+                keychain: FakeKeychain()
+            ),
+            usageClient: CursorUsageClient(http: enterprisePercentOnlyHTTP),
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        let enterpriseSnapshot = await enterprisePercentOnlyProvider.refresh()
+        XCTAssertEqual(enterpriseSnapshot.plan, "Enterprise")
+        XCTAssertEqual(progress(enterpriseSnapshot.lines, "Total usage")?.used, 25)
+        XCTAssertEqual(progress(enterpriseSnapshot.lines, "On-demand")?.used, 15)
+        XCTAssertEqual(progress(enterpriseSnapshot.lines, "On-demand")?.limit, 50)
+        XCTAssertTrue(enterprisePercentOnlyHTTP.requests.contains { $0.url == CursorUsageClient.usageSummaryURL })
     }
 
     func testAuthStoreCarriesMembershipForSQLiteAndSameSubjectKeychainButNotDifferentSubject() {
