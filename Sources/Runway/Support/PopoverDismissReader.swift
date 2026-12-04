@@ -69,6 +69,25 @@ struct PopoverKeyReader: NSViewRepresentable {
         eventWindowID == popoverWindowID
     }
 
+    enum Action: Equatable {
+        case escape, `return`, settings, memory, undo
+
+        /// Esc and Return sit on the same key in every layout, so they match by key code.
+        /// ⌘,, ⌘M, and ⌘Z match the character typed with ⌘ held, so they follow QWERTZ, AZERTY,
+        /// Dvorak, and Dvorak – QWERTY ⌘ layouts.
+        init?(_ event: NSEvent) {
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            switch (event.keyCode, modifiers, event.characters?.lowercased()) {
+            case (53, _, _): self = .escape
+            case (36, [], _): self = .return
+            case (_, [.command], ","): self = .settings
+            case (_, [.command], "m"): self = .memory
+            case (_, [.command], "z"): self = .undo
+            default: return nil
+            }
+        }
+    }
+
     final class MonitorView: NSView {
         var onEscape: (@MainActor () -> Bool)?
         var onReturn: (@MainActor () -> Bool)?
@@ -76,10 +95,6 @@ struct PopoverKeyReader: NSViewRepresentable {
         var onMemory: (@MainActor () -> Bool)?
         var onUndo: (@MainActor () -> Bool)?
         private var monitor: Any?
-        private static let escapeKeyCode: UInt16 = 53
-        private static let returnKeyCode: UInt16 = 36
-        private static let commaKeyCode: UInt16 = 43
-        private static let zKeyCode: UInt16 = 6
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -89,42 +104,7 @@ struct PopoverKeyReader: NSViewRepresentable {
             }
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                let keyCode = event.keyCode
-                // ⌘M is matched by the character the key produces, not the ANSI key code: on layouts
-                // like AZERTY the physical ANSI-M key types "," while M lives elsewhere, so a key-code
-                // match would both miss the real ⌘M and steal ⌘, (lowercased so caps lock can't defeat
-                // it; Shift is already excluded by the modifier check below).
-                let isMemory = event.charactersIgnoringModifiers?.lowercased() == "m"
-                guard keyCode == MonitorView.escapeKeyCode
-                    || keyCode == MonitorView.returnKeyCode
-                    || keyCode == MonitorView.commaKeyCode
-                    || keyCode == MonitorView.zKeyCode
-                    || isMemory else {
-                    return event
-                }
-                let isReturn = keyCode == MonitorView.returnKeyCode
-                let isComma = keyCode == MonitorView.commaKeyCode
-                let isUndo = keyCode == MonitorView.zKeyCode
-                // Only bare Return navigates; ⌘⏎, ⌥⏎, etc. belong to other controls.
-                if isReturn,
-                   !event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-                    return event
-                }
-                // Only plain ⌘, navigates; a bare comma (typing) or ⌥⌘, etc. belong elsewhere.
-                if isComma,
-                   event.modifierFlags.intersection([.command, .option, .control, .shift]) != [.command] {
-                    return event
-                }
-                // Only plain ⌘M opens Memory; a bare m (typing) or ⌥⌘M etc. belong elsewhere.
-                if isMemory,
-                   event.modifierFlags.intersection([.command, .option, .control, .shift]) != [.command] {
-                    return event
-                }
-                // Only plain ⌘Z undoes; a bare z (typing) or ⇧⌘Z (redo) belong elsewhere.
-                if isUndo,
-                   event.modifierFlags.intersection([.command, .option, .control, .shift]) != [.command] {
-                    return event
-                }
+                guard let action = Action(event) else { return event }
                 let eventWindowID = event.window.map(ObjectIdentifier.init)
                 let consumed = MainActor.assumeIsolated { () -> Bool in
                     // Only act while the popover is on-screen; the SwiftUI tree (and this monitor) can
@@ -142,23 +122,22 @@ struct PopoverKeyReader: NSViewRepresentable {
                     if window.firstResponder is NSText || ShortcutRecorderField.isRecordingActive {
                         return false
                     }
-                    if isComma {
+                    switch action {
+                    case .settings:
                         return self.onSettings?() ?? false
-                    }
-                    if isMemory {
+                    case .memory:
                         return self.onMemory?() ?? false
-                    }
-                    if isUndo {
+                    case .undo:
                         return self.onUndo?() ?? false
-                    }
-                    if isReturn {
+                    case .return:
                         return self.onReturn?() ?? false
-                    }
-                    if self.onEscape?() == true {
+                    case .escape:
+                        if self.onEscape?() == true {
+                            return true
+                        }
+                        MenuBarPopover.dismiss(fallback: window)
                         return true
                     }
-                    MenuBarPopover.dismiss(fallback: window)
-                    return true
                 }
                 return consumed ? nil : event
             }
