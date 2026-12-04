@@ -1505,7 +1505,7 @@ private struct ReadableClaudeKeychain: KeychainReading {
 }
 
 /// A monotonic call counter for stateful `RoutingHTTPClient` handlers (e.g. "succeed once, then 429").
-private final class CallCounter: @unchecked Sendable {
+final class CallCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
     func next() -> Int {
