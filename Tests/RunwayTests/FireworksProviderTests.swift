@@ -49,6 +49,15 @@ final class FireworksAuthStoreTests: XCTestCase {
         )
     }
 
+    func testNexusKeyUsesAccountIDFromAuthFile() {
+        let store = FireworksAuthStore(
+            files: FakeFiles([FireworksAuthStore.authPath: "account_id = accounts/acme"]),
+            keychain: ServiceKeychain(values: [FireworksAuthStore.nexusKeychainService: "fw_nexus"])
+        )
+
+        XCTAssertEqual(store.loadCredentials(), .auth(FireworksAuth(apiKey: "fw_nexus", accountID: "acme")))
+    }
+
     func testParsesINIVariants() {
         let values = FireworksAuthStore.parseINI("""
         ; comment
@@ -99,19 +108,29 @@ final class FireworksUsageMapperTests: XCTestCase {
         XCTAssertThrowsError(try FireworksUsageMapper.monthlySpendLine(from: Data(#"{"quotas":[]}"#.utf8), now: now)) {
             XCTAssertEqual($0 as? FireworksUsageError, .monthlySpendUnavailable)
         }
+        XCTAssertThrowsError(try FireworksUsageMapper.monthlySpendLine(from: Data("{}".utf8), now: now)) {
+            XCTAssertEqual($0 as? FireworksUsageError, .monthlySpendUnavailable)
+        }
         XCTAssertThrowsError(try FireworksUsageMapper.monthlySpendLine(from: Data("<html>".utf8), now: now)) {
             XCTAssertEqual($0 as? FireworksUsageError, .invalidResponse)
         }
     }
 
-    func testDiscoversOnlySoleAccount() {
+    func testDiscoversOnlySoleAccount() throws {
         XCTAssertEqual(
-            FireworksUsageMapper.soleAccountID(from: Data(#"{"accounts":[{"name":"accounts/acme"}]}"#.utf8)),
+            try FireworksUsageMapper.soleAccountID(from: Data(#"{"accounts":[{"name":"accounts/acme"}]}"#.utf8)),
             "acme"
         )
-        XCTAssertNil(FireworksUsageMapper.soleAccountID(
+        XCTAssertNil(try FireworksUsageMapper.soleAccountID(
             from: Data(#"{"accounts":[{"name":"accounts/a"},{"name":"accounts/b"}]}"#.utf8)
         ))
+        XCTAssertNil(try FireworksUsageMapper.soleAccountID(from: Data("{}".utf8)))
+    }
+
+    func testMalformedAccountsPayloadIsInvalidResponse() {
+        XCTAssertThrowsError(try FireworksUsageMapper.soleAccountID(from: Data("<html>".utf8))) {
+            XCTAssertEqual($0 as? FireworksUsageError, .invalidResponse)
+        }
     }
 }
 
@@ -170,6 +189,20 @@ final class FireworksProviderTests: XCTestCase {
         let snapshot = await provider.refresh()
 
         XCTAssertEqual(snapshot.errorText, FireworksAuthError.accountUnknown.localizedDescription)
+    }
+
+    func testRefreshWithMalformedAccountsIsNotALoginProblem() async {
+        let provider = FireworksProvider(
+            authStore: authStore(ini: "api_key = fw_test"),
+            usageClient: FireworksUsageClient(http: RoutingHTTPClient { _ in
+                HTTPResponse(statusCode: 200, headers: [:], body: Data("<html>captive portal</html>".utf8))
+            })
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertEqual(snapshot.errorText, FireworksUsageError.invalidResponse.localizedDescription)
+        XCTAssertNotEqual(snapshot.loginRequired, true)
     }
 
     func testRefreshOnAuthFailureReportsInvalidKey() async {

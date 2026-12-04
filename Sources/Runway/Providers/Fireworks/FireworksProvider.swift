@@ -80,7 +80,7 @@ final class FireworksProvider: ProviderRuntime {
             return discoveredAccount.accountID
         }
         let response = try await send { try await usageClient.fetchAccounts(apiKey: auth.apiKey) }
-        guard let accountID = FireworksUsageMapper.soleAccountID(from: response.body) else {
+        guard let accountID = try FireworksUsageMapper.soleAccountID(from: response.body) else {
             throw FireworksAuthError.accountUnknown
         }
         discoveredAccount = (auth.apiKey, accountID)

@@ -9,8 +9,9 @@ enum FireworksUsageMapper {
     /// at the start of the next UTC month. Throws when the payload is malformed or carries no such
     /// quota, so an uncapped account reads as unavailable rather than as "No data".
     static func monthlySpendLine(from body: Data, now: Date) throws -> MetricLine {
+        // JSON from protobuf omits an empty `quotas` list, so a missing list means no quotas.
         guard let object = ProviderParse.jsonObject(body),
-              let quotas = object["quotas"] as? [[String: Any]]
+              let quotas = (object["quotas"] ?? [Any]()) as? [[String: Any]]
         else {
             throw FireworksUsageError.invalidResponse
         }
@@ -33,10 +34,15 @@ enum FireworksUsageMapper {
     }
 
     /// The single account visible to the key, or `nil` when it sees none or several, since the right
-    /// one can't be inferred.
-    static func soleAccountID(from body: Data) -> String? {
-        guard let accounts = ProviderParse.jsonObject(body)?["accounts"] as? [[String: Any]],
-              accounts.count == 1,
+    /// one can't be inferred. Throws when the payload isn't a JSON object; an omitted `accounts` list
+    /// is an empty one.
+    static func soleAccountID(from body: Data) throws -> String? {
+        guard let object = ProviderParse.jsonObject(body),
+              let accounts = (object["accounts"] ?? [Any]()) as? [[String: Any]]
+        else {
+            throw FireworksUsageError.invalidResponse
+        }
+        guard accounts.count == 1,
               let name = accounts[0]["name"] as? String
         else {
             return nil

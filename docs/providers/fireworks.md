@@ -13,9 +13,9 @@ Tracks your [Fireworks](https://fireworks.ai) monthly spend against the account'
 Runway never asks for a Fireworks key. Checked in this order, first match wins:
 
 1. **`firectl`:** `~/.fireworks/auth.ini`, written by `firectl set-api-key`. Runway reads `api_key`, and `account_id` when present.
-2. **Nexus CLI:** the `FireworksAI` Keychain item written by `nexus login`. It holds only the key, so the account is looked up from the API.
+2. **Nexus CLI:** the `FireworksAI` Keychain item written by `nexus login`. It holds only the key, so Runway uses `account_id` from `~/.fireworks/auth.ini` when that file has one, and otherwise looks the account up from the API.
 
-When no `account_id` is set, Runway asks the API which accounts the key can see and uses the account only if there is exactly one. The lookup runs once per key while the app runs.
+When no `account_id` is set, Runway asks the API which accounts the key can see and uses the account only if there is exactly one. The lookup runs once per key while the app runs. A response that isn't JSON reports that usage data is unavailable, not that the account is unknown.
 
 Automatic refreshes never show a Keychain dialog. If the Nexus item hasn't been read yet, the card offers **Connect**. Connecting or a manual refresh may ask macOS for access once; choose Always Allow to avoid future dialogs.
 
@@ -23,8 +23,8 @@ Automatic refreshes never show a Keychain dialog. If the Nexus item hasn't been 
 
 - **"Not logged in"**: run `firectl set-api-key` or `nexus login`, then refresh.
 - **"API key was rejected"**: the key returned 401 or 403. Log in again with either CLI.
-- **"Fireworks account is unknown"**: the key sees no account or several. Add `account_id = <your-account>` to `~/.fireworks/auth.ini`.
-- **"No monthly spend limit"**: the account has no `monthly-spend-usd` quota (some enterprise accounts are uncapped), so there is nothing to meter.
+- **"Fireworks account is unknown"**: the key sees no account or several. Add `account_id = <your-account>` to `~/.fireworks/auth.ini`. This works for a `nexus login` key too; the file doesn't need an `api_key`.
+- **"No monthly spend limit"**: the account has no `monthly-spend-usd` quota (some enterprise accounts are uncapped), so there is nothing to meter. An empty or omitted `quotas` list reads the same way.
 
 ## Under the hood
 

@@ -71,29 +71,35 @@ struct FireworksAuthStore: Sendable {
 
     /// `firectl` first, because it also names the account; then the Nexus Keychain item. Automatic
     /// refreshes never prompt: only a manual refresh may ask macOS to read the Keychain item.
+    /// An `account_id` in `auth.ini` also applies to the Nexus key, since `nexus login` stores none.
     func loadCredentials(allowKeychainInteraction: Bool = false) -> FireworksCredentialLoad {
         let file = loadFirectlAuth()
-        if case .auth = file { return file }
+        if case .auth = file.load { return file.load }
 
-        let keychainLoad = loadNexusAuth(allowInteraction: allowKeychainInteraction)
-        if case .none = keychainLoad { return file }
-        return keychainLoad
+        switch loadNexusAuth(allowInteraction: allowKeychainInteraction) {
+        case .auth(let auth):
+            return .auth(FireworksAuth(apiKey: auth.apiKey, accountID: file.accountID))
+        case .none:
+            return file.load
+        case let keychainLoad:
+            return keychainLoad
+        }
     }
 
-    private func loadFirectlAuth() -> FireworksCredentialLoad {
-        guard files.exists(Self.authPath) else { return .none }
+    private func loadFirectlAuth() -> (load: FireworksCredentialLoad, accountID: String?) {
+        guard files.exists(Self.authPath) else { return (.none, nil) }
         let text: String
         do {
-            guard let read = try files.readTextIfPresent(Self.authPath) else { return .none }
+            guard let read = try files.readTextIfPresent(Self.authPath) else { return (.none, nil) }
             text = read
         } catch {
             AppLog.warn(LogTag.auth("fireworks"), "couldn't read \(Self.authPath): \(error.localizedDescription)")
-            return .unreadable
+            return (.unreadable, nil)
         }
         let values = Self.parseINI(text)
-        guard let apiKey = values["api_key"] else { return .none }
         let accountID = values["account_id"].map(Self.normalizedAccountID).flatMap { $0.isEmpty ? nil : $0 }
-        return .auth(FireworksAuth(apiKey: apiKey, accountID: accountID))
+        guard let apiKey = values["api_key"] else { return (.none, accountID) }
+        return (.auth(FireworksAuth(apiKey: apiKey, accountID: accountID)), accountID)
     }
 
     private func loadNexusAuth(allowInteraction: Bool) -> FireworksCredentialLoad {
