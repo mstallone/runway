@@ -447,11 +447,45 @@ final class ClaudeProvider: ProviderRuntime {
             )
         }
 
-        var mapped = try ClaudeUsageMapper.mapUsageResponse(response, credentials: state.displayOAuth, now: now())
-        mapped.limitsFetchedAt = now()
+        let currentTime = now()
+        var mapped = try ClaudeUsageMapper.mapUsageResponse(response, credentials: state.displayOAuth, now: currentTime)
+        if let resetGrants = await resolveResetGrantsLine(
+            accessToken: state.oauth.accessToken ?? "",
+            usageURL: usageURL,
+            now: currentTime
+        ) {
+            mapped.lines.removeAll { $0.label == ClaudeUsageMapper.resetGrantsLabel }
+            mapped.lines.append(resetGrants)
+        }
+        mapped.limitsFetchedAt = currentTime
         mapped.limitsIdentityKey = state.stateFileIdentityKey
         liveUsageCache.recordLiveUsage(mapped)
         return mapped
+    }
+
+    /// Fetches Claude's `cedar_ember` reset grants at most once an hour per login. Runs only after
+    /// the plain usage call succeeded, so a failure or 429 here only affects the resets row and
+    /// never discards the Session/Weekly bars. If the very first read fails (no prior answer yet),
+    /// the check is left unstamped so the next refresh retries immediately rather than waiting an
+    /// hour.
+    private func resolveResetGrantsLine(accessToken: String, usageURL: URL, now: Date) async -> MetricLine? {
+        let cached = liveUsageCache.freshResetGrants(at: now)
+        if cached.isFresh {
+            return cached.line
+        }
+        let hadPriorAnswer = liveUsageCache.resetGrantsCheck != nil
+        do {
+            let response = try await usageClient.fetchResetGrants(accessToken: accessToken, usageURL: usageURL)
+            let line = try ClaudeUsageMapper.mapResetGrantsResponse(response, now: now)
+            liveUsageCache.recordResetGrants(line: line, at: now)
+            return line
+        } catch {
+            AppLog.warn(LogTag.plugin("claude"), "reset grants read failed: \(error.localizedDescription)")
+            if hadPriorAnswer {
+                liveUsageCache.recordResetGrants(line: cached.line, at: now)
+            }
+            return cached.line
+        }
     }
 
     /// The renewal error for a lapsed credential, named after the app that owns it.

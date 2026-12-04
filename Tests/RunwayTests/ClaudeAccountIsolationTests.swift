@@ -10,6 +10,9 @@ final class ClaudeAccountIsolationTests: XCTestCase {
         let fixture = makeFixture(
             credentials: credentials(access: "account-a", refresh: "refresh-a", plan: "pro")
         ) { request in
+            if request.url.query?.contains("cedar_ember=1") == true {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
+            }
             if request.headers["Authorization"] == "Bearer account-a" {
                 return calls.next() == 1
                     ? Self.usageResponse(percent: 25)
@@ -182,7 +185,7 @@ final class ClaudeAccountIsolationTests: XCTestCase {
     }
 
     private func usageRequests(_ http: RoutingHTTPClient) -> [HTTPRequest] {
-        http.requests.filter { $0.url.path.hasSuffix("/api/oauth/usage") }
+        http.requests.filter { $0.url.path.hasSuffix("/api/oauth/usage") && $0.url.query == nil }
     }
 
     private func sessionUsage(_ snapshot: ProviderSnapshot) -> Double? {
