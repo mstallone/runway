@@ -61,7 +61,7 @@ Using Copilot in a supported editor is enough on its own. The editor writes the 
 - **"GitHub login found in Keychain"** (neutral key glyph / **Connect** button): `gh` keeps its token in the system keyring and it has not been loaded this session. Connect, and choose **Always Allow** to avoid a dialog on future manual reads.
 - **"Keychain access to the GitHub login was declined"**: a manual read was denied. Refresh and choose **Always Allow** when macOS asks.
 - **"GitHub login couldn't be read"**: the login keychain is unavailable, most often locked. Unlock it and refresh.
-- **"GitHub token invalid or expired"**: the token was rejected (401/403). Re-authenticate with `gh auth login`.
+- **"GitHub token invalid or expired"**: the token was rejected (401/403). A 403 that GitHub marks as a rate limit (`retry-after` or `x-ratelimit-remaining: 0`) is treated as a temporary request failure, not an expired token. Re-authenticate with `gh auth login`.
 - **"Managed by Your Organization"** or **"Managed by Your Enterprise"**: GitHub does not expose a per-seat percent quota for Business/Enterprise, and none of the local credentials could read the organization or enterprise billing. Your own Credits count still shows when the seat reports one. Organization reporting requires organization billing access. Enterprise reporting requires billing access on that enterprise (org owner is enough). Listing enterprises with GraphQL needs `read:enterprise` (`gh auth refresh -s read:enterprise`); without it Runway still tries enterprise slugs derived from your membership orgs. Some editor-plugin tokens cannot read billing at all.
 
 ## Under the hood
