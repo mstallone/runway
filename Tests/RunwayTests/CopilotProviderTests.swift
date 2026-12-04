@@ -2253,6 +2253,22 @@ final class CopilotProviderTests: XCTestCase {
             keychain: FakeKeychain(wrappedBillingToken)
         )
     }
+
+    func testPrimaryUsageRateLimit403IsNotTreatedAsTokenInvalid() async {
+        for headers in [["x-ratelimit-remaining": "0"], ["retry-after": "60"]] {
+            let http = routedClient([
+                ("/copilot_internal/user", HTTPResponse(statusCode: 403, headers: headers, body: Data()))
+            ])
+            let provider = CopilotProvider(
+                authStore: editorTokenStore(),
+                usageClient: CopilotUsageClient(http: http),
+                orgBillingClient: CopilotOrgBillingClient(http: http)
+            )
+            let snapshot = await provider.refresh()
+            XCTAssertNil(snapshot.loginRequired, "403 with \(headers) is a rate limit, not an expired token")
+            XCTAssertEqual(snapshot.errorText, CopilotUsageError.requestFailed(403).localizedDescription)
+        }
+    }
 }
 
 // MARK: - Helpers

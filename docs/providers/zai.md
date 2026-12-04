@@ -46,7 +46,7 @@ The quota response carries a `limits` array. Each `CREDIT_LIMIT` entry (called `
 ## Troubleshooting
 
 - **"No Z.ai API key"**: add a key in Settings → API Keys, or export `ZAI_API_KEY`.
-- **"Z.ai API key invalid"**: the key was rejected (401/403). Regenerate it in the [Z.ai console](https://z.ai/manage-apikey/apikey-list).
+- **"Z.ai API key invalid"**: the key was rejected (HTTP 401/403, or HTTP 200 with `{"code":401,"success":false}` in the response body). Regenerate it in the [Z.ai console](https://z.ai/manage-apikey/apikey-list).
 - **"No active GLM Coding Plan"** (amber notice by the name): the key is valid, but the account has no GLM Coding Plan. Subscribe at [z.ai/subscribe](https://z.ai/subscribe). Usage appears once your plan is active.
 - **Meters show "No usage data"**: you have a plan, but the quota endpoint returned no usable limits yet. Check your [plan](https://z.ai/manage-apikey/coding-plan/personal/my-plan).
 

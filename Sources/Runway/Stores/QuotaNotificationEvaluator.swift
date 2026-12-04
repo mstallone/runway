@@ -48,17 +48,19 @@ final class QuotaNotificationEvaluator {
             let resetDelta = Self.resetDelta(current: data.resetsAt, previous: previous.resetsAt)
             let resetAdvanced = PaceNotificationLogic.resetWindowAdvanced(
                 resetsAt: data.resetsAt,
-                previousReset: previous.resetsAt
+                previousReset: previous.resetsAt,
+                now: now
             )
             let result = PaceNotificationLogic.transitions(
                 state: state,
                 fraction: data.remainingFraction,
                 resetsAt: data.resetsAt,
                 previous: previous,
-                toggles: toggles
+                toggles: toggles,
+                now: now
             )
             if !result.fire.isEmpty || resetAdvanced || Self.isPositiveResetMovement(resetDelta) {
-                AppLog.debug(.notifications, "decision \(key): metric=\(data.title) state=\(Self.notificationStateDescription(state)) bucket=\(Self.bucketDescription(currentBucket)) previousBucket=\(Self.bucketDescription(previous.previousBucket)) remaining=\(Self.percentDescription(data.remainingFraction)) reset=\(Self.dateDescription(data.resetsAt)) previousReset=\(Self.dateDescription(previous.resetsAt)) resetDelta=\(Self.resetDeltaDescription(resetDelta)) resetReason=\(Self.resetReasonDescription(delta: resetDelta, advanced: resetAdvanced)) primed=\(previous.primed) wasUnderTen=\(previous.wasUnderTenPercent) firedBefore=\(Self.milestoneDescription(previous.firedMilestones)) fire=\(Self.milestoneDescription(result.fire)) newBucket=\(Self.bucketDescription(result.newState.previousBucket)) newFired=\(Self.milestoneDescription(result.newState.firedMilestones)) toggles=\(Self.toggleDescription(toggles))")
+                AppLog.debug(.notifications, "decision \(key): metric=\(data.title) state=\(Self.notificationStateDescription(state)) bucket=\(Self.bucketDescription(currentBucket)) previousBucket=\(Self.bucketDescription(previous.previousBucket)) remaining=\(Self.percentDescription(data.remainingFraction)) reset=\(Self.dateDescription(data.resetsAt)) previousReset=\(Self.dateDescription(previous.resetsAt)) resetDelta=\(Self.resetDeltaDescription(resetDelta)) resetReason=\(Self.resetReasonDescription(delta: resetDelta, advanced: resetAdvanced, previousReset: previous.resetsAt, now: now)) primed=\(previous.primed) wasUnderTen=\(previous.wasUnderTenPercent) firedBefore=\(Self.milestoneDescription(previous.firedMilestones)) fire=\(Self.milestoneDescription(result.fire)) newBucket=\(Self.bucketDescription(result.newState.previousBucket)) newFired=\(Self.milestoneDescription(result.newState.firedMilestones)) toggles=\(Self.toggleDescription(toggles))")
             }
             // Deliver each fired milestone, then commit dedup state only for the ones that actually
             // delivered. The logic doesn't mark milestones fired — that's done here, after delivery
@@ -116,9 +118,19 @@ final class QuotaNotificationEvaluator {
         return delta > 0
     }
 
-    private static func resetReasonDescription(delta: TimeInterval?, advanced: Bool) -> String {
+    nonisolated static func resetReasonDescription(
+        delta: TimeInterval?,
+        advanced: Bool,
+        previousReset: Date?,
+        now: Date
+    ) -> String {
         guard let delta else { return "firstOrMissingReset" }
         if advanced { return "advanced" }
+        if delta > PaceNotificationLogic.resetWindowJitterTolerance,
+           let previousReset,
+           previousReset > now {
+            return "sameWindowBeforeOldReset"
+        }
         if delta > 0 { return "ignoredJitter" }
         if delta < 0 { return "movedEarlier" }
         return "unchanged"
