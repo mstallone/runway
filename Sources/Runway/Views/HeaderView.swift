@@ -118,6 +118,10 @@ struct HeaderView: View {
 
         Divider()
 
+        Link(destination: URL(string: "https://github.com/mstallone/runway/issues/new/choose")!) {
+            Label("Report an Issue…", systemImage: "ladybug")
+        }
+
         Button { AboutPanel.present() } label: {
             Label("About Runway", systemImage: "info.circle")
         }
