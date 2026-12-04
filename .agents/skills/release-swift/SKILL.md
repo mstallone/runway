@@ -74,7 +74,7 @@ Wait for explicit approval of the changelog before changing any files. Accept ed
 
 ### 4. Record it in CHANGELOG.md
 
-`main` is protected, so the changelog lands through a PR. Prepend the approved section right after the `# Changelog` header, then:
+`main` is protected, so the changelog lands through a PR. Prepend the approved section right after the `# Changelog` header. Name the heading exactly `## v{version}` and commit it before tagging: `release.yml` extracts the categorized notes above `---` and embeds them into Sparkle's update window (`appcast.xml`), failing the release if the section is missing or empty. Then:
 
 ```sh
 git switch main && git pull
