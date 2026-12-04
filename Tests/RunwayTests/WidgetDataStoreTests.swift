@@ -631,7 +631,7 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertEqual(requests.boundedSubtitle, "Resets in 30d 0h")
     }
 
-    func testCreditsRenderDollarAndCountCombinedInvariantToMeterStyle() async {
+    func testCreditsRenderDollarAndCountCombinedInvariantToMeterStyle() async throws {
         // Codex flex credits show the dollar value and the raw count combined ("$40.00 · 1,000
         // credits"), invariant to the Used/Left meter style, while the dollar value drives the menu
         // bar's compact reading — all from one `.values` row, no string re-parse.
@@ -645,7 +645,7 @@ final class WidgetDataStoreTests: XCTestCase {
             snapshot: ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.values(label: "Credits", values: CodexUsageMapper.creditValues(remaining: 1000))]
+                lines: [.values(label: "Credits", values: try XCTUnwrap(CodexUsageMapper.creditValues(remaining: 1000)))]
             )
         )
         let defaults = makeUserDefaults("codex-credits")
@@ -863,12 +863,12 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertEqual(data.unboundedTooltip, "$1,234.56")      // hover still reveals the exact figure
     }
 
-    func testCreditValuesFloorAndClampBalance() {
+    func testCreditValuesFloorAndClampBalance() throws {
         var data = WidgetData(title: "Extra Usage", icon: .providerMark("codex"), kind: .dollars, used: 0, limit: nil)
-        data.values = CodexUsageMapper.creditValues(remaining: 820.9)
+        data.values = try XCTUnwrap(CodexUsageMapper.creditValues(remaining: 820.9))
         XCTAssertEqual(data.unboundedDetail, "$32.80 · 820 credits")
         // An exhausted/negative balance clamps to a real, measured zero — "$0.00 · 0 credits", not "No data".
-        data.values = CodexUsageMapper.creditValues(remaining: -5)
+        data.values = try XCTUnwrap(CodexUsageMapper.creditValues(remaining: -5))
         XCTAssertEqual(data.unboundedDetail, "$0.00 · 0 credits")
     }
 

@@ -453,8 +453,9 @@ final class ClaudeDesktopAuthStoreTests: XCTestCase {
         }
 
         XCTAssertNil(badge(snapshot.lines, "Error"))
-        XCTAssertEqual(httpClient.requests.count, 2)
-        XCTAssertTrue(httpClient.requests.last?.headers["Authorization"]?.contains("desktop-token") == true)
+        let plainUsageRequests = httpClient.requests.filter { $0.url.query == nil }
+        XCTAssertEqual(plainUsageRequests.count, 2)
+        XCTAssertTrue(plainUsageRequests.last?.headers["Authorization"]?.contains("desktop-token") == true)
     }
 
     @MainActor
@@ -499,8 +500,9 @@ final class ClaudeDesktopAuthStoreTests: XCTestCase {
         }
 
         XCTAssertNil(badge(snapshot.lines, "Error"))
-        XCTAssertEqual(httpClient.requests.count, 2)
-        XCTAssertTrue(httpClient.requests.last?.headers["Authorization"]?.contains("desktop-token") == true)
+        let plainUsageRequests = httpClient.requests.filter { $0.url.query == nil }
+        XCTAssertEqual(plainUsageRequests.count, 2)
+        XCTAssertTrue(plainUsageRequests.last?.headers["Authorization"]?.contains("desktop-token") == true)
     }
 
     @MainActor

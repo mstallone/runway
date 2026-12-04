@@ -380,7 +380,7 @@ actor CodexLogUsageScanner {
             events.append(Event(
                 timestamp: timestamp,
                 model: model,
-                pricingModel: model == Self.autoReviewModel ? autoReviewFallback(at: timestampRaw) : nil,
+                pricingModel: model == CodexUsagePricing.autoReviewModel ? autoReviewFallback(at: timestampRaw) : nil,
                 input: usage.input,
                 cached: min(usage.cached, usage.input),
                 output: usage.output,
@@ -533,8 +533,6 @@ actor CodexLogUsageScanner {
         currentModel = "gpt-5"
         return "gpt-5"
     }
-
-    private static let autoReviewModel = "codex-auto-review"
 
     /// `codex-auto-review` release timeline (newest first), from ccusage's embedded snapshot: a
     /// line dated on/after a release prices as that codex model.
