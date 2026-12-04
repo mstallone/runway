@@ -64,16 +64,15 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
         XCTAssertNotNil(first.line(label: "Session"))
         XCTAssertNil(resetsLine(in: first.lines))
 
-        // 5 minutes later: must still back off after the 429 (no second cedar_ember request).
+        // 5 and 55 minutes later: must still back off for the full hour after the 429.
         clock.set(t0.addingTimeInterval(5 * 60))
         _ = await provider.refresh()
-        // 70 minutes later: Retry-After was 90m (5400s), so still backed off.
-        clock.set(t0.addingTimeInterval(70 * 60))
+        clock.set(t0.addingTimeInterval(55 * 60))
         _ = await provider.refresh()
         XCTAssertEqual(cedarEmberRequests(in: httpClient).count, 1)
 
-        // Past Retry-After (95m): checks again.
-        clock.set(t0.addingTimeInterval(95 * 60))
+        // Past the 1-hour backoff (65m): checks again.
+        clock.set(t0.addingTimeInterval(65 * 60))
         _ = await provider.refresh()
         XCTAssertEqual(cedarEmberRequests(in: httpClient).count, 2)
     }
