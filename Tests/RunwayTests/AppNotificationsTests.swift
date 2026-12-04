@@ -151,10 +151,6 @@ final class AppNotificationsTests: XCTestCase {
             AppNotifications.systemNotificationsSettingsURL(bundleIdentifier: nil)?.absoluteString,
             "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
         )
-        XCTAssertEqual(
-            AppNotifications.systemNotificationsSettingsURL(bundleIdentifier: "   ")?.absoluteString,
-            "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
-        )
     }
 
     /// A tiny reference box so the `@Sendable` provider closure can record whether it ran.

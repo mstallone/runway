@@ -55,7 +55,7 @@ Runway can send a macOS notification when a metric runs low, its pace gets worse
 
 Pace alerts fire on a new crossing or when pace worsens, then stay quiet while that condition is unchanged. A quota already in a bad state when Runway launches sets the baseline without alerting. If it recovers and later worsens again, the alert fires again. A new reset period also clears the reset-based history. **Almost Out** uses only the remaining share, so it also works for balances without a reset window. **Cutting It Close** and **Will Run Out** need a reset window. Metrics whose data cannot be read never alert. Turn all four settings off to silence everything. Several alerts at once stack into one grouped banner.
 
-All four default off. The first time you turn one on, Runway asks for notification permission. If you decline, or later turn notifications off for Runway in System Settings, a warning mark appears on the Notifications header and an "Open System Settings" button shows under the toggles. Permission is checked for each delivery; re-enabling notifications does not require restarting Runway. A notification's title is the alert name, its subtitle names the provider and metric, and its body is the plain-language verdict. Tapping an alert opens the popover.
+All four default off. The first time you turn one on, Runway asks for notification permission. If you decline, or later turn notifications off for Runway in System Settings, a warning mark appears on the Notifications header and an "Open System Settings" button shows under the toggles that opens Runway's own page in System Settings → Notifications. Permission is checked for each delivery; re-enabling notifications does not require restarting Runway. A notification's title is the alert name, its subtitle names the provider and metric, and its body is the plain-language verdict. Tapping an alert opens the popover.
 
 ### Reset Expiry Reminders
 
@@ -65,7 +65,7 @@ Runway schedules the next reminder or expiry directly and reschedules when data 
 
 The current reminder is removed when the credit expires, a refresh no longer lists it, or you disable its provider or Reset Expiry Reminders. If a group's count changes, its outdated reminder is removed; the next milestone uses the new count. Temporarily missing expiry data also withdraws it without forgetting which milestones already fired. A reminder that becomes obsolete while awaiting permission is skipped. The notification includes the exact expiry date and time; its countdown text updates only at the next milestone. Failed deliveries retry after five minutes, at an earlier milestone, or when data changes, and show a message in Notifications settings. If a replacement fails, the previous alert stays in place.
 
-For notifications that stay onscreen until dismissed, choose **Alerts** for Runway in **System Settings → Notifications**. Runway requests that style by default, but macOS and your saved choice control it; the app cannot force persistent alerts. The shortcut under Reset Expiry Reminders opens those settings.
+For notifications that stay onscreen until dismissed, choose **Alerts** for Runway in **System Settings → Notifications**. Runway requests that style by default, but macOS and your saved choice control it; the app cannot force persistent alerts. The shortcut under Reset Expiry Reminders opens Runway's page there directly.
 
 ## Advanced
 

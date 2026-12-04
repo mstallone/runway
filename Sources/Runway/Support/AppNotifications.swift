@@ -61,9 +61,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         var components = URLComponents()
         components.scheme = "x-apple.systempreferences"
         components.path = "com.apple.Notifications-Settings.extension"
-        if let bundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !bundleID.isEmpty {
-            components.queryItems = [URLQueryItem(name: "id", value: bundleID)]
+        if let bundleIdentifier {
+            components.queryItems = [URLQueryItem(name: "id", value: bundleIdentifier)]
         }
         return components.url
     }
@@ -73,8 +72,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// tests.
     func openSystemNotificationsSettings() {
         guard !Self.isRunningUnderTests else { return }
-        if let url = Self.systemNotificationsSettingsURL() {
-            NSWorkspace.shared.open(url)
+        guard let url = Self.systemNotificationsSettingsURL(), NSWorkspace.shared.open(url) else {
+            AppLog.error(.notifications, "failed to open System Settings Notifications pane")
+            return
         }
     }
 
