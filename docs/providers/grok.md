@@ -34,7 +34,7 @@ Each period is one tile showing cost and tokens together (`$4.08 · 1.2M tokens`
 
 ## Under the hood
 
-`GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` for the weekly pool and pay-as-you-go cap (the call the Grok CLI itself makes), and `…/v1/settings` for the plan name. Token refresh via `auth.x.ai`. A 401/403 triggers one token refresh and retry.
+`GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` for the weekly pool and pay-as-you-go cap (the call the Grok CLI itself makes), and `…/v1/settings` for the plan name. Token refresh via `auth.x.ai`. A 401/403 triggers one token refresh and retry. Only an explicit grant refusal (`invalid_grant` or a refresh-token error) or a rejected retry marks the session expired; outages (5xx/429), connection errors, and malformed refresh responses surface as request failures and keep using a still-valid access token when renewal ran proactively.
 
 The "Rate Limit Resets" row comes from a best-effort `POST https://grok.com/prod_mc_billing.ConsumerUiSvc/GetRemainingResets` (gRPC-web, same Grok CLI OAuth token). That is the Settings → Usage "Reset Available" card. Each still-valid token has an id and a `validity_end`. Hover the value for a timeline of those expiries, soonest first, the same popover Codex uses but read-only. Runway never redeems a Grok reset. If that RPC fails, the row is omitted rather than shown as `0 available`. A successful empty list reads `0 available`.
 

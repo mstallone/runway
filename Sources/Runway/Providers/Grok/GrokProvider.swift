@@ -78,20 +78,36 @@ final class GrokProvider: ProviderRuntime {
     private func loadAndProbe() async throws -> ProviderSnapshot {
         let candidates = try authStore.loadAuthCandidates()
         var sawExpiredCandidate = false
+        var lastTransientRefreshError: Error?
 
         for var state in candidates {
             if authStore.needsRefresh(entry: state.entry, token: state.token) {
-                if let refreshed = await refreshAccessToken(state: &state) {
-                    return try await probe(state: &state, accessToken: refreshed)
-                }
-                if authStore.isExpired(entry: state.entry, token: state.token) {
-                    sawExpiredCandidate = true
+                let refreshed: String
+                do {
+                    refreshed = try await refreshAccessToken(state: &state)
+                } catch {
+                    // Proactive renewal failed while the current access token is still valid:
+                    // keep using it for this pass and retry renewal on the next refresh.
+                    guard authStore.isExpired(entry: state.entry, token: state.token) else {
+                        return try await probe(state: &state, accessToken: state.token)
+                    }
+                    if error as? GrokAuthError == .expired {
+                        sawExpiredCandidate = true
+                    } else {
+                        lastTransientRefreshError = error
+                    }
                     continue
                 }
+                return try await probe(state: &state, accessToken: refreshed)
             }
             return try await probe(state: &state, accessToken: state.token)
         }
 
+        // Prefer a transient refresh error over `.expired` when any expired candidate failed due to
+        // a retryable outage/network error rather than an explicit grant refusal.
+        if let lastTransientRefreshError {
+            throw lastTransientRefreshError
+        }
         if sawExpiredCandidate {
             throw GrokAuthError.expired
         }
@@ -167,19 +183,20 @@ final class GrokProvider: ProviderRuntime {
             token: accessToken,
             attempt: { try await self.usageClient.fetchCreditsConfig(accessToken: $0) },
             refreshAccessToken: {
-                guard let refreshed = await self.refreshAccessToken(state: &working) else {
-                    throw GrokAuthError.expired
-                }
-                return refreshed
+                try await self.refreshAccessToken(state: &working)
             },
             connectionFailed: GrokUsageError.connectionFailed,
             authExpired: GrokAuthError.expired
         )
     }
 
-    private func refreshAccessToken(state: inout GrokAuthState) async -> String? {
+    /// Renews the OAuth access token via `auth.x.ai`. Only a missing refresh token or an explicit
+    /// grant refusal (`invalid_grant`, `refresh_token_*` on 400/401/403) throws `GrokAuthError.expired`;
+    /// transport failures, 5xx/429 outages, other non-2xx statuses, and undecodable bodies throw a
+    /// `GrokUsageError` so transient failures don't read as an expired login.
+    private func refreshAccessToken(state: inout GrokAuthState) async throws -> String {
         guard let refreshToken = authStore.refreshToken(for: state.entry) else {
-            return nil
+            throw GrokAuthError.expired
         }
 
         let response: HTTPResponse
@@ -189,24 +206,23 @@ final class GrokProvider: ProviderRuntime {
                 clientID: authStore.clientID(entryKey: state.entryKey, entry: state.entry)
             )
         } catch {
-            // Log the real cause: a transport failure here is currently surfaced to the user as
-            // "auth expired" (loadAndProbe / the retry closure both map a nil refresh to .expired), so
-            // without this line the actual reason (network/DNS/timeout) is lost. (Refining the
-            // user-facing message to a request-failure is deferred — it needs a careful rework of the
-            // candidate-loop + retry-closure semantics.)
             AppLog.warn(LogTag.auth("grok"), "token refresh request failed (transport): \(error.localizedDescription)")
-            return nil
+            throw GrokUsageError.connectionFailed
         }
 
+        if Self.isRefusedRefreshGrant(response) {
+            AppLog.warn(LogTag.auth("grok"), "token refresh refused (HTTP \(response.statusCode), grant invalid)")
+            throw GrokAuthError.expired
+        }
         guard (200..<300).contains(response.statusCode) else {
             AppLog.warn(LogTag.auth("grok"), "token refresh failed (HTTP \(response.statusCode))")
-            return nil
+            throw GrokUsageError.requestFailed(response.statusCode)
         }
         guard let decoded = usageClient.decodeRefreshResponse(response),
               !decoded.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             AppLog.warn(LogTag.auth("grok"), "token refresh returned an undecodable or empty access token")
-            return nil
+            throw GrokUsageError.invalidResponse
         }
 
         let accessToken = decoded.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -230,6 +246,24 @@ final class GrokProvider: ProviderRuntime {
             AppLog.error(LogTag.auth("grok"), "failed to persist rotated credentials; using the refreshed token for this session only: \(error.localizedDescription)")
         }
         return accessToken
+    }
+
+    private static let refusedGrantCodes: Set<String> = [
+        "invalid_grant",
+        "refresh_token_expired",
+        "refresh_token_reused",
+        "refresh_token_invalidated"
+    ]
+
+    private static func isRefusedRefreshGrant(_ response: HTTPResponse) -> Bool {
+        guard [400, 401, 403].contains(response.statusCode),
+              let json = ProviderParse.jsonObject(response.body)
+        else { return false }
+        let error = json["error"]
+        let code = error as? String
+            ?? (error as? [String: Any])?["code"] as? String
+            ?? json["code"] as? String
+        return code.map { refusedGrantCodes.contains($0) } ?? false
     }
 
     private func refreshExpiryDate(response: GrokRefreshResponse, accessToken: String) -> Date {
