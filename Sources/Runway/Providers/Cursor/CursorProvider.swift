@@ -191,7 +191,7 @@ final class CursorProvider: ProviderRuntime {
         guard let usage = ProviderParse.jsonObject(usageResponse.body) else {
             throw CursorUsageError.invalidResponse
         }
-        let (planInfoName, planInfoUnavailable) = await fetchPlanName(accessToken: accessToken)
+        let (planInfoName, planInfoUnavailable, isMerged) = await fetchPlanName(accessToken: accessToken)
         let routingPlanName = CursorUsageMapper.routingPlanName(
             planInfoName: planInfoName,
             membershipType: authState.membershipType
@@ -230,30 +230,49 @@ final class CursorProvider: ProviderRuntime {
             }
         }
 
-        let creditGrants = await fetchCreditGrants(accessToken: accessToken)
-        let stripeBalanceCents = await fetchStripeBalanceCents(accessToken: accessToken)
         let planInfoFacts = CursorPlanUsageFacts(usage: usage, planName: planInfoName)
         let mapPlanName = (planInfoFacts.hasLimit || planInfoFacts.hasTotalUsagePercent || planInfoFacts.hasTeamModelPools)
             ? planInfoName
             : routingPlanName
-        var mapped = try CursorUsageMapper.mapUsage(
-            usage: usage,
-            planName: mapPlanName,
-            creditGrants: creditGrants,
-            stripeBalanceCents: stripeBalanceCents
-        )
+        var mapped: CursorMappedUsage
+        if isMerged {
+            let creditBalance = await fetchOptionalJSONObject(label: "complat credit balance", request: {
+                try await self.usageClient.fetchComplatCreditBalance(accessToken: accessToken)
+            })
+            let usageStatus = await fetchOptionalJSONObject(label: "usage status", request: {
+                try await self.usageClient.fetchUsageStatus(accessToken: accessToken)
+            })
+            mapped = try CursorUsageMapper.mapUsage(
+                usage: usage,
+                planName: mapPlanName,
+                creditGrants: nil,
+                stripeBalanceCents: 0,
+                unified: CursorUnifiedBilling(creditBalance: creditBalance, usageStatus: usageStatus)
+            )
+        } else {
+            let creditGrants = await fetchCreditGrants(accessToken: accessToken)
+            let stripeBalanceCents = await fetchStripeBalanceCents(accessToken: accessToken)
+            mapped = try CursorUsageMapper.mapUsage(
+                usage: usage,
+                planName: mapPlanName,
+                creditGrants: creditGrants,
+                stripeBalanceCents: stripeBalanceCents
+            )
+        }
         mapped.plan = CursorUsageMapper.resolvedPlanLabel(
             planInfoName: planInfoName,
             membershipType: authState.membershipType
         )
-        await enrichPrimaryUsageFromSummaryIfNeeded(
-            accessToken: accessToken,
-            usage: usage,
-            planInfoName: planInfoName,
-            routingPlanName: routingPlanName,
-            membershipType: authState.membershipType,
-            mapped: &mapped
-        )
+        if !isMerged {
+            await enrichPrimaryUsageFromSummaryIfNeeded(
+                accessToken: accessToken,
+                usage: usage,
+                planInfoName: planInfoName,
+                routingPlanName: routingPlanName,
+                membershipType: authState.membershipType,
+                mapped: &mapped
+            )
+        }
         await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
         let history = await appendSpendLines(to: &mapped.lines, accessToken: accessToken)
         return snapshot(mapped, usageHistory: history)
@@ -389,21 +408,22 @@ final class CursorProvider: ProviderRuntime {
         return nil
     }
 
-    private func fetchPlanName(accessToken: String) async -> (String?, Bool) {
+    private func fetchPlanName(accessToken: String) async -> (String?, Bool, Bool) {
         guard let body = await fetchOptionalJSONObject(label: "plan", request: {
             try await self.usageClient.fetchPlan(accessToken: accessToken)
         }) else {
-            return (nil, true)
+            return (nil, true, false)
         }
+        let isMerged = body["isMerged"] as? Bool == true
         guard let planInfo = body["planInfo"] as? [String: Any],
               let planName = (planInfo["planName"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .nilIfEmpty
         else {
             AppLog.warn(LogTag.plugin("cursor"), "optional plan response contained invalid plan metadata")
-            return (nil, true)
+            return (nil, true, isMerged)
         }
-        return (planName, false)
+        return (planName, false, isMerged)
     }
 
     private func fetchCreditGrants(accessToken: String) async -> [String: Any]? {
