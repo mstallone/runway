@@ -82,8 +82,18 @@ final class CursorUnifiedAccountTests: XCTestCase {
                     usageStatus: ["availability": "available", "monthlyUsage": monthly]
                 )
             )
+            XCTAssertNil(mapped.lines.first { $0.label == "Credits" })
             XCTAssertNil(mapped.lines.first { $0.label == "On-demand" })
         }
+
+        let zeroCredits = try CursorUsageMapper.mapUsage(
+            usage: usage,
+            planName: "Pro",
+            creditGrants: nil,
+            stripeBalanceCents: 0,
+            unified: CursorUnifiedBilling(creditBalance: ["usdRemainingCents": 0], usageStatus: nil)
+        )
+        XCTAssertNil(zeroCredits.lines.first { $0.label == "Credits" })
 
         let uncappedPositive = try CursorUsageMapper.mapUsage(
             usage: usage,
