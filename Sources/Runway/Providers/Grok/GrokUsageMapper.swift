@@ -37,10 +37,17 @@ enum GrokUsageMapper {
             ))
         }
         // A missing `onDemandCap` means no pay-as-you-go (proto-JSON also drops a 0 cap) → the
-        // Disabled badge, same as a present cap of 0.
+        // Disabled badge, same as a present cap of 0. xAI reports `onDemandCap.val` in USD cents.
+        let capText: String
+        if config.onDemandCap > 0 {
+            let cap = MetricFormatter.number(ProviderParse.centsToDollars(config.onDemandCap), kind: .dollars, style: .row)
+            capText = "\(cap) cap"
+        } else {
+            capText = "Disabled"
+        }
         lines.append(.badge(
             label: "Pay as you go",
-            text: config.onDemandCap > 0 ? "\(formatUnits(config.onDemandCap)) cap" : "Disabled",
+            text: capText,
             colorHex: config.onDemandCap > 0 ? "#22c55e" : "#a3a3a3"
         ))
         if let remainingResets, let resets = GrokRemainingResetsDecoder.decode(remainingResets, now: now) {
@@ -79,12 +86,5 @@ enum GrokUsageMapper {
         }
         let trimmed = plan.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private static func formatUnits(_ value: Double) -> String {
-        if value.rounded() == value, abs(value) < 0x1p63 {
-            return String(Int(value))
-        }
-        return String(value)
     }
 }

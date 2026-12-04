@@ -390,6 +390,24 @@ final class ZAIProviderTests: XCTestCase {
         XCTAssertEqual(provider.apiKeyStatus, .fromEnvironment)
     }
 
+    func testEmbedded401InHTTP200MapsToInvalidKey() async {
+        let http = RoutingHTTPClient { request in
+            if request.url.path.contains("/monitor/usage/quota/limit") {
+                return jsonResponse(#"{"code":401,"msg":"Token expired or incorrect","success":false}"#)
+            }
+            return jsonResponse("{}")
+        }
+        let provider = ZAIProvider(
+            authStore: makeAuthStore(key: "bad-key"),
+            usageClient: ZAIUsageClient(http: http)
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertEqual(snapshot.errorText, ZAIAuthError.invalidKey.localizedDescription)
+        XCTAssertNotNil(snapshot.loginRequired)
+    }
+
     private func makeAuthStore(key: String) -> ZAIAuthStore {
         ZAIAuthStore(files: FakeFiles(), environment: FakeEnvironment(["ZAI_API_KEY": key]))
     }

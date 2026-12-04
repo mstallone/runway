@@ -9,7 +9,7 @@ struct GrokCreditsConfig: Equatable, Sendable {
     var usedPercent: Double
     var periodStart: Date
     var periodEnd: Date
-    /// Pay-as-you-go cap in credits; 0 when disabled (proto-JSON also omits the field at 0).
+    /// Pay-as-you-go cap in USD cents; 0 when disabled (proto-JSON also omits the field at 0).
     var onDemandCap: Double
 
     var periodDurationMs: Int {
@@ -25,7 +25,7 @@ struct GrokCreditsConfig: Equatable, Sendable {
 ///         "currentPeriod": { "type": "USAGE_PERIOD_TYPE_WEEKLY",
 ///                            "start": "2026-07-03T04:01:09.238389+00:00",
 ///                            "end":   "2026-07-10T04:01:09.238389+00:00" },
-///         "onDemandCap": { "val": 2500 },      // pay-as-you-go cap; 0/absent when disabled
+///         "onDemandCap": { "val": 2500 },      // pay-as-you-go cap in USD cents; 0/absent when disabled
 ///         "isUnifiedBillingUser": true, ... } }
 ///
 /// The response is a proto3 message serialized as JSON, so zero-valued fields are dropped:

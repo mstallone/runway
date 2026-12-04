@@ -128,7 +128,7 @@ Charts, colors, subtitles, formatted badges, layout state, and historical spend 
     {
       "type": "badge",
       "label": "Pay as you go",
-      "text": "2500 cap",
+      "text": "$25.00 cap",
       "color": "#22c55e",
       "subtitle": null
     },
