@@ -364,6 +364,17 @@ final class ModelPricingTests: XCTestCase {
         XCTAssertEqual(supplement.fastMultiplier(for: "openai/gpt-5"), 2)
     }
 
+    func testBundledSupplementMatchesGeminiNoneEffortShorthand() throws {
+        let pricing = TestPricing.bundled
+        let canonical = try XCTUnwrap(pricing.resolve(model: "gemini-3.8-flash"))
+        let shorthand = try XCTUnwrap(pricing.resolve(model: "gemini-3.8-flash-n"))
+        XCTAssertEqual(shorthand.outputPerMillion, canonical.outputPerMillion)
+        XCTAssertEqual(shorthand.inputPerMillion, canonical.inputPerMillion)
+        XCTAssertEqual(pricing.supplement.canonicalName(for: "gemini-3.8-flash-n"), "gemini-3.8-flash")
+        XCTAssertEqual(pricing.supplement.canonicalName(for: "gemini-2.5-flash-n"), "gemini-2.5-flash")
+        XCTAssertEqual(pricing.supplement.canonicalName(for: "gemini-3.1-pro-n"), "gemini-3.1-pro-preview")
+    }
+
     func testUnknownModelCostIsNil() throws {
         let pricing = try makePricing()
         XCTAssertNil(pricing.estimatedCostDollars(model: "mystery", tokens: TokenBreakdown(input: 100)))
