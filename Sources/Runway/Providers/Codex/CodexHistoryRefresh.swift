@@ -44,7 +44,7 @@ final class CodexHistoryRefresh<Value: Sendable> {
         }
         guard !Task.isCancelled else { return nil }
         if generation == startGeneration, latest != nil, task != nil {
-            AppLog.info(LogTag.plugin("codex"), "local history scan still running; serving previous completed history")
+            AppLog.warn(LogTag.plugin("codex"), "local history scan still running; serving previous completed history")
         }
         return latest
     }

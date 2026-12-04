@@ -234,13 +234,14 @@ final class CodexProvider: ProviderRuntime {
     ) async -> ProviderSnapshot {
         var mapped = initialMapped
         let history = await localHistory.value(wait: localHistoryWait) {
-            [pricing, logUsageScanner, openCodeUsageScanner, piUsageCardID, now] in
+            [pricing, logUsageScanner, openCodeUsageScanner, piUsageCardID, now, localHistoryWait] in
             await Self.scanLocalHistory(
                 pricing: pricing,
                 logUsageScanner: logUsageScanner,
                 openCodeUsageScanner: openCodeUsageScanner,
                 piUsageCardID: piUsageCardID,
-                now: now
+                now: now,
+                slowThreshold: localHistoryWait
             )
         }
         if let history, let usage = history.usageHistory {
@@ -256,7 +257,7 @@ final class CodexProvider: ProviderRuntime {
 
         let pendingHistoryWarning = history == nil ? "Local token history is still updating." : nil
         if pendingHistoryWarning != nil && !Task.isCancelled {
-            AppLog.warn(LogTag.plugin("codex"), "local history scan deferred; publishing live quota")
+            AppLog.warn(LogTag.plugin("codex"), "local history scan deferred; publishing without local history")
         }
         // Pending history is not evidence of no usage; WidgetDataStore may restore last-good history.
         if history != nil {
@@ -287,8 +288,11 @@ final class CodexProvider: ProviderRuntime {
         logUsageScanner: CodexLogUsageScanner,
         openCodeUsageScanner: OpenCodeCodexUsageScanner,
         piUsageCardID: String?,
-        now: @Sendable () -> Date
+        now: @Sendable () -> Date,
+        slowThreshold: Duration?
     ) async -> CodexLocalHistory {
+        let clock = ContinuousClock()
+        let startedAt = clock.now
         let pricing = await pricing()
         async let native = logUsageScanner.scan(now: now(), pricing: pricing)
         async let pi: LogUsageScan? = {
@@ -316,7 +320,15 @@ final class CodexProvider: ProviderRuntime {
                     unknownModelsByDay: scan.unknownModelsByDay
                 )
             }
-            AppLog.info(LogTag.plugin("codex"), "local history scan completed")
+            let elapsed = startedAt.duration(to: clock.now)
+            let elapsedMs = elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+            let threshold = slowThreshold ?? .seconds(10)
+            let message = "local history scan completed in \(elapsedMs)ms"
+            if elapsed >= threshold {
+                AppLog.warn(LogTag.plugin("codex"), message)
+            } else {
+                AppLog.info(LogTag.plugin("codex"), message)
+            }
         }
         return CodexLocalHistory(sourceNote: note, usageHistory: usageHistory)
     }
