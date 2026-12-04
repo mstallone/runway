@@ -50,6 +50,10 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     /// Optional for the same cached/synced-snapshot reason as `warningAction`: older snapshots
     /// decode as `nil` and read as `false`.
     var warningIsConnectPrompt: Bool?
+    /// Whether `warning` should replace empty bounded rows with a failure-style card notice.
+    /// Defaults to `true` (`nil` reads as `true`) so auth/fetch/rate-limit warnings keep replacing
+    /// empty rows; informational notices like pending local history set `false`.
+    var warningReplacesEmptyRows: Bool?
     /// True: login unusable. False: a successful refresh verified it. Nil: unverified, such as
     /// local-only history after a network failure, or a snapshot from an older app version.
     var loginRequired: Bool?
@@ -69,6 +73,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         warning: String? = nil,
         warningAction: WarningAction? = nil,
         warningIsConnectPrompt: Bool? = nil,
+        warningReplacesEmptyRows: Bool? = nil,
         loginRequired: Bool? = false
     ) {
         self.providerID = providerID
@@ -82,6 +87,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         self.warning = warning
         self.warningAction = warningAction
         self.warningIsConnectPrompt = warningIsConnectPrompt
+        self.warningReplacesEmptyRows = warningReplacesEmptyRows
         self.loginRequired = loginRequired
     }
 
@@ -103,6 +109,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         warning: String? = nil,
         warningAction: WarningAction? = nil,
         warningIsConnectPrompt: Bool? = nil,
+        warningReplacesEmptyRows: Bool? = nil,
         loginRequired: Bool? = false
     ) -> ProviderSnapshot {
         ProviderSnapshot(
@@ -117,6 +124,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
             warning: warning,
             warningAction: warningAction,
             warningIsConnectPrompt: warningIsConnectPrompt,
+            warningReplacesEmptyRows: warningReplacesEmptyRows,
             loginRequired: loginRequired
         )
     }

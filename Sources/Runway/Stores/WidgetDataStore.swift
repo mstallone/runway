@@ -893,12 +893,17 @@ final class WidgetDataStore {
     }
 
     /// Replace unavailable metrics with one compact notice. Partial successes can carry login or
-    /// fetch warnings while local spend still loads, so consider both hard errors and warnings.
+    /// fetch warnings while local spend still loads, so consider both hard errors and warnings
+    /// (unless there is no hard error and the snapshot opted out via `warningReplacesEmptyRows == false`).
     /// Only placed, applicable rows count; hidden metrics must not mask an empty card. Real values
     /// (including cached values) stay visible alongside the notice. An ordinary empty spend period
     /// alone does not warrant replacing rows when the rest of the card has data.
     func usageUnavailableMessage(for providerID: String, placedDescriptors: [WidgetDescriptor]) -> String? {
         guard let message = headerNotice(for: providerID) else { return nil }
+        if errorMessage(for: providerID) == nil,
+           snapshots[providerID]?.warningReplacesEmptyRows == false {
+            return nil
+        }
         let rows = placedDescriptors.filter { $0.providerID == providerID }.map { data(for: $0) }
         let hasEmptyBars = rows.contains { $0.isBounded && !$0.hasData }
         return hasEmptyBars || !rows.contains(where: \.hasData) ? message : nil

@@ -48,6 +48,10 @@ The dollars are estimated from token counts at API rates using the shared [model
 
 For supported GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 models, requests above 272k input tokens use OpenAI's long-context rates for the whole request: twice the model's input and cached-input rates and one and a half times its output rate. These Codex request rules apply the same way to native Codex logs and to zero-cost Codex OAuth usage imported from pi or OpenCode. Cached input uses the published cache-read discount when the pricing source provides one, otherwise the full input rate. Fast/priority estimates use each model's published Codex multiplier (for example 2.5× for GPT-5.5). Model names ending in `-fast` are normalized to their base rate before that multiplier is applied once.
 
+### Slow local history
+
+Live quota refreshes in the menu-bar app wait at most five seconds for local token-history processing. If a large rollout archive takes longer, live quota still publishes after at most five seconds while one background scan per Codex card continues without overlapping. Before the first scan finishes, the card shows a "Local token history is still updating." notice (which does not mark the login unavailable, block reset-credit reminders, or replace empty bars), retains any previously cached spend history, and avoids a premature "No usage data" badge. Once a scan has completed, a later slow scan serves the previous scan's spend without a notice while the background scan finishes for the next refresh. The one-shot `runway` CLI waits for the local scan in full before exiting.
+
 ## Troubleshooting
 
 - **"Not logged in"**: run `codex` and sign in, then refresh.
@@ -56,6 +60,7 @@ For supported GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 models, requests above 272k i
 - **"Keychain access to the Codex login was declined"**: a manual read was denied. Refresh and choose **Always Allow** when macOS asks.
 - **API-key-only setups** cannot read subscription usage. Sign in with your ChatGPT account instead.
 - **Spend tiles show "No data"**: Runway found no qualifying Codex usage in Codex, pi, or OpenCode logs from the last 30 days. If your Codex home is custom, set `CODEX_HOME` so both the Codex CLI and Runway look in the same place.
+- **"Local token history is still updating."**: the initial local rollout scan exceeded the five-second wait budget before any scan had completed this session. Live quota is already up to date, and one scan continues in the background; the next refresh (or clicking the header warning triangle) collects its result. Once a scan completes, subsequent slow refreshes show the previous scan's spend with no notice until the newer scan finishes.
 - **OpenCode usage is missing**: OpenCode must currently be logged into `openai` with ChatGPT. Runway checks `auth.json` for OpenCode 1, and that channel's local database once OpenCode 2 has opened it. An OpenAI API key is excluded from Codex subscription totals. Logging out in OpenCode 2 stops attribution for that channel even though the older `auth.json` entry stays on disk.
 - **A custom home doesn't become a separate card**: confirm it has a ChatGPT OAuth login and an `auth.json`, `config.toml`, or sessions directory that lets discovery recognize the home. API-key-only, tokenless, and nameless file credentials are skipped. For a keyring-only home, choose **Refresh All**, approve its `Codex Auth` item if macOS asks, then relaunch Runway so the bound account can become a card.
 

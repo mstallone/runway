@@ -13,7 +13,8 @@ enum ProviderCatalog {
         claudeDefaultDisplayName: String? = nil,
         defaultClaudeExtraLogRoots: [URL] = [],
         codexCards: [CodexAccountCard] = [],
-        codexIdentityCache: CodexHomeIdentityCache? = nil
+        codexIdentityCache: CodexHomeIdentityCache? = nil,
+        codexLocalHistoryWait: Duration? = .seconds(5)
     ) -> [ProviderRuntime] {
         // Default provider order (see AGENTS.md "## Providers"): the three established providers first,
         // then every other provider alphabetically by display name. Account cards slot in right after
@@ -38,13 +39,15 @@ enum ProviderCatalog {
         }
         if codexCards.isEmpty {
             runtimes.append(CodexProvider(
+                localHistoryWait: codexLocalHistoryWait,
                 authStore: CodexAuthStore(identityCache: codexIdentityCache)
             ))
         }
         for card in codexCards {
             runtimes.append(codexAccountRuntime(
                 card: card,
-                identityCache: codexIdentityCache
+                identityCache: codexIdentityCache,
+                localHistoryWait: codexLocalHistoryWait
             ))
         }
         runtimes += [
@@ -83,9 +86,11 @@ enum ProviderCatalog {
     /// A Codex account runtime pinned to one credential home and every same-account log root.
     private static func codexAccountRuntime(
         card: CodexAccountCard,
-        identityCache: CodexHomeIdentityCache?
+        identityCache: CodexHomeIdentityCache?,
+        localHistoryWait: Duration?
     ) -> CodexProvider {
         CodexProvider(
+            localHistoryWait: localHistoryWait,
             provider: CodexProvider.makeProvider(id: card.id, displayName: card.displayName),
             authStore: CodexAuthStore(
                 scope: .home(path: card.credentialHomePath),

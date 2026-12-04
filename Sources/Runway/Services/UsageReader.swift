@@ -68,7 +68,10 @@ public struct UsageReader {
             claudeDefaultDisplayName: accountAssembly.claudeDefaultDisplayName,
             defaultClaudeExtraLogRoots: accountAssembly.defaultClaudeExtraLogRoots,
             codexCards: accountAssembly.codexCards,
-            codexIdentityCache: accountAssembly.codexIdentityCache
+            codexIdentityCache: accountAssembly.codexIdentityCache,
+            // One-shot CLI exits as soon as `read` returns, so wait for Codex history in full
+            // instead of leaving a background scan to be aborted on exit.
+            codexLocalHistoryWait: nil
         )
         let registry = WidgetRegistry.from(providers)
         let knownIDs = Set(registry.providers.map(\.id))
