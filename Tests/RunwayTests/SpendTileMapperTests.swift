@@ -332,6 +332,43 @@ final class SpendTileMapperTests: XCTestCase {
         XCTAssertEqual(opus.variants?.map(\.totalTokens), [400, 300])
     }
 
+    func testCodexAutoReviewZeroCostRowStaysNamedOutsideOtherAndNamedModelCap() throws {
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendTokenUsage(
+            DailyUsageSeries(daily: [
+                DailyUsageEntry(date: "2026-10-06", totalTokens: 1_600, costUSD: 160)
+            ]),
+            to: &lines,
+            now: day(2026, 10, 6),
+            estimated: true,
+            modelUsage: ModelUsageSeries(daily: [
+                DailyModelUsageEntry(date: "2026-10-06", models: [
+                    ModelUsageEntry(model: "gpt-5.4", totalTokens: 300, costUSD: 45),
+                    ModelUsageEntry(model: "gpt-5.5", totalTokens: 300, costUSD: 35),
+                    ModelUsageEntry(model: "gpt-5.6-sol", totalTokens: 300, costUSD: 30),
+                    ModelUsageEntry(model: "gpt-5.6-luna", totalTokens: 200, costUSD: 25),
+                    ModelUsageEntry(model: "gpt-5.3", totalTokens: 200, costUSD: 15),
+                    ModelUsageEntry(model: "gpt-5.2", totalTokens: 100, costUSD: 10),
+                    ModelUsageEntry(model: CodexUsagePricing.autoReviewModel, totalTokens: 200, costUSD: 0)
+                ])
+            ]),
+            modelSourceNote: "From test logs"
+        )
+
+        let breakdown = try XCTUnwrap(modelBreakdown(lines, "Today"))
+        XCTAssertEqual(
+            breakdown.models.map(\.model),
+            ["gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.3", CodexUsagePricing.autoReviewModel, "Other"],
+            "free codex-auto-review stays named without folding into Other or consuming a paid-model slot"
+        )
+        let autoReview = try XCTUnwrap(breakdown.models.first { $0.model == CodexUsagePricing.autoReviewModel })
+        XCTAssertEqual(autoReview.totalTokens, 200)
+        XCTAssertEqual(autoReview.costUSD, 0)
+        let other = try XCTUnwrap(breakdown.models.first { $0.model == "Other" })
+        XCTAssertEqual(other.totalTokens, 100)
+        XCTAssertEqual(other.costUSD, 10)
+    }
+
     // MARK: - Helpers
 
     private func series(_ days: [(String, Int)]) -> DailyUsageSeries {
