@@ -85,20 +85,18 @@ final class GrokProvider: ProviderRuntime {
                 let refreshed: String
                 do {
                     refreshed = try await refreshAccessToken(state: &state)
-                } catch let authError as GrokAuthError where authError == .expired {
-                    if authStore.isExpired(entry: state.entry, token: state.token) {
-                        sawExpiredCandidate = true
-                        continue
-                    }
-                    return try await probe(state: &state, accessToken: state.token)
                 } catch {
-                    if authStore.isExpired(entry: state.entry, token: state.token) {
-                        lastTransientRefreshError = error
-                        continue
+                    // Proactive renewal failed while the current access token is still valid:
+                    // keep using it for this pass and retry renewal on the next refresh.
+                    guard authStore.isExpired(entry: state.entry, token: state.token) else {
+                        return try await probe(state: &state, accessToken: state.token)
                     }
-                    // Proactive renewal failed transiently while the current access token is still
-                    // valid: keep using it for this pass and retry renewal on the next refresh.
-                    return try await probe(state: &state, accessToken: state.token)
+                    if error as? GrokAuthError == .expired {
+                        sawExpiredCandidate = true
+                    } else {
+                        lastTransientRefreshError = error
+                    }
+                    continue
                 }
                 return try await probe(state: &state, accessToken: refreshed)
             }
