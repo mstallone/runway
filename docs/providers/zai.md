@@ -9,6 +9,7 @@ Tracks [Z.ai](https://z.ai) (Zhipu AI) GLM Coding Plan usage quotas.
 | Session | 5-hour rolling window token usage (percentage) |
 | Weekly | 7-day rolling window token usage (percentage) |
 | Web Searches | Monthly web-search, web-reader, and Zread calls (used / limit) |
+| Rate Limit Resets | Banked Session and Weekly usage-limit resets, shown as a count (`2 available`) with a colored dot for the soonest expiry. Hover the value for a timeline of each reset's expiry (read-only) |
 
 When Z.ai reports your plan name, Runway shows it in the provider's header.
 
@@ -36,10 +37,11 @@ export ZAI_API_KEY="YOUR_API_KEY"
 
 ## Under the hood
 
-Two undocumented internal endpoints Z.ai's own subscription UI uses:
+Three undocumented internal endpoints Z.ai's own subscription UI uses:
 
 - `GET https://api.z.ai/api/biz/subscription/list`: plan name (best-effort; a failure here does not blank the meters).
 - `GET https://api.z.ai/api/monitor/usage/quota/limit`: the quota meters.
+- `GET https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL`: banked Session (`fiveHourResets`) and Weekly (`weekResets`) resets (best-effort, read-only; Runway never spends a Z.ai reset). Expiry timestamps are parsed in UTC+8 and sorted earliest first. If this call fails or returns an unreadable body, the row is omitted rather than shown as `0 available`. A successful empty list reads `0 available`. The row starts enabled on demand (behind the caret) and unpinned. Enable **Reset Expiry Reminders** in [Notifications settings](../settings.md#reset-expiry-reminders) for reminders before a reset expires, and use the reset on z.ai before it expires.
 
 The quota response carries a `limits` array. Each `CREDIT_LIMIT` entry (called `TOKENS_LIMIT` in older responses) is a percentage quota window. Its window length decides which meter it feeds (sub-daily → Session, multi-day → Weekly). A `TIME_LIMIT` entry is the monthly web-search count. Reset times come back as epoch milliseconds. Missing required usage values are reported as an invalid response instead of shown as zero.
 

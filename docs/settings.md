@@ -52,7 +52,7 @@ Runway can send a macOS notification when a metric runs low, its pace gets worse
 | Cutting It Close | On / Off | Alerts when a metric is projected to finish the period close to its limit. |
 | Will Run Out | On / Off | Alerts when a metric is projected to run out before it resets. |
 | Use It or Lose It | On / Off | Alerts when a weekly or monthly limit has over 50% left within 24 hours of reset. Skips session/daily windows and dollar spending caps. |
-| Reset Expiry Reminders | On / Off | Reminds you before unused Claude, Codex, and Grok resets expire: 48 hours, 24 hours, 2 hours, 1 hour, and 15 minutes. |
+| Reset Expiry Reminders | On / Off | Reminds you before unused Claude, Codex, Grok, and Z.ai resets expire: 48 hours, 24 hours, 2 hours, 1 hour, and 15 minutes. |
 
 Pace alerts fire on a new crossing or when pace worsens, then stay quiet while that condition is unchanged. A quota already in a bad state (or already inside the last 24 hours with over 50% left) when Runway launches sets the baseline without alerting. If it recovers and later worsens again, the alert fires again. A new reset period also clears the reset-based history. **Almost Out** uses only the remaining share, so it also works for limits without a reset window. **Cutting It Close** and **Will Run Out** need a reset window. **Use It or Lose It** fires at most once per reset window for non-dollar limits longer than a day. Metrics whose data cannot be read never alert. Turn all five settings off to silence everything. Several alerts at once stack into one grouped banner.
 

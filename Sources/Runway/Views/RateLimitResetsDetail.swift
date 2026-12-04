@@ -12,7 +12,7 @@ import SwiftUI
 /// When a `claim` closure is supplied (the Codex resets row), each node also becomes claimable: hovering
 /// a node reveals a "Use" affordance, clicking it expands that node in place into an inline confirm, and
 /// confirming runs the claim and shows the outcome. `claim` is `nil` for any non-claimable row (Claude,
-/// Grok, previews, share-card renders), which renders exactly the read-only timeline. Each credit's claim
+/// Grok, Z.ai, previews, share-card renders), which renders exactly the read-only timeline. Each credit's claim
 /// carries an idempotency key (a UUID minted the first time that credit enters confirm and reused for
 /// any retry), so a retried claim can never double-spend — the server answers `already_redeemed`,
 /// which counts as success.

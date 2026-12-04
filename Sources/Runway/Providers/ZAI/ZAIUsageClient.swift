@@ -3,6 +3,7 @@ import Foundation
 struct ZAIUsageClient: Sendable {
     static let subscriptionURL = URL(string: "https://api.z.ai/api/biz/subscription/list")!
     static let quotaURL = URL(string: "https://api.z.ai/api/monitor/usage/quota/limit")!
+    static let resetListURL = URL(string: "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL")!
 
     var http: any HTTPClient
 
@@ -19,6 +20,11 @@ struct ZAIUsageClient: Sendable {
     /// Session token usage and web-search quotas. Required for a usable snapshot.
     func fetchQuota(apiKey: String) async throws -> HTTPResponse {
         try await get(Self.quotaURL, apiKey: apiKey)
+    }
+
+    /// Banked Session and Weekly usage-limit resets (read-only list; never calls `/use`).
+    func fetchResets(apiKey: String) async throws -> HTTPResponse {
+        try await get(Self.resetListURL, apiKey: apiKey)
     }
 
     private func get(_ url: URL, apiKey: String) async throws -> HTTPResponse {
