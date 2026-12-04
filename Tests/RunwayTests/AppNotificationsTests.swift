@@ -142,6 +142,17 @@ final class AppNotificationsTests: XCTestCase {
         XCTAssertTrue(client.requests.first?.content.body.contains("in 3 hours") == true)
     }
 
+    func testSystemNotificationsSettingsURLDeepLinksToBundleIdentifier() {
+        XCTAssertEqual(
+            AppNotifications.systemNotificationsSettingsURL(bundleIdentifier: "com.mattstallone.runway")?.absoluteString,
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.mattstallone.runway"
+        )
+        XCTAssertEqual(
+            AppNotifications.systemNotificationsSettingsURL(bundleIdentifier: nil)?.absoluteString,
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        )
+    }
+
     /// A tiny reference box so the `@Sendable` provider closure can record whether it ran.
     private final class CenterProbe: @unchecked Sendable {
         var touched = false
