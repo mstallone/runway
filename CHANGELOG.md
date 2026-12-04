@@ -1,5 +1,90 @@
 # Changelog
 
+## v0.8.18
+
+### New Features
+- Bound Codex live quota wait on slow local history scans ([#205](https://github.com/mstallone/runway/pull/205)) by @mstallone
+- Show banked Z.ai Session and Weekly resets read-only in Rate Limit Resets ([#204](https://github.com/mstallone/runway/pull/204)) by @mstallone
+- Add Use It or Lose It notification ([#203](https://github.com/mstallone/runway/pull/203)) by @mstallone
+- Aggregate workspace spend for OpenRouter Management keys and add Key Limit reset windows ([#202](https://github.com/mstallone/runway/pull/202)) by @mstallone
+- Drop OpenRouter lifetime Credits progress bar and pin Balance ([#201](https://github.com/mstallone/runway/pull/201)) by @mstallone
+- Support unified Cursor accounts (Credits and Additional usage) ([#194](https://github.com/mstallone/runway/pull/194)) by @mstallone
+- Show Claude Extra Usage in the account's billing currency ([#193](https://github.com/mstallone/runway/pull/193)) by @mstallone
+- Add Report an Issue to the Options menu ([#175](https://github.com/mstallone/runway/pull/175)) by @mstallone
+- Add Fireworks monthly spend ([#172](https://github.com/mstallone/runway/pull/172)) by @codiak
+- Redesign Total Spend: Grouped Providers, Three Styles, Outlined Joined-Tab Surface ([#169](https://github.com/mstallone/runway/pull/169)) by @mstallone
+
+### Bug Fixes
+- Hide Claude Extra Usage row when extra_usage is disabled ([#200](https://github.com/mstallone/runway/pull/200)) by @mstallone
+- Classify transient Grok token refresh errors instead of marking session expired ([#198](https://github.com/mstallone/runway/pull/198)) by @mstallone
+- Deep-link System Settings directly to Runway's Notifications page ([#197](https://github.com/mstallone/runway/pull/197)) by @mstallone
+- Title Cursor team-pool Extra Usage row Team Spend ([#191](https://github.com/mstallone/runway/pull/191)) by @mstallone
+- Show Cursor Enterprise/Team badge and Extra Usage from usage-summary ([#190](https://github.com/mstallone/runway/pull/190)) by @mstallone
+- Read Cursor Extra Usage spend from the same budget as its limit ([#185](https://github.com/mstallone/runway/pull/185)) by @mstallone
+- Title Claude Enterprise Extra Usage row Spend ([#192](https://github.com/mstallone/runway/pull/192)) by @mstallone
+- Check Claude reset grants hourly instead of on every refresh ([#189](https://github.com/mstallone/runway/pull/189)) by @mstallone
+- Show enabled Claude Extra Usage at $0 when no monthly limit is set ([#183](https://github.com/mstallone/runway/pull/183)) by @mstallone
+- Cap Retry-After waits at one hour ([#179](https://github.com/mstallone/runway/pull/179)) by @mstallone
+- Show Claude Max and Ultra plan names ([#178](https://github.com/mstallone/runway/pull/178)) by @mstallone
+- Reject provider numbers too large for Int ([#187](https://github.com/mstallone/runway/pull/187)) by @mstallone
+- Make Codex auto-review free from October 6, 2026 ([#188](https://github.com/mstallone/runway/pull/188)) by @mstallone
+- Match ⌘Z and ⌘, popover shortcuts on the typed character ([#186](https://github.com/mstallone/runway/pull/186)) by @mstallone
+- Start a new alert window only once the old reset time has passed ([#184](https://github.com/mstallone/runway/pull/184)) by @mstallone
+- Show Grok pay-as-you-go cap in dollars ([#182](https://github.com/mstallone/runway/pull/182)) by @mstallone
+- Treat Z.ai 401 inside HTTP 200 response as a rejected key ([#181](https://github.com/mstallone/runway/pull/181)) by @mstallone
+- Treat GitHub 403 rate limits on Copilot usage as transient failures ([#180](https://github.com/mstallone/runway/pull/180)) by @mstallone
+- Stop caching provider HTTP responses to disk ([#177](https://github.com/mstallone/runway/pull/177)) by @mstallone
+- Accept -n shorthand for Gemini none effort variant in pricing supplement ([#176](https://github.com/mstallone/runway/pull/176)) by @mstallone
+- Point Codex Dashboard link at chatgpt.com/settings/usage ([#174](https://github.com/mstallone/runway/pull/174)) by @mstallone
+- Fetch Antigravity usage exclusively via `agy -p "/usage"` ([#173](https://github.com/mstallone/runway/pull/173)) by @mstallone
+
+### Chores
+- Refresh bundled LiteLLM and models.dev pricing snapshots by @mstallone
+- Embed CHANGELOG release notes in Sparkle appcast ([#199](https://github.com/mstallone/runway/pull/199)) by @mstallone
+- Set 20-minute timeout on CI workflow jobs ([#196](https://github.com/mstallone/runway/pull/196)) by @mstallone
+- Bump Sparkle from 2.9.6 to 2.10.1 ([#195](https://github.com/mstallone/runway/pull/195)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.8.17...v0.8.18](https://github.com/mstallone/runway/compare/v0.8.17...v0.8.18)
+
+- [ac083a9](https://github.com/mstallone/runway/commit/ac083a981d77b0552f7c80104cffb447adcb78b8) feat(codex): bound live quota wait on slow local history scans (#205) by @mstallone
+- [9c048d8](https://github.com/mstallone/runway/commit/9c048d8a927c15ad4d194a5cf368e04bd351e103) feat(zai): show banked Session and Weekly resets read-only in Rate Limit Resets (#204) by @mstallone
+- [0c43c70](https://github.com/mstallone/runway/commit/0c43c704b4793fe1daef4d08512a159b9b16f99e) feat(notifications): add Use It or Lose It notification (#203) by @mstallone
+- [a32c2a0](https://github.com/mstallone/runway/commit/a32c2a085bf95ac8207a452f7333628138377619) feat(openrouter): aggregate workspace spend for Management keys and add Key Limit reset windows (#202) by @mstallone
+- [eede4b6](https://github.com/mstallone/runway/commit/eede4b6d65c1cc6f5196c61e8af336e152ff3f97) feat(openrouter): drop lifetime Credits progress bar and pin Balance (#201) by @mstallone
+- [b83c196](https://github.com/mstallone/runway/commit/b83c19659e8952cbb7762a5933436a86eff91cfc) fix(claude): hide Extra Usage row when extra_usage is disabled (#200) by @mstallone
+- [12b18fc](https://github.com/mstallone/runway/commit/12b18fc688f2d7fd31c9268e17aab20daae9d85d) ci: embed CHANGELOG release notes in Sparkle appcast (#199) by @mstallone
+- [992a02e](https://github.com/mstallone/runway/commit/992a02e3925643058b3c08aa6447c247803f74f6) fix(grok): classify transient token refresh errors instead of marking session expired (#198) by @mstallone
+- [d14314b](https://github.com/mstallone/runway/commit/d14314b76a87e447311dee0b54c98374345e534c) fix: deep-link System Settings directly to Runway's Notifications page (#197) by @mstallone
+- [3498b4d](https://github.com/mstallone/runway/commit/3498b4d762fd65014ca013f8fbe89776cb3bf7cd) ci: set 20-minute timeout on CI workflow jobs (#196) by @mstallone
+- [833f5bc](https://github.com/mstallone/runway/commit/833f5bcab23b8821d45da0415c7c9370d35a8ea1) Bump Sparkle from 2.9.6 to 2.10.1 (#195) by @mstallone
+- [fc41cc1](https://github.com/mstallone/runway/commit/fc41cc1e069d826617d15809417650ce3b6aaad0) Support unified Cursor accounts (Credits and Additional usage) (#194) by @mstallone
+- [5822859](https://github.com/mstallone/runway/commit/5822859f30391531af006ff1f9b9e1558388083d) Title Cursor team-pool Extra Usage row Team Spend (#191) by @mstallone
+- [d74287a](https://github.com/mstallone/runway/commit/d74287ac9078e8a389158c419a1b7c39aeb3863c) Show Cursor Enterprise/Team badge and Extra Usage from usage-summary (#190) by @mstallone
+- [5bdfea3](https://github.com/mstallone/runway/commit/5bdfea39dc3cb476cde374f5d5b4759395bba576) Read Cursor Extra Usage spend from the same budget as its limit (#185) by @mstallone
+- [9a3545e](https://github.com/mstallone/runway/commit/9a3545e0bac4366d6c1a879aefaeb0e1d80819ca) Show Claude Extra Usage in the account's billing currency (#193) by @mstallone
+- [11f374f](https://github.com/mstallone/runway/commit/11f374f0f0fdba5035a7532882e940986f535af6) Title Claude Enterprise Extra Usage row Spend (#192) by @mstallone
+- [045c710](https://github.com/mstallone/runway/commit/045c710578db54326a0303b63ab0aeca1e38c3fb) Check Claude reset grants hourly instead of on every refresh (#189) by @mstallone
+- [7c6ec5b](https://github.com/mstallone/runway/commit/7c6ec5b335d5861b7ad51df1289319951126d213) Show enabled Claude Extra Usage at $0 when no monthly limit is set (#183) by @mstallone
+- [3523a77](https://github.com/mstallone/runway/commit/3523a778597032d21564a69dc1b062795fa94928) Cap Retry-After waits at one hour (#179) by @mstallone
+- [0678935](https://github.com/mstallone/runway/commit/0678935af0aafff28c6ba3dd6d1046b1c022f303) Show Claude Max and Ultra plan names (#178) by @mstallone
+- [cb9e89e](https://github.com/mstallone/runway/commit/cb9e89ee9950521ba2c73df14a66c937a6e40b0d) Reject provider numbers too large for Int (#187) by @mstallone
+- [130e843](https://github.com/mstallone/runway/commit/130e8434dce310593ceb5210adcd00860523faf9) Make Codex auto-review free from October 6, 2026 (#188) by @mstallone
+- [d64efa2](https://github.com/mstallone/runway/commit/d64efa22b51c4b8c2de8c0d678d96b69462a4858) Match ⌘Z and ⌘, popover shortcuts on the typed character (#186) by @mstallone
+- [01c9107](https://github.com/mstallone/runway/commit/01c9107d65fb7b8dd9a3cb78e718f1a78f45bb0c) Start a new alert window only once the old reset time has passed (#184) by @mstallone
+- [2b8a35a](https://github.com/mstallone/runway/commit/2b8a35a8df9b6551d1c1f9881a039f0f98a683e2) Show Grok pay-as-you-go cap in dollars (#182) by @mstallone
+- [2a4ede8](https://github.com/mstallone/runway/commit/2a4ede8607c1db1611350dbaa9a757a803b28b24) Treat Z.ai 401 inside HTTP 200 response as a rejected key (#181) by @mstallone
+- [6b9f7cf](https://github.com/mstallone/runway/commit/6b9f7cf63875a96ff63294b583ae032f2686c3ad) Treat GitHub 403 rate limits on Copilot usage as transient failures (#180) by @mstallone
+- [f61f494](https://github.com/mstallone/runway/commit/f61f4948af3cca662f1853610bb3884a9feb96f6) Stop caching provider HTTP responses to disk (#177) by @mstallone
+- [20b0e73](https://github.com/mstallone/runway/commit/20b0e73ac7fec8736ce38d7dc823449fa3798b9d) Accept -n shorthand for Gemini none effort variant in pricing supplement (#176) by @mstallone
+- [d7e10cb](https://github.com/mstallone/runway/commit/d7e10cbde7524496dfc703f67cbc38868427bcf2) Add Report an Issue to the Options menu (#175) by @mstallone
+- [e622474](https://github.com/mstallone/runway/commit/e62247491b35a200075e75402289c8200d985df7) Point Codex Dashboard link at chatgpt.com/settings/usage (#174) by @mstallone
+- [2757a82](https://github.com/mstallone/runway/commit/2757a822074b6467b0201c9adba37f3528348423) Fetch Antigravity usage exclusively via `agy -p "/usage"` (#173) by @mstallone
+- [ab898c8](https://github.com/mstallone/runway/commit/ab898c805d82a63a549343c91c34e20550d37053) Add Fireworks monthly spend (#172) by @codiak
+- [d017e2f](https://github.com/mstallone/runway/commit/d017e2fec25e05319e51296bbecce27ee5c8e1ef) Redesign Total Spend: Grouped Providers, Three Styles, Outlined Joined-Tab Surface (#169) by @mstallone
+
 ## v0.8.17
 
 ### New Features

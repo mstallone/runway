@@ -47,7 +47,7 @@ final class PricingNewModelFamilyTests: XCTestCase {
         let sonnet = try XCTUnwrap(pricing.resolve(model: "claude-sonnet-5-5"))
         XCTAssertEqual(sonnet.inputPerMillion, 2.0)
         XCTAssertEqual(sonnet.cacheWritePerMillion, 2.5)
-        XCTAssertEqual(sonnet.cacheReadPerMillion, 0.2, accuracy: 0.000_001)
+        XCTAssertEqual(sonnet.cacheReadPerMillion, 0.1, accuracy: 0.000_001)
         XCTAssertEqual(sonnet.outputPerMillion, 10.0)
         for slug in ["claude-sonnet-5.5", "claude-sonnet-5-5-thinking-high", "claude-sonnet-5-5[1m]"] {
             XCTAssertEqual(pricing.resolve(model: slug), sonnet, slug)
