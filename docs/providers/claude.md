@@ -10,7 +10,7 @@ Tracks your Claude subscription limits using the login you already have from Cla
 | Weekly | 7-day window usage |
 | Sonnet | Separate weekly Sonnet limit (plan-dependent) |
 | Fable | Separate weekly Fable limit (model-scoped window from the `limits` array) |
-| Extra Usage | Extra-usage credits spent against your monthly cap. On Enterprise plans, this row is titled **Spend** because it represents the organization's entire monthly bill |
+| Extra Usage | Extra-usage credits spent against your monthly cap, displayed in your account's billing currency. On Enterprise plans, this row is titled **Spend** because it represents the organization's entire monthly bill |
 | Rate Limit Resets | One-off usage-limit resets Anthropic grants (for example, a reset for Pro and Max when a model launches), shown as a count (`1 available`) with a colored dot for the soonest deadline. Hover the value for a timeline of each reset's deadline |
 | Today / Yesterday / Last 30 Days | Local spend, as cost, tokens, or both (see below) |
 

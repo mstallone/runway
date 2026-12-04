@@ -64,6 +64,7 @@ final class ClaudeExtraUsageCurrencyTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testRespectsZeroDecimalPlacesForZeroDecimalCurrencies() throws {
         let response = HTTPResponse(
             statusCode: 200,
@@ -78,5 +79,27 @@ final class ClaudeExtraUsageCurrencyTests: XCTestCase {
         XCTAssertEqual(used, 1500)
         XCTAssertEqual(limit, 5000)
         XCTAssertEqual(format, .currency(code: "JPY"))
+
+        let claude = ClaudeProvider()
+        let extraDescriptor = try XCTUnwrap(claude.widgetDescriptors.first { $0.id == "claude.extra" })
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "ClaudeCurrencyJPY.\(UUID().uuidString)"))
+        let store = WidgetDataStore(registry: .from([claude]), providers: [claude], defaults: defaults)
+        store.snapshots["claude"] = ProviderSnapshot.make(
+            provider: claude.provider, plan: mapped.plan, lines: mapped.lines, refreshedAt: Date()
+        )
+        let data = store.data(for: extraDescriptor)
+        XCTAssertEqual(data.valueText, "¥3,500")
+        XCTAssertEqual(data.boundedSubtitle, "¥5,000 limit")
+
+        let unboundedResponse = HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data(#"{"extra_usage":{"is_enabled":true,"used_credits":500,"currency":"JPY","decimal_places":0}}"#.utf8)
+        )
+        let unbounded = try ClaudeUsageMapper.mapUsageResponse(unboundedResponse, credentials: ClaudeOAuth(subscriptionType: "max"))
+        store.snapshots["claude"] = ProviderSnapshot.make(
+            provider: claude.provider, plan: unbounded.plan, lines: unbounded.lines, refreshedAt: Date()
+        )
+        XCTAssertEqual(store.data(for: extraDescriptor).unboundedDetail, "¥500 spent")
     }
 }

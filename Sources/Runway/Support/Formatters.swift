@@ -27,8 +27,9 @@ enum Formatters {
                 f.numberStyle = .currency
                 f.currencyCode = code
                 f.locale = Locale(identifier: "en_US")
-                f.maximumFractionDigits = fractionDigits
-                f.minimumFractionDigits = fractionDigits
+                let digits = min(fractionDigits, f.maximumFractionDigits)
+                f.maximumFractionDigits = digits
+                f.minimumFractionDigits = digits
                 cache[key] = f
                 formatter = f
             }
