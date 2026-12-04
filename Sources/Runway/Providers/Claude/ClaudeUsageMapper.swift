@@ -16,6 +16,9 @@ struct ClaudeMappedUsage: Equatable, Sendable {
     /// and account. `nil` on a result with no carried limits.
     var limitsFetchedAt: Date? = nil
     var limitsIdentityKey: String? = nil
+    /// True when the live usage payload explicitly reported `extra_usage.is_enabled == false`,
+    /// so `ClaudeProvider` can mark `<providerID>.extra` inapplicable instead of rendering "No data".
+    var extraUsageDisabled: Bool = false
 }
 
 enum ClaudeUsageMapper {
@@ -40,10 +43,12 @@ enum ClaudeUsageMapper {
         appendScopedWeeklyLimit(body["limits"], modelName: "Fable", label: "Fable", to: &lines)
         appendExtraUsage(body["extra_usage"], to: &lines)
         appendResetGrants(body["cedar_ember"], now: now, to: &lines)
+        let extraUsageDisabled = (body["extra_usage"] as? [String: Any])?["is_enabled"] as? Bool == false
 
         return ClaudeMappedUsage(
             plan: formatPlan(subscriptionType: credentials.subscriptionType, rateLimitTier: credentials.rateLimitTier),
-            lines: lines
+            lines: lines,
+            extraUsageDisabled: extraUsageDisabled
         )
     }
 

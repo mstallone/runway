@@ -103,7 +103,9 @@ struct ClaudeLiveUsageCache {
         let serving = lastGood != nil ? "last-good usage" : fallback != nil ? "launch-cached limits" : "badge"
         AppLog.info(LogTag.plugin("claude"), "rate-limited (\(cooldownActive ? "cooldown active, " : "")serving \(serving))")
         guard var mapped = fallback else {
-            return ClaudeUsageMapper.rateLimitedUsage(credentials: credentials, retryAfterSeconds: retryAfterSeconds)
+            var badge = ClaudeUsageMapper.rateLimitedUsage(credentials: credentials, retryAfterSeconds: retryAfterSeconds)
+            badge.extraUsageDisabled = launchExtraUsageDisabled(for: state)
+            return badge
         }
         // The cached mapping's plan is from fetch time; the tier can change during a long cooldown,
         // so re-derive it from the credentials the caller just loaded.
@@ -131,12 +133,15 @@ struct ClaudeLiveUsageCache {
     ///   candidate), and the state file read with these credentials must still name that account.
     ///
     /// Only live-limit windows whose reset is still ahead are reused, so nothing outlives its own
-    /// window: a row with no reset time (Extra Usage, a Session that has not started) is never
+    /// window: a row with no reset time (Extra Usage values, a Session that has not started) is never
     /// carried, and a window whose reset has passed is dropped rather than shown with its pre-reset
-    /// value. Rate Limit Resets follows the same rule per reset: only resets whose deadline is still
-    /// ahead are carried, and the row goes when none is left. Spend tiles are recomputed by the
-    /// provider and an old notice is not replayed. The result keeps the cached snapshot's own time,
-    /// never the time of the 429.
+    /// value. When the saved snapshot recorded Extra Usage as turned off via `applicableMetricIDs`,
+    /// that off state IS carried so the row stays hidden until a live fetch confirms otherwise (this
+    /// relies on `<providerID>.extra` being the only metric ID `ClaudeProvider` ever omits from
+    /// `applicableMetricIDs`). Rate Limit Resets follows the same rule per reset: only resets whose
+    /// deadline is still ahead are carried, and the row goes when none is left. Spend tiles are
+    /// recomputed by the provider and an old notice is not replayed. The result keeps the cached
+    /// snapshot's own time, never the time of the 429.
     func launchCachedUsage(for state: ClaudeCredentialState, now: Date) -> ClaudeMappedUsage? {
         guard let launchSnapshot,
               state.stateFileIdentityKey == launchSnapshot.identityKey
@@ -162,8 +167,17 @@ struct ClaudeLiveUsageCache {
             plan: launchSnapshot.snapshot.plan,
             lines: lines,
             limitsFetchedAt: launchSnapshot.snapshot.refreshedAt,
-            limitsIdentityKey: launchSnapshot.identityKey
+            limitsIdentityKey: launchSnapshot.identityKey,
+            extraUsageDisabled: launchExtraUsageDisabled(for: state)
         )
+    }
+
+    private func launchExtraUsageDisabled(for state: ClaudeCredentialState) -> Bool {
+        guard let launchSnapshot,
+              state.stateFileIdentityKey == launchSnapshot.identityKey,
+              let applicable = launchSnapshot.snapshot.applicableMetricIDs
+        else { return false }
+        return !applicable.contains("\(launchSnapshot.snapshot.providerID).extra")
     }
 
     private static func fingerprint(_ credentials: ClaudeOAuth) -> Data {

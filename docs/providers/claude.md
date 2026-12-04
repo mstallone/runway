@@ -10,7 +10,7 @@ Tracks your Claude subscription limits using the login you already have from Cla
 | Weekly | 7-day window usage |
 | Sonnet | Separate weekly Sonnet limit (plan-dependent) |
 | Fable | Separate weekly Fable limit (model-scoped window from the `limits` array) |
-| Extra Usage | Extra-usage credits spent against your monthly cap, displayed in your account's billing currency. On Enterprise plans, this row is titled **Spend** because it represents the organization's entire monthly bill |
+| Extra Usage | Extra-usage credits spent against your monthly cap, displayed in your account's billing currency. Hidden when Extra Usage is turned off on the account. On Enterprise plans, this row is titled **Spend** because it represents the organization's entire monthly bill |
 | Rate Limit Resets | One-off usage-limit resets Anthropic grants (for example, a reset for Pro and Max when a model launches), shown as a count (`1 available`) with a colored dot for the soonest deadline. Hover the value for a timeline of each reset's deadline |
 | Today / Yesterday / Last 30 Days | Local spend, as cost, tokens, or both (see below) |
 
@@ -107,7 +107,7 @@ The values Runway keeps during a rate limit live in memory, so a relaunch starts
 
 Runway does not ask Anthropic which account a token belongs to, so these checks use only files already on your Mac. They show that the state file has not changed since the snapshot was saved, not that the token belongs to that account. A Claude Desktop login, a login tried after another one was rejected, a `CLAUDE_CONFIG_DIR` home borrowing the default home's Keychain item, a card whose account could not be read at launch, and a snapshot with no account mark all get the plain rate-limit status with no limits. If the state file names a different account, the saved limits are dropped until the next launch.
 
-Only limit windows with a reset time still in the future are kept (Session, Weekly, Sonnet, Fable). Extra Usage and a Session that has not started have no reset time, so they are not kept and read "No data" until a fetch succeeds. A kept window disappears once its reset time passes.
+Only limit windows with a reset time still in the future are kept (Session, Weekly, Sonnet, Fable). Extra Usage and a Session that has not started have no reset time, so they are not kept and read "No data" until a fetch succeeds. If the saved snapshot recorded Extra Usage as turned off, the row stays hidden instead. A kept window disappears once its reset time passes.
 
 Rate Limit Resets follows the same rule for each reset. Resets whose deadline is still ahead are kept, and each drops out when its deadline passes. A reset with no deadline is not kept, so the row can show fewer resets than you have until a fetch succeeds. With none left to keep, the row reads "No data". Kept resets do not start a new expiry reminder until a fetch succeeds, and a reminder you already received is not sent again. Spend tiles are always recomputed from local logs. The first successful fetch replaces the saved limits.
 
