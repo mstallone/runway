@@ -444,6 +444,34 @@ final class OpenCodeCodexUsageScannerTests: XCTestCase {
         XCTAssertTrue(new.contains("COALESCE(json_extract(data,'$.time.completed'),time_created) >= 456"), String(new))
         XCTAssertFalse(OpenCodeCodexUsageScanner.dataSQL(cutoffMs: 123).contains(">= 456"))
     }
+
+    func testCodexAutoReviewIsFreeFromOct6OnwardAndUnpricedBefore() async throws {
+        let octNow = RunwayISO8601.date(from: "2026-10-06T12:00:00.000Z")!
+        let auth = #"{"openai":{"type":"oauth","access":"token"}}"#
+
+        let freeRows = "[" + row(
+            "2026-10-06T00:00:00.000Z", cost: "0", total: 200,
+            model: CodexUsagePricing.autoReviewModel, input: 150, output: 50, id: "after-cutoff"
+        ) + "]"
+        let rawFreeScan = await scanner(auth: auth, rows: freeRows).scan(now: octNow, pricing: pricing)
+        let freeScan = try XCTUnwrap(rawFreeScan)
+        let freeDay = try XCTUnwrap(freeScan.series.daily.first)
+        XCTAssertEqual(freeDay.totalTokens, 200)
+        XCTAssertEqual(freeDay.costUSD, 0)
+        XCTAssertTrue(freeScan.unknownModelsByDay.isEmpty)
+
+        let beforeRows = "[" + row(
+            "2026-10-05T23:59:59.000Z", cost: "0", total: 200,
+            model: CodexUsagePricing.autoReviewModel, input: 150, output: 50, id: "before-cutoff"
+        ) + "]"
+        let rawBeforeScan = await scanner(auth: auth, rows: beforeRows).scan(now: octNow, pricing: pricing)
+        let beforeScan = try XCTUnwrap(rawBeforeScan)
+        XCTAssertTrue(beforeScan.series.daily.isEmpty)
+        XCTAssertEqual(
+            Set(beforeScan.unknownModelsByDay.values.flatMap { $0 }),
+            [CodexUsagePricing.autoReviewModel]
+        )
+    }
 }
 
 /// Answers probes and credential queries from `base` and fails every usage query.

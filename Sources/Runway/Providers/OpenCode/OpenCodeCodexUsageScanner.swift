@@ -93,6 +93,10 @@ struct OpenCodeCodexUsageScanner: Sendable {
         for row in Self.deduplicated(rows) where row.timestamp >= since {
             let day = dayKeys.key(for: row.timestamp)
             guard let model = row.model.nilIfEmpty else { continue }
+            if CodexUsagePricing.isFreeAutoReview(model: model, timestamp: row.timestamp) {
+                accumulator.add(day: day, tokens: row.reportedTotalTokens, cost: 0, model: model)
+                continue
+            }
             let prepared: CodexUsagePricing.Prepared?
             if let cached = preparedByModel[model] {
                 prepared = cached
