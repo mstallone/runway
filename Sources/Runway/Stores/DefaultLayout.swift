@@ -42,7 +42,7 @@ enum DefaultLayout {
         "sakana.session", "sakana.weekly", "sakana.trend",
         "sakana.today", "sakana.yesterday", "sakana.last30",
 
-        "zai.session", "zai.weekly", "zai.webSearches"
+        "zai.session", "zai.weekly", "zai.webSearches", "zai.rateLimitResets"
     ]
 
     /// Frozen snapshot of the default-on metrics from the release that introduced default seeding.
@@ -136,7 +136,7 @@ enum DefaultLayout {
         "openrouter.today", "openrouter.week", "openrouter.month", "openrouter.keyLimit",
         // Sakana Fugu: Five-Hour Usage and Weekly Usage stay above the fold; local history sits below.
         "sakana.trend", "sakana.today", "sakana.yesterday", "sakana.last30",
-        // Z.ai: Session meter stays above the fold; Web Searches (monthly count) sits below the caret.
-        "zai.webSearches"
+        // Z.ai: Session and Weekly stay above the fold; Web Searches and Rate Limit Resets sit below the caret.
+        "zai.webSearches", "zai.rateLimitResets"
     ]
 }

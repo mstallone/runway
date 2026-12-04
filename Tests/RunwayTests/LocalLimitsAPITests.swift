@@ -236,7 +236,7 @@ final class LocalLimitsAPITests: XCTestCase {
             "opencode": ["session", "weekly", "monthly"],
             "openrouter": ["balance", "keyLimit"],
             "sakana": ["session", "weekly"],
-            "zai": ["session", "weekly", "webSearches"]
+            "zai": ["session", "weekly", "webSearches", "rateLimitResets"]
         ]
 
         XCTAssertEqual(actual, expected)
