@@ -195,6 +195,30 @@ final class CursorUsageMapperTests: XCTestCase {
         XCTAssertEqual(total.used, 80, accuracy: 0.001)
         XCTAssertEqual(total.limit, 400, accuracy: 0.001)
     }
+
+    func testOrgRoutingKeepsUsableTotalPercentWithoutLimitOrPools() throws {
+        let usage: [String: Any] = [
+            "enabled": true,
+            "planUsage": ["totalPercentUsed": 20]
+        ]
+        XCTAssertTrue(CursorPlanUsageFacts(usage: usage, planName: nil).planUsageUnusable)
+        for membership in ["team", "enterprise"] {
+            let route = CursorUsageMapper.routingPlanName(planInfoName: "Pro", membershipType: membership)
+            XCTAssertFalse(CursorUsageMapper.shouldUseRequestBasedFallback(
+                usage: usage, planName: route, planInfoUnavailable: false
+            ).shouldFallback)
+        }
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: usage, planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        guard case .progress(_, let used, let limit, let format, _, _, _) =
+            mapped.lines.first(where: { $0.label == "Total usage" }) else {
+            return XCTFail("Missing percent total for Team percent-only payload")
+        }
+        XCTAssertEqual(used, 20)
+        XCTAssertEqual(limit, 100)
+        XCTAssertEqual(format, .percent)
+    }
 }
 
 @MainActor
@@ -276,6 +300,231 @@ final class CursorProviderTests: XCTestCase {
         XCTAssertEqual(progress(snapshot.lines, "Cursor models")?.used, 12.5)
         XCTAssertEqual(progress(snapshot.lines, "Other models")?.used, 7.5)
         XCTAssertEqual(progress(snapshot.lines, "On-demand")?.used, 40)
+    }
+
+    func testProTeamMembershipHandlesModelPoolsWithoutLimitAndPreservesPercentTotal() async throws {
+        let accessToken = makeCursorJWT(sub: "google-oauth2|team-seat")
+        let payloads: [([String: Any], Bool)] = [
+            (["limit": 2000, "totalSpend": 400, "totalPercentUsed": 20], true),
+            (["totalPercentUsed": 20], true),
+            (["totalPercentUsed": 20, "autoPercentUsed": 10, "apiPercentUsed": 30], true),
+            (["autoPercentUsed": 10, "apiPercentUsed": 30], false)
+        ]
+        for (planUsage, expectsTotal) in payloads {
+            let body = try JSONSerialization.data(withJSONObject: ["enabled": true, "planUsage": planUsage])
+            let http = RoutingHTTPClient { request in
+                let url = request.url.absoluteString
+                if url.contains("GetCurrentPeriodUsage") {
+                    return HTTPResponse(statusCode: 200, headers: [:], body: body)
+                }
+                if url.contains("GetPlanInfo") {
+                    return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":" Pro "}}"#.utf8))
+                }
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+            let provider = CursorProvider(
+                authStore: CursorAuthStore(
+                    sqlite: FakeSQLite(values: [
+                        CursorAuthStore.accessTokenKey: accessToken,
+                        CursorAuthStore.membershipTypeKey: "team"
+                    ]),
+                    keychain: FakeKeychain()
+                ),
+                usageClient: CursorUsageClient(http: http),
+                now: { Date(timeIntervalSince1970: 1_800_000_000) }
+            )
+
+            let snapshot = await provider.refresh()
+
+            XCTAssertNil(snapshot.errorText)
+            XCTAssertEqual(snapshot.plan, "Team")
+            if expectsTotal {
+                guard case .progress(_, let used, let limit, let format, _, _, _) =
+                    snapshot.lines.first(where: { $0.label == "Total usage" }) else {
+                    return XCTFail("Missing percent total for Pro team seat")
+                }
+                XCTAssertEqual(used, 20)
+                XCTAssertEqual(limit, 100)
+                XCTAssertEqual(format, .percent)
+            } else {
+                XCTAssertEqual(progress(snapshot.lines, "Cursor models")?.used, 10)
+                XCTAssertEqual(progress(snapshot.lines, "Other models")?.used, 30)
+            }
+        }
+    }
+
+    func testOrgSeatEnrichesMissingOnDemandAndSummaryMembershipWhilePersonalSeatSkipsSummary() async {
+        let accessToken = makeCursorJWT(sub: "google-oauth2|org-seat")
+        // 1. Team-shaped primary usage missing On-demand and local membership: calls usage-summary
+        //    to fill Extra Usage and promote badge from Pro -> Enterprise. Empty credit-grants body
+        //    without `hasCreditGrants` succeeds cleanly.
+        let orgHTTP = RoutingHTTPClient { request in
+            let url = request.url.absoluteString
+            if url.contains("GetCurrentPeriodUsage") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "enabled": true,
+                  "planUsage": { "autoPercentUsed": 15, "apiPercentUsed": 25, "totalPercentUsed": 20 },
+                  "spendLimitUsage": { "limitType": "team" }
+                }
+                """.utf8))
+            }
+            if url.contains("GetPlanInfo") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"Pro"}}"#.utf8))
+            }
+            if url.contains("GetCreditGrantsBalance") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{}"#.utf8))
+            }
+            if request.url == CursorUsageClient.usageSummaryURL {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "membershipType": "enterprise",
+                  "individualUsage": {
+                    "onDemand": { "enabled": true, "used": 2500, "limit": 10000 }
+                  }
+                }
+                """.utf8))
+            }
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        }
+        let orgProvider = CursorProvider(
+            authStore: CursorAuthStore(
+                sqlite: FakeSQLite(values: [
+                    CursorAuthStore.accessTokenKey: accessToken,
+                    CursorAuthStore.membershipTypeKey: "pro"
+                ]),
+                keychain: FakeKeychain()
+            ),
+            usageClient: CursorUsageClient(http: orgHTTP),
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        let orgSnapshot = await orgProvider.refresh()
+        XCTAssertEqual(orgSnapshot.plan, "Enterprise")
+        XCTAssertEqual(progress(orgSnapshot.lines, "On-demand")?.used, 25)
+        XCTAssertEqual(progress(orgSnapshot.lines, "On-demand")?.limit, 100)
+        XCTAssertTrue(orgHTTP.requests.contains { $0.url == CursorUsageClient.usageSummaryURL })
+
+        // 2. Personal Pro seat missing On-demand: must NOT call usage-summary.
+        let personalHTTP = RoutingHTTPClient { request in
+            let url = request.url.absoluteString
+            if url.contains("GetCurrentPeriodUsage") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "enabled": true,
+                  "planUsage": { "limit": 2000, "totalSpend": 400, "totalPercentUsed": 20 }
+                }
+                """.utf8))
+            }
+            if url.contains("GetPlanInfo") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"Pro"}}"#.utf8))
+            }
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        }
+        let personalProvider = CursorProvider(
+            authStore: CursorAuthStore(
+                sqlite: FakeSQLite(values: [
+                    CursorAuthStore.accessTokenKey: accessToken,
+                    CursorAuthStore.membershipTypeKey: "pro"
+                ]),
+                keychain: FakeKeychain()
+            ),
+            usageClient: CursorUsageClient(http: personalHTTP),
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        let personalSnapshot = await personalProvider.refresh()
+        XCTAssertEqual(personalSnapshot.plan, "Pro")
+        XCTAssertFalse(personalHTTP.requests.contains { $0.url == CursorUsageClient.usageSummaryURL })
+
+        // 3. Enterprise seat from GetPlanInfo with no local membership and percent-only primary
+        //    payload (no limit, no pools, no team spendLimitUsage): still enriches On-demand from
+        //    usage-summary.
+        let enterprisePercentOnlyHTTP = RoutingHTTPClient { request in
+            let url = request.url.absoluteString
+            if url.contains("GetCurrentPeriodUsage") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "enabled": true,
+                  "planUsage": { "totalPercentUsed": 25 }
+                }
+                """.utf8))
+            }
+            if url.contains("GetPlanInfo") {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"Enterprise"}}"#.utf8))
+            }
+            if request.url == CursorUsageClient.usageSummaryURL {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("""
+                {
+                  "membershipType": "enterprise",
+                  "individualUsage": {
+                    "onDemand": { "enabled": true, "used": 1500, "limit": 5000 }
+                  }
+                }
+                """.utf8))
+            }
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        }
+        let enterprisePercentOnlyProvider = CursorProvider(
+            authStore: CursorAuthStore(
+                sqlite: FakeSQLite(values: [CursorAuthStore.accessTokenKey: accessToken]),
+                keychain: FakeKeychain()
+            ),
+            usageClient: CursorUsageClient(http: enterprisePercentOnlyHTTP),
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        let enterpriseSnapshot = await enterprisePercentOnlyProvider.refresh()
+        XCTAssertEqual(enterpriseSnapshot.plan, "Enterprise")
+        XCTAssertEqual(progress(enterpriseSnapshot.lines, "Total usage")?.used, 25)
+        XCTAssertEqual(progress(enterpriseSnapshot.lines, "On-demand")?.used, 15)
+        XCTAssertEqual(progress(enterpriseSnapshot.lines, "On-demand")?.limit, 50)
+        XCTAssertTrue(enterprisePercentOnlyHTTP.requests.contains { $0.url == CursorUsageClient.usageSummaryURL })
+    }
+
+    func testAuthStoreCarriesMembershipForSQLiteAndSameSubjectKeychainButNotDifferentSubject() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expiredSameSub = makeCursorJWT(sub: "google-oauth2|same", exp: 1_700_000_000)
+        let validSameSub = makeCursorJWT(sub: "google-oauth2|same", exp: 1_900_000_000)
+        let validOtherSub = makeCursorJWT(sub: "google-oauth2|other", exp: 1_900_000_000)
+
+        // SQLite active login carries normalized membershipType.
+        let sqliteStore = CursorAuthStore(
+            sqlite: FakeSQLite(values: [
+                CursorAuthStore.accessTokenKey: validSameSub,
+                CursorAuthStore.membershipTypeKey: "Enterprise"
+            ]),
+            keychain: FakeKeychain(),
+            now: { now }
+        )
+        XCTAssertEqual(sqliteStore.loadCredentials(allowKeychainInteraction: true).state?.membershipType, "enterprise")
+
+        // Expired SQLite + live same-subject keychain carries SQLite membershipType.
+        let sameSubjectStore = CursorAuthStore(
+            sqlite: FakeSQLite(values: [
+                CursorAuthStore.accessTokenKey: expiredSameSub,
+                CursorAuthStore.membershipTypeKey: "Enterprise"
+            ]),
+            keychain: FakeKeychain(validSameSub),
+            now: { now }
+        )
+        let sameState = sameSubjectStore.loadCredentials(allowKeychainInteraction: true).state
+        XCTAssertEqual(sameState?.source, .keychain)
+        XCTAssertEqual(sameState?.membershipType, "enterprise")
+
+        // Free SQLite + live DIFFERENT-subject keychain must leave membershipType nil.
+        let differentSubjectStore = CursorAuthStore(
+            sqlite: FakeSQLite(values: [
+                CursorAuthStore.accessTokenKey: validSameSub,
+                CursorAuthStore.membershipTypeKey: "free"
+            ]),
+            keychain: FakeKeychain(validOtherSub),
+            now: { now }
+        )
+        let diffState = differentSubjectStore.loadCredentials(allowKeychainInteraction: true).state
+        XCTAssertEqual(diffState?.source, .keychain)
+        XCTAssertEqual(diffState?.accessToken, validOtherSub)
+        XCTAssertNil(diffState?.membershipType)
     }
 }
 

@@ -8,21 +8,29 @@ enum Formatters {
     /// microseconds and this runs inside SwiftUI `body` for every dollar value on screen, so the
     /// instances are built once. Formatting happens inside the lock — `NumberFormatter` is not
     /// documented thread-safe, and off-main callers (the one-shot CLI, share renders) exist.
-    private static let currencyFormatters = OSAllocatedUnfairLock<[Int: NumberFormatter]>(initialState: [:])
+    private struct CurrencyKey: Hashable {
+        var code: String
+        var fractionDigits: Int
+    }
 
-    static func currency(_ amount: Double, fractionDigits: Int = 2) -> String {
+    private static let currencyFormatters = OSAllocatedUnfairLock<[CurrencyKey: NumberFormatter]>(initialState: [:])
+
+    static func currency(_ amount: Double, fractionDigits: Int = 2, currencyCode: String? = nil) -> String {
+        let code = currencyCode ?? "USD"
+        let key = CurrencyKey(code: code, fractionDigits: fractionDigits)
         let formatted = currencyFormatters.withLock { cache -> String? in
             let formatter: NumberFormatter
-            if let cached = cache[fractionDigits] {
+            if let cached = cache[key] {
                 formatter = cached
             } else {
                 let f = NumberFormatter()
                 f.numberStyle = .currency
-                f.currencyCode = "USD"
                 f.locale = Locale(identifier: "en_US")
-                f.maximumFractionDigits = fractionDigits
-                f.minimumFractionDigits = fractionDigits
-                cache[fractionDigits] = f
+                f.currencyCode = code
+                let digits = min(fractionDigits, f.maximumFractionDigits)
+                f.maximumFractionDigits = digits
+                f.minimumFractionDigits = digits
+                cache[key] = f
                 formatter = f
             }
             return formatter.string(from: amount as NSNumber)
@@ -105,7 +113,7 @@ enum Formatters {
     /// "4d" that hides the sub-day remainder. Minutes are dropped at the day scale.
     static func compactDuration(_ seconds: TimeInterval) -> String? {
         guard seconds.isFinite, seconds > 0 else { return nil }
-        let totalMinutes = max(1, Int((seconds / 60).rounded(.up)))
+        let totalMinutes = max(1, ProviderParse.nonnegativeInt((seconds / 60).rounded(.up)) ?? .max)
         let days = totalMinutes / (24 * 60)
         let hours = (totalMinutes % (24 * 60)) / 60
         let minutes = totalMinutes % 60

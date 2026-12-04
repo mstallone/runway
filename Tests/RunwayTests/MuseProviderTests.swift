@@ -45,7 +45,7 @@ final class MuseProviderTests: XCTestCase {
         XCTAssertEqual(http.requests.count, 2)
     }
 
-    func testRateLimitPreservesMeasurementAndHonorsLongRetryAfter() async {
+    func testRateLimitPreservesMeasurementAndCapsLongRetryAfterAtOneHour() async {
         let clock = MuseTestClock()
         let http = museHTTP { _ in
             if clock.now == museNow { return museResponse() }
@@ -59,10 +59,12 @@ final class MuseProviderTests: XCTestCase {
         XCTAssertEqual(museUsed(stale), 12)
         XCTAssertEqual(stale.warningAction, .wait)
         XCTAssertNil(stale.loginRequired)
-        clock.now = museNow.addingTimeInterval(4500)
+        // Still inside the 1-hour capped cooldown (900 + 3600 = 4500).
+        clock.now = museNow.addingTimeInterval(4499)
         _ = await ProviderRefreshContext.$isManual.withValue(true) { await provider.refresh() }
         XCTAssertEqual(http.requests.count, 4)
-        clock.now = museNow.addingTimeInterval(8100)
+        // Past the 1-hour cap, refreshes resume even though the header asked for 7200s.
+        clock.now = museNow.addingTimeInterval(4500)
         _ = await provider.refresh()
         XCTAssertEqual(http.requests.count, 6)
     }

@@ -151,6 +151,128 @@ final class CursorTeamPoolTests: XCTestCase {
         XCTAssertNotNil(mapped.lines.first { $0.label == "Credits" })
     }
 
+    func testPersonalCapReadsPersonalSpendAndIgnoresPooledSpend() throws {
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": [
+                    "limitType": "team",
+                    "individualLimit": 10_000,
+                    "individualUsed": 0,
+                    "individualRemaining": 10_000,
+                    "pooledLimit": 50_000,
+                    "pooledUsed": 12_000,
+                    "pooledRemaining": 38_000
+                ]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        guard case .progress(_, let used, let limit, _, _, _, _) =
+            mapped.lines.first(where: { $0.label == "On-demand" }) else {
+            return XCTFail("Missing On-demand progress line")
+        }
+        XCTAssertEqual(used, 0, accuracy: 0.0001)
+        XCTAssertEqual(limit, 100, accuracy: 0.0001)
+    }
+
+    func testTeamPoolLimitReadsPooledSpendAndIgnoresPersonalSpend() throws {
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": [
+                    "limitType": "team",
+                    "individualUsed": 500,
+                    "pooledLimit": 50_000,
+                    "pooledUsed": 12_000,
+                    "pooledRemaining": 38_000
+                ]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        guard case .progress(_, let used, let limit, _, _, _, _) =
+            mapped.lines.first(where: { $0.label == "On-demand" }) else {
+            return XCTFail("Missing On-demand progress line")
+        }
+        XCTAssertEqual(used, 120, accuracy: 0.0001)
+        XCTAssertEqual(limit, 500, accuracy: 0.0001)
+    }
+
+    func testExplicitZeroPersonalCapDoesNotFallBackToTeamPool() throws {
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": [
+                    "limitType": "team",
+                    "individualLimit": 0,
+                    "individualUsed": 0,
+                    "pooledLimit": 50_000,
+                    "pooledUsed": 12_000
+                ]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        XCTAssertNil(mapped.lines.first(where: { $0.label == "On-demand" }))
+    }
+
+    func testMissingRemainingFieldDefaultsToZeroSpendInsteadOfFullLimit() throws {
+        let mapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": [
+                    "limitType": "team",
+                    "pooledLimit": 50_000
+                ]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        guard case .progress(_, let used, let limit, _, _, _, _) =
+            mapped.lines.first(where: { $0.label == "On-demand" }) else {
+            return XCTFail("Missing On-demand progress line")
+        }
+        XCTAssertEqual(used, 0, accuracy: 0.0001)
+        XCTAssertEqual(limit, 500, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testTeamPoolOnDemandRowIsTitledTeamSpendAndPersonalLimitStaysExtraUsage() throws {
+        let teamMapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": ["limitType": "team", "pooledLimit": 50_000, "pooledUsed": 12_000]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        XCTAssertEqual(teamMapped.lineTitles["On-demand"], "Team Spend")
+
+        let personalMapped = try CursorUsageMapper.mapUsage(
+            usage: [
+                "enabled": true,
+                "planUsage": ["limit": 2000, "autoPercentUsed": 5, "apiPercentUsed": 10, "totalPercentUsed": 7],
+                "spendLimitUsage": ["limitType": "team", "individualLimit": 10_000, "individualUsed": 2000]
+            ],
+            planName: "Team", creditGrants: nil, stripeBalanceCents: 0
+        )
+        XCTAssertNil(personalMapped.lineTitles["On-demand"])
+
+        let cursor = CursorProvider()
+        let descriptor = try XCTUnwrap(cursor.widgetDescriptors.first { $0.id == "cursor.onDemand" })
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "CursorTeamPoolTests.\(UUID().uuidString)"))
+        let store = WidgetDataStore(registry: .from([cursor]), providers: [cursor], defaults: defaults)
+        store.snapshots["cursor"] = ProviderSnapshot.make(
+            provider: cursor.provider,
+            plan: teamMapped.plan,
+            lines: teamMapped.lines,
+            lineTitles: teamMapped.lineTitles,
+            refreshedAt: Date()
+        )
+        XCTAssertEqual(store.data(for: descriptor).title, "Team Spend")
+    }
+
     private func map(_ plan: [String: Any]) throws -> CursorMappedUsage {
         try CursorUsageMapper.mapUsage(
             usage: [
