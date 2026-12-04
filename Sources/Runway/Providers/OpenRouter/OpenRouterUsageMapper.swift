@@ -1,8 +1,21 @@
 import Foundation
 
-/// Builds metric lines from the OpenRouter `/credits` and `/key` payloads. Each endpoint maps
-/// independently so the provider can show whatever came back: `/credits` carries the balance, `/key`
-/// the tier and period spend, and either one failing still leaves the other's rows usable.
+struct OpenRouterSpend: Equatable, Sendable {
+    var today: Double
+    var week: Double
+    var month: Double
+
+    static let zero = OpenRouterSpend(today: 0, week: 0, month: 0)
+
+    static func + (lhs: Self, rhs: Self) -> Self {
+        Self(today: lhs.today + rhs.today, week: lhs.week + rhs.week, month: lhs.month + rhs.month)
+    }
+}
+
+/// Builds metric lines from the OpenRouter `/credits`, `/key`, and `/keys` payloads. Each endpoint
+/// maps independently so the provider can show whatever succeeded: `/credits` carries Balance,
+/// `/key` identifies management vs standard keys and carries tier + standard-key spend/cap, and
+/// `/keys` aggregates account-wide period spend for management keys.
 enum OpenRouterUsageMapper {
     /// OpenRouter wraps every payload in `{ "data": { ... } }`.
     static func dataObject(_ body: Data) -> [String: Any]? {
@@ -24,8 +37,20 @@ enum OpenRouterUsageMapper {
         )]
     }
 
-    /// Period spend + optional per-key cap from `/key`, plus the tier surfaced as the plan name.
-    static func keyMetrics(from data: [String: Any]) -> (plan: String?, lines: [MetricLine]) {
+    /// Tier, management-key flag, and (for standard keys) period spend + optional per-key cap from
+    /// `/key`. Management keys cannot run inference, so their own period spend is always zero; the
+    /// provider aggregates `/api/v1/keys` for them instead. Missing `is_management_key` defaults to
+    /// standard key behavior.
+    static func keyMetrics(
+        from data: [String: Any],
+        now: Date = Date()
+    ) -> (plan: String?, isManagementKey: Bool, lines: [MetricLine]) {
+        let plan = (data["is_free_tier"] as? Bool).map { $0 ? "Free tier" : "Pay as you go" }
+        let isManagementKey = (data["is_management_key"] as? Bool) == true
+        if isManagementKey {
+            return (plan, true, [])
+        }
+
         var lines: [MetricLine] = []
 
         // Period spend straight from the API (not a local log scan), so a real zero is a measured zero.
@@ -38,20 +63,65 @@ enum OpenRouterUsageMapper {
         // or lifetime), so used = limit - remaining.
         if let limit = ProviderParse.number(data["limit"]), limit > 0 {
             let remaining = max(0, ProviderParse.number(data["limit_remaining"]) ?? 0)
+            let window = (data["limit_reset"] as? String)
+                .flatMap { resetPeriods[$0] }
+                .flatMap { utcCalendar.dateInterval(of: $0, for: now) }
             lines.append(.progress(
                 label: "Key Limit",
                 used: max(0, limit - remaining),
                 limit: limit,
-                format: .dollars
+                format: .dollars,
+                resetsAt: window?.end,
+                periodDurationMs: window.map { Int($0.duration * 1000) }
             ))
         }
 
-        let plan = (data["is_free_tier"] as? Bool).map { $0 ? "Free tier" : "Pay as you go" }
-        return (plan, lines)
+        return (plan, false, lines)
+    }
+
+    /// Parses one `/api/v1/keys` page into per-key period spend totals. Fails closed on missing
+    /// spend fields so a schema change never silently produces a partial sum.
+    static func keysPageSpend(from body: Data) throws -> [OpenRouterSpend] {
+        guard let keys = ProviderParse.jsonObject(body)?["data"] as? [[String: Any]] else {
+            throw OpenRouterUsageError.invalidResponse
+        }
+        return try keys.map { key in
+            guard let today = ProviderParse.number(key["usage_daily"]),
+                  let week = ProviderParse.number(key["usage_weekly"]),
+                  let month = ProviderParse.number(key["usage_monthly"])
+            else {
+                throw OpenRouterUsageError.invalidResponse
+            }
+            return OpenRouterSpend(today: max(0, today), week: max(0, week), month: max(0, month))
+        }
+    }
+
+    static func spendLines(_ spend: OpenRouterSpend) -> [MetricLine] {
+        [
+            ("Today", spend.today),
+            ("This Week", spend.week),
+            ("This Month", spend.month)
+        ].map { label, amount in
+            .values(label: label, values: [MetricValue(number: amount, kind: .dollars)])
+        }
     }
 
     private static func appendSpend(_ value: Any?, label: String, into lines: inout [MetricLine]) {
         guard let amount = ProviderParse.number(value) else { return }
         lines.append(.values(label: label, values: [MetricValue(number: max(0, amount), kind: .dollars)]))
     }
+
+    private static let resetPeriods: [String: Calendar.Component] = [
+        "daily": .day,
+        "weekly": .weekOfYear,
+        "monthly": .month
+    ]
+
+    /// OpenRouter resets key limits at 00:00 UTC (daily), Monday 00:00 UTC (weekly), and the 1st at
+    /// 00:00 UTC (monthly).
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
 }
