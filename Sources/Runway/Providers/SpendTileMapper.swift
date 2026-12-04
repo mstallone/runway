@@ -345,6 +345,12 @@ enum SpendTileMapper {
         var namedCount = 0
 
         for entry in entries {
+            // Keep auto-review named even when free (or mixed with paid historical usage) so its
+            // small or zero cost does not fold measured tokens into Other.
+            if entry.model == CodexUsagePricing.autoReviewModel {
+                visible.append(entry)
+                continue
+            }
             // Tokens the logs couldn't tie to a model (Grok) read as noise under their own
             // "Unattributed" row — the panel is an insight, not an accounting ledger, so they just
             // count into Other however large they are.

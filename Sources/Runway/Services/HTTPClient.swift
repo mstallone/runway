@@ -29,19 +29,28 @@ protocol HTTPClient: Sendable {
 // first (which strips JWTs, api keys, and sensitive JSON values).
 
 struct URLSessionHTTPClient: HTTPClient {
-    /// One session for every provider request, built once with the optional `~/.runway/config.json`
-    /// proxy applied (see `ProxyConfig`). Default configuration — same cookie/cache semantics as
-    /// `URLSession.shared` — when no valid proxy is configured.
+    /// One ephemeral session for every provider request, built once with the optional
+    /// `~/.runway/config.json` proxy applied (see `ProxyConfig`). No URL cache or cookie store is
+    /// persisted to disk so provider responses (emails, org IDs, usage) never land in `Cache.db`.
     private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.default
-        if let proxy = ProxyConfig.current {
-            configuration.proxyConfigurations = [proxy.proxyConfiguration()]
+        let proxy = ProxyConfig.current
+        if let proxy {
             // Record that a proxy is in effect (useful in a support log). Scheme/host/port only —
             // any embedded `user:pass` lives in separate fields and is never logged.
             AppLog.info(.config, "proxy enabled \(proxy.scheme.rawValue)://\(proxy.host):\(proxy.port)")
         }
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: sessionConfiguration(proxy: proxy))
     }()
+
+    static func sessionConfiguration(proxy: ProxyConfig?) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if let proxy {
+            configuration.proxyConfigurations = [proxy.proxyConfiguration()]
+        }
+        return configuration
+    }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         var urlRequest = URLRequest(url: request.url, timeoutInterval: request.timeout)
