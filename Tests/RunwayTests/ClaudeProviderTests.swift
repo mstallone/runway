@@ -485,23 +485,34 @@ final class ClaudeUsageMapperTests: XCTestCase {
     }
 
     func testMapsEnabledZeroExtraUsageWithoutMonthlyLimit() throws {
-        let response = HTTPResponse(
+        for body in [
+            #"{"extra_usage":{"is_enabled":true,"used_credits":0}}"#,
+            #"{"extra_usage":{"is_enabled":true}}"#,
+        ] {
+            let response = HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8))
+            let mapped = try ClaudeUsageMapper.mapUsageResponse(
+                response,
+                credentials: ClaudeOAuth(subscriptionType: "max")
+            )
+
+            guard case .values(_, let values, _, _, _, _)? = mapped.lines.first(where: { $0.label == "Extra usage spent" }) else {
+                return XCTFail("Expected an Extra usage spent .values line at $0 for \(body)")
+            }
+            XCTAssertEqual(values.count, 1)
+            XCTAssertEqual(values.first?.kind, .dollars)
+            XCTAssertEqual(try XCTUnwrap(values.first?.number), 0, accuracy: 0.0001)
+        }
+
+        let disabledResponse = HTTPResponse(
             statusCode: 200,
             headers: [:],
-            body: Data(#"{"extra_usage":{"is_enabled":true,"used_credits":0}}"#.utf8)
+            body: Data(#"{"extra_usage":{"is_enabled":false,"used_credits":0}}"#.utf8)
         )
-
-        let mapped = try ClaudeUsageMapper.mapUsageResponse(
-            response,
+        let disabledMapped = try ClaudeUsageMapper.mapUsageResponse(
+            disabledResponse,
             credentials: ClaudeOAuth(subscriptionType: "max")
         )
-
-        guard case .values(_, let values, _, _, _, _)? = mapped.lines.first(where: { $0.label == "Extra usage spent" }) else {
-            return XCTFail("Expected an Extra usage spent .values line at $0")
-        }
-        XCTAssertEqual(values.count, 1)
-        XCTAssertEqual(values.first?.kind, .dollars)
-        XCTAssertEqual(try XCTUnwrap(values.first?.number), 0, accuracy: 0.0001)
+        XCTAssertNil(disabledMapped.lines.first(where: { $0.label == "Extra usage spent" }))
     }
 
     func testMapsResetsAtFromMicrosecondTimestampWithoutTimezone() throws {
