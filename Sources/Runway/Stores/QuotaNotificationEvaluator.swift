@@ -55,6 +55,7 @@ final class QuotaNotificationEvaluator {
                 state: state,
                 fraction: data.remainingFraction,
                 resetsAt: data.resetsAt,
+                unusedNearReset: PaceNotificationLogic.isUnusedNearReset(data, now: now),
                 previous: previous,
                 toggles: toggles,
                 now: now
@@ -74,11 +75,12 @@ final class QuotaNotificationEvaluator {
                 let delivered = await deliver(milestone, data: data, providerID: metric.providerID,
                                               providerName: providerName, post: post)
                 if delivered {
-                    if milestone == .underTenPercent { underDelivered = true } else { paceDelivered = true }
+                    if milestone == .underTenPercent { underDelivered = true }
+                    if milestone.isPace { paceDelivered = true }
                     next.firedMilestones.insert(milestone)
                 }
             }
-            if result.fire.contains(where: { $0 != .underTenPercent }) && !paceDelivered {
+            if result.fire.contains(where: \.isPace) && !paceDelivered {
                 next.previousBucket = previous.previousBucket
             }
             if result.fire.contains(.underTenPercent) && !underDelivered {
@@ -150,7 +152,7 @@ final class QuotaNotificationEvaluator {
     }
 
     private static func toggleDescription(_ toggles: PaceNotificationToggles) -> String {
-        "under10=\(toggles.underTenPercent),close=\(toggles.healthyToClose),runOut=\(toggles.closeToRunningOut)"
+        "under10=\(toggles.underTenPercent),close=\(toggles.healthyToClose),runOut=\(toggles.closeToRunningOut),unused=\(toggles.useItOrLoseIt)"
     }
 
     private static func milestoneDescription(_ milestones: Set<PaceMilestone>) -> String {
