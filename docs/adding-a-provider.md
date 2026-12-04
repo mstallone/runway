@@ -18,7 +18,7 @@ Besides `refresh()`, every provider implements `hasLocalCredentials()`: a cheap,
 
 `snapshotAccountIdentityKey` is optional too. A provider with account cards can report which account its local files named for the values in the snapshot it just returned. `WidgetDataStore` reads it right after `refresh()` and marks the cache entry with that account instead of the card's launch account. Leave the default (`nil`) unless a login can change while the app runs and you can read the account without a network call.
 
-A snapshot whose `warningAction` is `.wait` changes cache freshness: it counts as fresh for one refresh interval from the check, even when you date `refreshedAt` earlier. Date `refreshedAt` at the time the values were really fetched. See [Refreshing](refreshing.md#caching).
+A snapshot whose `warningAction` is `.wait` changes cache freshness: it counts as fresh for one refresh interval from the check, even when you date `refreshedAt` earlier. Date `refreshedAt` at the time the values were really fetched. See [Refreshing](refreshing.md#caching). Set `warningReplacesEmptyRows` to `false` on informational notices (such as Codex's pending local-history notice) so empty bounded rows keep showing "No data" instead of being replaced by a failure card.
 
 ## The metric contract
 

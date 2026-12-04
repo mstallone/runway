@@ -23,7 +23,7 @@ final class CodexHistoryRefresh<Value: Sendable> {
         guard !Task.isCancelled else { return nil }
         let startGeneration = generation
         if task == nil {
-            task = Task(priority: .utility) { [weak self] in
+            task = Task { [weak self] in
                 let value = await operation()
                 guard let self else { return }
                 self.task = nil
@@ -43,6 +43,9 @@ final class CodexHistoryRefresh<Value: Sendable> {
             await inFlight.value
         }
         guard !Task.isCancelled else { return nil }
+        if generation == startGeneration, latest != nil, task != nil {
+            AppLog.info(LogTag.plugin("codex"), "local history scan still running; serving previous completed history")
+        }
         return latest
     }
 }

@@ -192,7 +192,7 @@ final class CodexHistoryRefreshTests: XCTestCase {
         XCTAssertNil(cliCard.localHistoryWait)
     }
 
-    func testAuthWarningPreservesConnectPromptAndLoginRequiredWhileHistoryPending() async {
+    func testAuthWarningPreservesConnectPromptAndLoginRequiredWhileHistoryPending() async throws {
         let gate = PricingGate()
         let provider = CodexProvider(
             localHistoryWait: .zero,
@@ -209,8 +209,27 @@ final class CodexHistoryRefreshTests: XCTestCase {
         )
         XCTAssertEqual(snapshot.warning, "Codex login found in Keychain")
         XCTAssertEqual(snapshot.warningIsConnectPrompt, true)
+        XCTAssertNil(snapshot.warningReplacesEmptyRows)
         XCTAssertEqual(snapshot.loginRequired, true)
         XCTAssertTrue(snapshot.lines.isEmpty, "pending history must not emit a premature No usage data badge")
+
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "codex-auth-pending-\(UUID().uuidString)"))
+        let stub = TestProviderRuntime(
+            provider: provider.provider,
+            descriptors: provider.widgetDescriptors,
+            snapshot: snapshot
+        )
+        let store = WidgetDataStore(
+            registry: WidgetRegistry.from([stub]),
+            providers: [stub],
+            defaults: defaults
+        )
+        _ = await store.refresh(providerID: provider.provider.id, force: true)
+        XCTAssertEqual(
+            store.usageUnavailableMessage(for: provider.provider.id, placedDescriptors: provider.widgetDescriptors),
+            "Codex login found in Keychain",
+            "auth warning combined with pending history must still replace empty rows"
+        )
 
         await gate.release()
     }
@@ -291,6 +310,7 @@ final class CodexHistoryRefreshTests: XCTestCase {
         ])
         defer { try? FileManager.default.removeItem(at: home) }
 
+        let failUsage = FailureSwitch()
         let codex = CodexProvider(
             localHistoryWait: .zero,
             authStore: CodexAuthStore(
@@ -303,6 +323,9 @@ final class CodexHistoryRefreshTests: XCTestCase {
                 if request.url == CodexUsageClient.resetCreditsURL {
                     let iso = RunwayISO8601.string(from: expiry)
                     return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"available_count":1,"credits":[{"status":"available","expires_at":"\#(iso)"}]}"#.utf8))
+                }
+                if await failUsage.isEnabled {
+                    return HTTPResponse(statusCode: 500, headers: [:], body: Data())
                 }
                 return HTTPResponse(
                     statusCode: 200,
@@ -358,6 +381,17 @@ final class CodexHistoryRefreshTests: XCTestCase {
         XCTAssertEqual(reminderMetrics.count, 1)
         XCTAssertEqual(reminderMetrics.first?.canNotify, true, "pending-history notice must not block reset reminders")
 
+        // A subsequent hard refresh failure must still replace empty bounded rows even though the
+        // retained last-good snapshot carried `warningReplacesEmptyRows == false`.
+        await failUsage.enable()
+        _ = await store.refresh(providerID: "codex", force: true)
+        XCTAssertNotNil(store.errorMessage(for: "codex"))
+        XCTAssertEqual(
+            store.usageUnavailableMessage(for: "codex", placedDescriptors: codex.widgetDescriptors),
+            store.errorMessage(for: "codex"),
+            "a hard refresh error must override warningReplacesEmptyRows == false"
+        )
+
         await gate.release()
     }
 
@@ -412,4 +446,9 @@ private actor PricingGate {
         continuation?.resume()
         continuation = nil
     }
+}
+
+private actor FailureSwitch {
+    private(set) var isEnabled = false
+    func enable() { isEnabled = true }
 }
