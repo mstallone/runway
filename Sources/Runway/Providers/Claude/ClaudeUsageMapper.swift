@@ -115,10 +115,13 @@ enum ClaudeUsageMapper {
         // subscription family (a Team seat can ride a `claude_max_*` bucket). Family freshness comes
         // from the state file's explicit `organizationType` instead, via `displayOAuth`.
         let base = raw.titleCased(separator: { $0 == " " }, lowercasingTail: true)
+        let tier = (rateLimitTier ?? "").lowercased()
+        if base == "Ultra" || (base == "Max" && (tier.contains("ultra") || tier.contains("20x"))) {
+            return "Ultra"
+        }
+        if base == "Max" { return "Max" }
 
-        guard let tier = rateLimitTier,
-              let match = tier.range(of: #"\d+x"#, options: .regularExpression)
-        else {
+        guard let match = tier.range(of: #"\d+x"#, options: .regularExpression) else {
             return base
         }
         return "\(base) \(tier[match])"
