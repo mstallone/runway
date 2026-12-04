@@ -12,7 +12,7 @@ Tracks your [OpenRouter](https://openrouter.ai) credit balance and spend from yo
 | This Month | Spend so far this month |
 | Key Limit | Spend in the current limit window against this key's cap. Shown only when the key has one configured |
 
-Runway shows the reported tier (such as "Pay as you go" or "Free tier") in the provider's header.
+Runway shows the reported tier (such as "Pay as you go" or "Free tier") in the provider's header. Balance has no limit, so it does not trigger Almost Out alerts; only Key Limit can.
 
 ## Where credentials come from
 

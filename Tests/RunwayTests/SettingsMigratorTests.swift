@@ -387,6 +387,13 @@ final class SettingsMigratorTests: XCTestCase {
             defaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
             ["claude.session", "openrouter.balance", "zai.session"]
         )
+        // Replaying v7 (an interrupted upgrade) is idempotent.
+        defaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
+        SettingsMigrator.migrate(defaults: defaults, domainName: domain)
+        XCTAssertEqual(
+            defaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
+            ["claude.session", "openrouter.balance", "zai.session"]
+        )
 
         let (dupDefaults, dupDomain) = makeDefaults("V7CreditsPinDedup")
         dupDefaults.set(6, forKey: SettingsMigrator.schemaVersionKey)
