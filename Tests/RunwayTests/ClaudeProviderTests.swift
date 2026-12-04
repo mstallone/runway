@@ -528,6 +528,21 @@ final class ClaudeUsageMapperTests: XCTestCase {
         XCTAssertEqual(ClaudeUsageMapper.formatPlan(subscriptionType: "pro", rateLimitTier: nil), "Pro")
     }
 
+    func testParseRetryAfterSecondsCapsHugeNumbersAndFarFutureDatesAtOneHour() {
+        let now = RunwayISO8601.date(from: "2026-10-31T00:00:00.000Z")!
+        let huge = HTTPResponse(statusCode: 429, headers: ["retry-after": "18446744073709551615"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(huge, now: now), 3600)
+
+        let twoHours = HTTPResponse(statusCode: 429, headers: ["retry-after": "7200"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(twoHours, now: now), 3600)
+
+        let farDate = HTTPResponse(statusCode: 429, headers: ["retry-after": "Wed, 21 Oct 2099 07:28:00 GMT"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(farDate, now: now), 3600)
+
+        let normal = HTTPResponse(statusCode: 429, headers: ["retry-after": "600"], body: Data())
+        XCTAssertEqual(ClaudeUsageMapper.parseRetryAfterSeconds(normal, now: now), 600)
+    }
+
     func testRateLimitRetryAfterBadge() {
         let mapped = ClaudeUsageMapper.rateLimitedUsage(
             credentials: ClaudeOAuth(subscriptionType: "pro"),
