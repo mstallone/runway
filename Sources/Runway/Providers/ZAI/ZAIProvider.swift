@@ -130,15 +130,21 @@ final class ZAIProvider: ProviderRuntime {
     /// Best-effort read of banked Session/Weekly resets. A network error, non-2xx, or malformed body
     /// is logged and omits the row rather than failing the quota meters or reporting `0 available`.
     private func fetchResetsBestEffort(apiKey: String) async -> MetricLine? {
+        let response: HTTPResponse
         do {
-            let response = try await usageClient.fetchResets(apiKey: apiKey)
-            guard (200..<300).contains(response.statusCode) else {
-                AppLog.warn(LogTag.plugin("zai"), "reset list fetch failed (HTTP \(response.statusCode)); omitting row")
-                return nil
-            }
-            return try ZAIResetsMapper.line(from: response.body, now: now())
+            response = try await usageClient.fetchResets(apiKey: apiKey)
         } catch {
             AppLog.warn(LogTag.plugin("zai"), "reset list fetch failed; omitting row: \(error.localizedDescription)")
+            return nil
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            AppLog.warn(LogTag.plugin("zai"), "reset list fetch failed (HTTP \(response.statusCode)); omitting row")
+            return nil
+        }
+        do {
+            return try ZAIResetsMapper.line(from: response.body, now: now())
+        } catch {
+            AppLog.warn(LogTag.plugin("zai"), "reset list unreadable; omitting row: \(error.localizedDescription)")
             return nil
         }
     }

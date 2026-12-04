@@ -28,13 +28,22 @@ enum ZAIResetsMapper {
             throw ZAIUsageError.invalidResponse
         }
 
+        let listKeys = ["fiveHourResets", "weekResets"]
+        guard listKeys.contains(where: { data.keys.contains($0) }) else {
+            throw ZAIUsageError.invalidResponse
+        }
+
         var result: [Date] = []
-        for listKey in ["fiveHourResets", "weekResets"] {
+        for listKey in listKeys {
             guard let rawList = data[listKey], !(rawList is NSNull) else { continue }
             guard let records = rawList as? [[String: Any]] else {
                 throw ZAIUsageError.invalidResponse
             }
-            for record in records where (record["available"] as? Bool) == true {
+            for record in records {
+                guard let available = record["available"] as? Bool else {
+                    throw ZAIUsageError.invalidResponse
+                }
+                guard available else { continue }
                 guard let text = record["expireTime"] as? String,
                       let expiresAt = expiry(from: text)
                 else {

@@ -45,10 +45,31 @@ final class ZAIResetsTests: XCTestCase {
         XCTAssertTrue(expiries.isEmpty)
     }
 
+    func testToleratesNullAndAbsentWindowLists() throws {
+        let withNull = Data(#"{"success":true,"data":{"fiveHourResets":[{"available":true,"expireTime":"2026-06-25 18:00:00"}],"weekResets":null}}"#.utf8)
+        let nullLine = try ZAIResetsMapper.line(from: withNull, now: Self.now)
+        guard case .values(_, let nullValues, _, let nullExpiries, _, _) = nullLine else {
+            return XCTFail("expected .values line")
+        }
+        XCTAssertEqual(nullValues.first?.number, 1)
+        XCTAssertEqual(nullExpiries, [RunwayISO8601.date(from: "2026-06-25T10:00:00Z")!])
+
+        let withAbsent = Data(#"{"success":true,"data":{"fiveHourResets":[]}}"#.utf8)
+        let absentLine = try ZAIResetsMapper.line(from: withAbsent, now: Self.now)
+        guard case .values(_, let absentValues, _, let absentExpiries, _, _) = absentLine else {
+            return XCTFail("expected .values line")
+        }
+        XCTAssertEqual(absentValues.first?.number, 0)
+        XCTAssertTrue(absentExpiries.isEmpty)
+    }
+
     func testRejectsMalformedResetsPayloads() {
         let malformed = [
             #"{"success":false,"data":{"fiveHourResets":[]}}"#,
+            #"{"success":true,"data":{}}"#,
             #"{"success":true,"data":{"fiveHourResets":"bad"}}"#,
+            #"{"success":true,"data":{"fiveHourResets":[{"expireTime":"2026-06-25 18:00:00"}]}}"#,
+            #"{"success":true,"data":{"fiveHourResets":[{"available":"yes","expireTime":"2026-06-25 18:00:00"}]}}"#,
             #"{"success":true,"data":{"fiveHourResets":[{"available":true,"expireTime":"2026-02-30 12:00:00"}]}}"#
         ]
         for json in malformed {
@@ -128,10 +149,46 @@ final class ZAIResetsTests: XCTestCase {
         XCTAssertFalse(http.requests.contains { $0.url == ZAIUsageClient.resetListURL })
     }
 
-    func testDefaultLayoutPlacesZAIResetsOnDemandAndUnpinned() {
+    func testResetsTransportAndMalformedBodyFailuresOmitRowWithoutFailingMeters() async {
+        let transportHTTP = RoutingHTTPClient { request in
+            switch request.url {
+            case ZAIUsageClient.quotaURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Self.quotaBody)
+            case ZAIUsageClient.resetListURL:
+                throw URLError(.timedOut)
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let transportSnapshot = await makeProvider(http: transportHTTP).refresh()
+        XCTAssertNil(transportSnapshot.errorText)
+        XCTAssertNotNil(transportSnapshot.line(label: "Session"))
+        XCTAssertNil(transportSnapshot.line(label: ZAIResetsMapper.lineLabel))
+
+        let malformedHTTP = RoutingHTTPClient { request in
+            switch request.url {
+            case ZAIUsageClient.quotaURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Self.quotaBody)
+            case ZAIUsageClient.resetListURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"success":true,"data":{}}"#.utf8))
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let malformedSnapshot = await makeProvider(http: malformedHTTP).refresh()
+        XCTAssertNil(malformedSnapshot.errorText)
+        XCTAssertNotNil(malformedSnapshot.line(label: "Session"))
+        XCTAssertNil(malformedSnapshot.line(label: ZAIResetsMapper.lineLabel))
+    }
+
+    func testDefaultLayoutPlacesZAIResetsOnDemandUnpinnedAndLast() {
         XCTAssertTrue(DefaultLayout.metricIDs.contains("zai.rateLimitResets"))
         XCTAssertTrue(DefaultLayout.expandedMetricIDs.contains("zai.rateLimitResets"))
         XCTAssertFalse(DefaultLayout.pinnedMetricIDs.contains("zai.rateLimitResets"))
+        XCTAssertEqual(
+            ZAIProvider().widgetDescriptors.map(\.id),
+            ["zai.session", "zai.weekly", "zai.webSearches", "zai.rateLimitResets"]
+        )
     }
 
     private func makeProvider(http: RoutingHTTPClient) -> ZAIProvider {
