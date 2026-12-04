@@ -19,7 +19,7 @@ When a pool's 5-hour window has no reset timestamp yet (`agy` reports epoch zero
 
 ## Where usage comes from
 
-Runway invokes `agy -p "/usage"` directly and parses its output. Runway does not read Antigravity's Keychain item, inspect running language-server processes, or call Google's OAuth or Cloud Code endpoints itself.
+Runway invokes `agy -p "/usage"` directly and parses its output. Runway does not read Antigravity's Keychain item, inspect running language-server processes, or call Google's OAuth or Cloud Code endpoints itself. Google's terms do not allow third-party apps to use the Antigravity login directly, and `agy` is the only supported way to read usage. Without the `agy` CLI, Runway cannot show Antigravity usage.
 
 To locate `agy`, Runway checks:
 

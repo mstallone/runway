@@ -49,74 +49,38 @@ struct AntigravityUsageClient: Sendable {
     /// Relative `PATH` entries (such as `.`) are skipped to avoid CWD hijacking. Potentially
     /// invokes the one-time login-shell capture, so call off the main actor.
     func resolveExecutable() -> String? {
-        var seenDirectories = Set<String>()
-
-        func search(_ directories: [String]) -> String? {
-            for expanded in Self.normalizedAbsoluteDirectories(directories) {
-                guard seenDirectories.insert(expanded).inserted else { continue }
-                let candidate = (expanded as NSString).appendingPathComponent(Self.executableName)
+        // Each source is read only when the previous one has no `agy`, so a hit on the process
+        // `PATH` never pays for the login-shell capture.
+        let searchOrder: [() -> [String]] = [
+            { Self.splitPath(processPath()) },
+            { Self.splitPath(loginShellPath()) },
+            { fallbackDirectories }
+        ]
+        for directories in searchOrder {
+            for directory in Self.absoluteDirectories(directories()) {
+                let candidate = (directory as NSString).appendingPathComponent(Self.executableName)
                 if isExecutableFile(candidate) {
                     return candidate
                 }
             }
-            return nil
         }
-
-        if let path = search(Self.splitPath(processPath())) {
-            return path
-        }
-        if let path = search(Self.splitPath(loginShellPath())) {
-            return path
-        }
-        return search(fallbackDirectories)
+        return nil
     }
 
     /// Execute `agy -p "/usage"` and return its stdout/stderr. Blocking subprocess I/O — call off
     /// the main actor.
     func fetchUsage() throws -> AntigravityCLIOutput {
-        let currentProcessPath = processPath()
-        let processDirs = Self.splitPath(currentProcessPath)
-
-        var seenDirectories = Set<String>()
-        func search(_ directories: [String]) -> String? {
-            for expanded in Self.normalizedAbsoluteDirectories(directories) {
-                guard seenDirectories.insert(expanded).inserted else { continue }
-                let candidate = (expanded as NSString).appendingPathComponent(Self.executableName)
-                if isExecutableFile(candidate) {
-                    return candidate
-                }
-            }
-            return nil
-        }
-
-        var shellDirs: [String]?
-        let executable: String?
-        if let fromProcess = search(processDirs) {
-            executable = fromProcess
-        } else {
-            let loadedShellDirs = Self.splitPath(loginShellPath())
-            shellDirs = loadedShellDirs
-            executable = search(loadedShellDirs) ?? search(fallbackDirectories)
-        }
-
-        guard let executable else {
+        guard let executable = resolveExecutable() else {
             AppLog.info(LogTag.plugin("antigravity"), "agy CLI not found on PATH or in standard locations")
             throw AntigravityError.cliNotFound
         }
-
-        let environment = Self.subprocessEnvironment(
-            executablePath: executable,
-            processDirectories: processDirs,
-            loginShellDirectories: shellDirs ?? Self.splitPath(loginShellPath()),
-            fallbackDirectories: fallbackDirectories
-        )
 
         let result: ProcessResult
         do {
             result = try processRunner.run(
                 executable: executable,
                 arguments: Self.usageArguments,
-                environment: environment,
+                environment: subprocessEnvironment(executable: executable),
                 timeout: Self.commandTimeout
             )
         } catch {
@@ -187,27 +151,18 @@ struct AntigravityUsageClient: Sendable {
         return nil
     }
 
-    private static func subprocessEnvironment(
-        executablePath: String,
-        processDirectories: [String],
-        loginShellDirectories: [String],
-        fallbackDirectories: [String]
-    ) -> [String: String] {
-        let executableDirectory = (executablePath as NSString).deletingLastPathComponent
+    /// `agy` runs with color off and a `PATH` that starts with its own directory, followed by every
+    /// directory searched for it, so anything it launches resolves the same way from a GUI launch.
+    private func subprocessEnvironment(executable: String) -> [String: String] {
+        let directories = [(executable as NSString).deletingLastPathComponent]
+            + Self.splitPath(processPath())
+            + Self.splitPath(loginShellPath())
+            + fallbackDirectories
         var seen = Set<String>()
-        var merged: [String] = []
-        for directory in normalizedAbsoluteDirectories(
-            [executableDirectory] + processDirectories + loginShellDirectories + fallbackDirectories
-        ) {
-            if seen.insert(directory).inserted {
-                merged.append(directory)
-            }
-        }
-        var env = ["NO_COLOR": "1"]
-        if !merged.isEmpty {
-            env["PATH"] = merged.joined(separator: ":")
-        }
-        return env
+        let path = Self.absoluteDirectories(directories)
+            .filter { seen.insert($0).inserted }
+            .joined(separator: ":")
+        return ["NO_COLOR": "1", "PATH": path]
     }
 
     private static func splitPath(_ path: String?) -> [String] {
@@ -215,7 +170,8 @@ struct AntigravityUsageClient: Sendable {
         return path.split(separator: ":").map(String.init)
     }
 
-    private static func normalizedAbsoluteDirectories(_ directories: [String]) -> [String] {
+    /// Trimmed, tilde-expanded absolute directories. Relative entries (such as `.`) are dropped.
+    private static func absoluteDirectories(_ directories: [String]) -> [String] {
         directories.compactMap { rawDirectory in
             let trimmed = rawDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }

@@ -203,25 +203,24 @@ enum AntigravityUsageMapper {
         return date.timeIntervalSince1970 > 0 ? date : nil
     }
 
+    /// Formats `agy` uses for local timestamps in its terminal table, such as `2026-12-07 22:52 PST`.
+    private static let localTimestampFormatters: [DateFormatter] = [
+        "yyyy-MM-dd HH:mm zzz",
+        "yyyy-MM-dd HH:mm:ss zzz",
+        "yyyy-MM-dd HH:mm X",
+        "yyyy-MM-dd HH:mm XX",
+        "yyyy-MM-dd HH:mm:ss X",
+        "yyyy-MM-dd HH:mm:ss XX"
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
     private static func parseLocalTimestamp(_ value: String) -> Date? {
-        let formats = [
-            "yyyy-MM-dd HH:mm zzz",
-            "yyyy-MM-dd HH:mm:ss zzz",
-            "yyyy-MM-dd HH:mm X",
-            "yyyy-MM-dd HH:mm XX",
-            "yyyy-MM-dd HH:mm:ss X",
-            "yyyy-MM-dd HH:mm:ss XX"
-        ]
-        for format in formats {
-            let formatter = DateFormatter()
-            formatter.calendar = Calendar(identifier: .gregorian)
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = format
-            if let date = formatter.date(from: value) {
-                return date
-            }
-        }
-        return nil
+        localTimestampFormatters.lazy.compactMap { $0.date(from: value) }.first
     }
 
     private static func redactedField(_ value: String) -> String {
