@@ -116,6 +116,9 @@ final class CopilotProvider: ProviderRuntime {
         do {
             let response = try await usageClient.fetchUsage(token: token.value)
 
+            if response.isGitHubRateLimited {
+                return ProviderSnapshot.error(provider: provider, error: CopilotUsageError.requestFailed(response.statusCode))
+            }
             if ProviderAuthRetry.isAuthFailure(response) {
                 return ProviderSnapshot.error(provider: provider, error: CopilotAuthError.tokenInvalid)
             }

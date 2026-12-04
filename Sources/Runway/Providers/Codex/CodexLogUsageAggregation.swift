@@ -63,6 +63,10 @@ extension CodexLogUsageScanner {
             guard seen.insert(key).inserted else { continue }
 
             let day = dayKeys.key(for: event.timestamp)
+            if CodexUsagePricing.isFreeAutoReview(model: event.model, timestamp: event.timestamp) {
+                accumulator.add(day: day, tokens: event.total, cost: 0, model: event.model)
+                continue
+            }
             let contextKey = PricingContextKey(
                 model: event.model, pricingModel: event.pricingModel, isFast: event.isFast,
                 isUltrafast: event.isUltrafast
