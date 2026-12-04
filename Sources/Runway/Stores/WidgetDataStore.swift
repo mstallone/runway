@@ -899,6 +899,10 @@ final class WidgetDataStore {
     /// alone does not warrant replacing rows when the rest of the card has data.
     func usageUnavailableMessage(for providerID: String, placedDescriptors: [WidgetDescriptor]) -> String? {
         guard let message = headerNotice(for: providerID) else { return nil }
+        if errorMessage(for: providerID) == nil,
+           snapshots[providerID]?.warningReplacesEmptyRows == false {
+            return nil
+        }
         let rows = placedDescriptors.filter { $0.providerID == providerID }.map { data(for: $0) }
         let hasEmptyBars = rows.contains { $0.isBounded && !$0.hasData }
         return hasEmptyBars || !rows.contains(where: \.hasData) ? message : nil

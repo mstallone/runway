@@ -262,6 +262,7 @@ final class CodexProvider: ProviderRuntime {
         if history != nil {
             MetricLine.appendNoDataIfNeeded(&mapped.lines)
         }
+        let isPendingHistoryNotice = authWarning == nil && pendingHistoryWarning != nil
         return ProviderSnapshot.make(
             provider: provider,
             plan: mapped.plan,
@@ -270,6 +271,7 @@ final class CodexProvider: ProviderRuntime {
             usageHistory: history?.usageHistory,
             warning: authWarning ?? pendingHistoryWarning,
             warningIsConnectPrompt: authWarning != nil && warningIsConnectPrompt,
+            warningReplacesEmptyRows: isPendingHistoryNotice ? false : nil,
             // Only an auth/keychain notice means login is unavailable; a slow local scan never does.
             loginRequired: authWarning != nil
         )

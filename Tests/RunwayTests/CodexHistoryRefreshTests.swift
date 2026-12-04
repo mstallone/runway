@@ -24,17 +24,22 @@ final class CodexHistoryRefreshTests: XCTestCase {
 
         // Scan 1 finishes; third call collects 42 and starts scan 2 (still slow) without overlap.
         continuations[0].resume(returning: 42)
-        while !refresh.hasRetainedResult { await Task.yield() }
+        while !refresh.hasCompletedResult { await Task.yield() }
         let collected = await refresh.value(wait: .zero, operation: operation)
         XCTAssertEqual(collected, 42)
         while continuations.count < 2 { await Task.yield() }
         XCTAssertEqual(starts, 2)
 
-        // Scan 2 finishes; fourth call gets fresh 44 when the next scan lands within budget.
+        // A quick repeat refresh while scan 2 is still running keeps returning 42 (never flips back to nil).
+        let repeated = await refresh.value(wait: .zero, operation: operation)
+        XCTAssertEqual(repeated, 42, "latest completed result must remain available while the follow-up scan runs")
+        XCTAssertEqual(starts, 2)
+
+        // Scan 2 finishes; next call gets fresh 44 when the follow-up scan lands within budget.
         continuations[1].resume(returning: 43)
-        while !refresh.hasRetainedResult { await Task.yield() }
+        while !refresh.hasCompletedResult { await Task.yield() }
         let next = await refresh.value(wait: .seconds(1)) { 44 }
-        XCTAssertEqual(next, 44, "when the fresh scan lands within budget, it supersedes the retained value")
+        XCTAssertEqual(next, 44, "when the fresh scan lands within budget, it supersedes the previous value")
     }
 
     func testCancelledWaitDoesNotDiscardInFlightScan() async {
@@ -50,17 +55,23 @@ final class CodexHistoryRefreshTests: XCTestCase {
         let cancelled = await waiter.value
         XCTAssertNil(cancelled)
 
-        // Start a second waiter while scan 1 is still in flight; it must attach instead of starting a duplicate.
-        let secondWaiter = Task {
-            await refresh.value(wait: .seconds(1)) {
-                XCTFail("Duplicate scan")
-                return 0
-            }
+        // While scan 1 is still in flight, another caller must attach rather than start a duplicate.
+        let whileInFlight = await refresh.value(wait: .zero) {
+            XCTFail("Duplicate scan")
+            return 0
         }
-        await Task.yield()
+        XCTAssertNil(whileInFlight)
+
+        // Once scan 1 completes, its result is retained for the next caller.
         release?.resume(returning: 9)
-        let recovered = await secondWaiter.value
+        while !refresh.hasCompletedResult { await Task.yield() }
+        var followUp: CheckedContinuation<Int, Never>?
+        let recovered = await refresh.value(wait: .zero) {
+            await withCheckedContinuation { followUp = $0 }
+        }
         XCTAssertEqual(recovered, 9)
+        while followUp == nil { await Task.yield() }
+        followUp?.resume(returning: 10)
     }
 
     func testCancelledWaitWithRetainedResultDoesNotStartDuplicateScan() async {
@@ -72,13 +83,13 @@ final class CodexHistoryRefreshTests: XCTestCase {
             return await withCheckedContinuation { continuations.append($0) }
         }
 
-        // Seed a retained result (10) from scan 1.
+        // Seed a completed result (10) from scan 1.
         _ = await refresh.value(wait: .zero, operation: operation)
         while continuations.isEmpty { await Task.yield() }
         continuations[0].resume(returning: 10)
-        while !refresh.hasRetainedResult { await Task.yield() }
+        while !refresh.hasCompletedResult { await Task.yield() }
 
-        // Waiter 2 consumes retained 10, starts scan 2, then gets cancelled before scan 2 finishes.
+        // Waiter 2 starts scan 2, then gets cancelled before scan 2 finishes.
         let waiter2 = Task {
             await refresh.value(wait: .seconds(30), operation: operation)
         }
@@ -88,13 +99,13 @@ final class CodexHistoryRefreshTests: XCTestCase {
         let cancelled = await waiter2.value
         XCTAssertNil(cancelled)
 
-        // Waiter 3 arrives while scan 2 is still in flight: must NOT start scan 3, and returns retained 10.
+        // Waiter 3 arrives while scan 2 is still in flight: must NOT start scan 3, and returns latest 10.
         let fallback = await refresh.value(wait: .zero, operation: operation)
         XCTAssertEqual(fallback, 10)
         XCTAssertEqual(starts, 2, "must not start a third scan while scan 2 is still running")
 
         continuations[1].resume(returning: 20)
-        while !refresh.hasRetainedResult { await Task.yield() }
+        while !refresh.hasCompletedResult { await Task.yield() }
         let collected = await refresh.value(wait: .zero, operation: operation)
         XCTAssertEqual(collected, 20)
         while continuations.count < 3 { await Task.yield() }
@@ -330,12 +341,19 @@ final class CodexHistoryRefreshTests: XCTestCase {
         XCTAssertNotNil(store.snapshots["codex"], "seeded last-good snapshot should load from cache")
 
         // Force refresh hits the gated scan -> publishes live Weekly + resets + pending notice,
-        // preserves last-good Today spend, and unlocks reset-credit reminders (`canNotify == true`).
+        // preserves last-good Today spend, unlocks reset-credit reminders (`canNotify == true`),
+        // and does not replace an empty bounded row (Session) with a failure-style card notice.
         let outcome = await store.refresh(providerID: "codex", force: true)
         XCTAssertEqual(outcome, .refreshed)
         XCTAssertEqual(store.snapshots["codex"]?.warning, "Local token history is still updating.")
         XCTAssertNotNil(store.snapshots["codex"]?.line(label: "Weekly"))
         XCTAssertNotNil(store.snapshots["codex"]?.line(label: "Today"), "last-good spend history must be preserved while pending")
+        let sessionDescriptor = try XCTUnwrap(codex.widgetDescriptors.first { $0.id == "codex.session" })
+        XCTAssertFalse(store.data(for: sessionDescriptor).hasData, "Session bar has no data in this fixture")
+        XCTAssertNil(
+            store.usageUnavailableMessage(for: "codex", placedDescriptors: codex.widgetDescriptors),
+            "informational pending-history notice must not replace empty bounded rows with a failure notice"
+        )
         let reminderMetrics = store.resetExpiryNotificationMetrics()
         XCTAssertEqual(reminderMetrics.count, 1)
         XCTAssertEqual(reminderMetrics.first?.canNotify, true, "pending-history notice must not block reset reminders")
@@ -372,10 +390,8 @@ final class CodexHistoryRefreshTests: XCTestCase {
 private actor PricingGate {
     private var released = false
     private var continuation: CheckedContinuation<Void, Never>?
-    private(set) var starts = 0
 
     func value() async -> ModelPricing {
-        starts += 1
         if !released {
             await withCheckedContinuation { continuation = $0 }
         }
