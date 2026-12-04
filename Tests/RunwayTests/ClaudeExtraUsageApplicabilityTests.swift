@@ -140,6 +140,39 @@ final class ClaudeExtraUsageApplicabilityTests: XCTestCase {
         XCTAssertNil(rateLimited.applicableMetricIDs)
     }
 
+    func testRateLimitedRefreshPreservesDisabledExtraUsageEvenWhenAllLaunchWindowsLapsed() async {
+        let http = RoutingHTTPClient { _ in
+            HTTPResponse(statusCode: 429, headers: ["retry-after": "60"], body: Data())
+        }
+        let provider = makeProvider(
+            http: http,
+            stateFile: #"{"oauthAccount":{"accountUuid":"acct-1","organizationUuid":"org-1"}}"#
+        )
+        let launchApplicable = Set(provider.widgetDescriptors.map(\.id)).subtracting(["claude.extra"])
+        let launchSnapshot = ProviderSnapshot.make(
+            provider: provider.provider,
+            plan: "Pro",
+            lines: [
+                .progress(
+                    label: "Session",
+                    used: 30,
+                    limit: 100,
+                    format: .percent,
+                    resetsAt: Self.now.addingTimeInterval(-3600),
+                    periodDurationMs: MetricPeriod.sessionMs
+                )
+            ],
+            refreshedAt: Self.now.addingTimeInterval(-7200),
+            applicableMetricIDs: launchApplicable
+        )
+        provider.adoptLaunchSnapshot(launchSnapshot, producedByIdentityKey: "acct-1|org-1")
+
+        let rateLimited = await provider.refresh()
+        XCTAssertNil(rateLimited.line(label: "Session"))
+        XCTAssertFalse(rateLimited.applicableMetricIDs?.contains("claude.extra") ?? true)
+        XCTAssertTrue(rateLimited.applicableMetricIDs?.contains("claude.session") ?? false)
+    }
+
     private func makeProvider(
         provider: Provider = ClaudeProvider.makeProvider(),
         body: String = "{}",

@@ -103,7 +103,9 @@ struct ClaudeLiveUsageCache {
         let serving = lastGood != nil ? "last-good usage" : fallback != nil ? "launch-cached limits" : "badge"
         AppLog.info(LogTag.plugin("claude"), "rate-limited (\(cooldownActive ? "cooldown active, " : "")serving \(serving))")
         guard var mapped = fallback else {
-            return ClaudeUsageMapper.rateLimitedUsage(credentials: credentials, retryAfterSeconds: retryAfterSeconds)
+            var badge = ClaudeUsageMapper.rateLimitedUsage(credentials: credentials, retryAfterSeconds: retryAfterSeconds)
+            badge.extraUsageDisabled = launchExtraUsageDisabled(for: state)
+            return badge
         }
         // The cached mapping's plan is from fetch time; the tier can change during a long cooldown,
         // so re-derive it from the credentials the caller just loaded.
@@ -161,17 +163,21 @@ struct ClaudeLiveUsageCache {
             }
         }
         guard !lines.isEmpty else { return nil }
-        // Relies on `<providerID>.extra` being the only ID `ClaudeProvider` ever removes from
-        // `applicableMetricIDs`: a non-nil set omitting `.extra` means Extra Usage was reported off.
-        let extraUsageDisabled = launchSnapshot.snapshot.applicableMetricIDs
-            .map { !$0.contains("\(launchSnapshot.snapshot.providerID).extra") } ?? false
         return ClaudeMappedUsage(
             plan: launchSnapshot.snapshot.plan,
             lines: lines,
             limitsFetchedAt: launchSnapshot.snapshot.refreshedAt,
             limitsIdentityKey: launchSnapshot.identityKey,
-            extraUsageDisabled: extraUsageDisabled
+            extraUsageDisabled: launchExtraUsageDisabled(for: state)
         )
+    }
+
+    private func launchExtraUsageDisabled(for state: ClaudeCredentialState) -> Bool {
+        guard let launchSnapshot,
+              state.stateFileIdentityKey == launchSnapshot.identityKey,
+              let applicable = launchSnapshot.snapshot.applicableMetricIDs
+        else { return false }
+        return !applicable.contains("\(launchSnapshot.snapshot.providerID).extra")
     }
 
     private static func fingerprint(_ credentials: ClaudeOAuth) -> Data {
