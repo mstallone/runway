@@ -286,7 +286,7 @@ final class CursorProvider: ProviderRuntime {
             return
         }
         if needsOnDemand {
-            CursorUsageSummaryMapper.appendMissingOnDemand(from: summary, to: &mapped.lines)
+            CursorUsageSummaryMapper.appendMissingOnDemand(from: summary, to: &mapped.lines, lineTitles: &mapped.lineTitles)
         }
         let summaryMembership = (summary["membershipType"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
