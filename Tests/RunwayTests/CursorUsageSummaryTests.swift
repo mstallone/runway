@@ -93,6 +93,33 @@ final class CursorUsageSummaryMapperTests: XCTestCase {
         XCTAssertEqual(progress(mapped.lines, "On-demand")?.limit, 1_000)
     }
 
+    func testEnterpriseMembershipOverridesProPlanInfoAndAppendsMissingOnDemand() throws {
+        XCTAssertEqual(
+            CursorUsageMapper.resolvedPlanLabel(planInfoName: "Pro", membershipType: "enterprise"),
+            "Enterprise"
+        )
+        XCTAssertEqual(
+            CursorUsageMapper.resolvedPlanLabel(planInfoName: "Pro Plan", membershipType: "team"),
+            "Team"
+        )
+        XCTAssertEqual(
+            CursorUsageMapper.routingPlanName(planInfoName: nil, membershipType: "pro"),
+            nil,
+            "personal membership must not fill an empty GetPlanInfo result"
+        )
+
+        var lines: [MetricLine] = [.progress(label: "Total usage", used: 12, limit: 100, format: .percent)]
+        CursorUsageSummaryMapper.appendMissingOnDemand(
+            from: [
+                "membershipType": "enterprise",
+                "individualUsage": ["onDemand": ["enabled": true, "used": 2500, "limit": 10_000]]
+            ],
+            to: &lines
+        )
+        XCTAssertEqual(progress(lines, "On-demand")?.used, 25)
+        XCTAssertEqual(progress(lines, "On-demand")?.limit, 100)
+    }
+
     func testPositiveRemainingDeltaWinsOverReportedZeroSpend() throws {
         let mapped = try CursorUsageSummaryMapper.map(
             summary: [

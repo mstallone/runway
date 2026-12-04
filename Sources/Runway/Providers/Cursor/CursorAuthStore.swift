@@ -7,7 +7,15 @@ struct CursorAuthState: Hashable, Sendable {
     }
 
     var accessToken: String?
+    /// Lowercased `cursorAuth/stripeMembershipType` from Cursor's state DB when proven for this login.
+    var membershipType: String?
     var source: Source
+
+    init(accessToken: String?, membershipType: String? = nil, source: Source) {
+        self.accessToken = accessToken
+        self.membershipType = membershipType
+        self.source = source
+    }
 }
 
 enum CursorAuthError: Error, LocalizedError, Equatable {
@@ -142,7 +150,11 @@ struct CursorAuthStore: Sendable {
                    subjectsDiffer,
                    let keychainAccessToken,
                    !isExpired(keychainAccessToken) {
-                    return .state(CursorAuthState(accessToken: keychainAccessToken, source: .keychain))
+                    return .state(CursorAuthState(
+                    accessToken: keychainAccessToken,
+                    membershipType: sqliteMembershipType,
+                    source: .keychain
+                ))
                 }
             }
 
@@ -157,7 +169,11 @@ struct CursorAuthStore: Sendable {
                let subject = Self.tokenSubject(sqliteAccessToken),
                subject == Self.tokenSubject(keychainAccessToken)
             {
-                return .state(CursorAuthState(accessToken: keychainAccessToken, source: .keychain))
+                return .state(CursorAuthState(
+                    accessToken: keychainAccessToken,
+                    membershipType: sqliteMembershipType,
+                    source: .keychain
+                ))
             }
 
             // The selected token is dead and a protected item may hold a live one for this account.
@@ -167,7 +183,11 @@ struct CursorAuthStore: Sendable {
                 return unreadableLoad
             }
 
-            return .state(CursorAuthState(accessToken: sqliteAccessToken, source: .sqlite))
+            return .state(CursorAuthState(
+                accessToken: sqliteAccessToken,
+                membershipType: sqliteMembershipType,
+                source: .sqlite
+            ))
         }
 
         // A protected item is a real login footprint (`hasLocalCredentials` must see it); only a
