@@ -515,6 +515,33 @@ final class ClaudeUsageMapperTests: XCTestCase {
         XCTAssertNil(disabledMapped.lines.first(where: { $0.label == "Extra usage spent" }))
     }
 
+    @MainActor
+    func testEnterprisePlanTitlesExtraUsageRowSpend() throws {
+        let claude = ClaudeProvider()
+        let descriptor = try XCTUnwrap(claude.widgetDescriptors.first { $0.id == "claude.extra" })
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "ClaudeEnterpriseSpend.\(UUID().uuidString)"))
+        let store = WidgetDataStore(registry: .from([claude]), providers: [claude], defaults: defaults)
+        let extraLine = MetricLine.progress(label: "Extra usage spent", used: 42, limit: 100, format: .dollars)
+
+        store.snapshots["claude"] = ProviderSnapshot.make(
+            provider: claude.provider,
+            plan: "Enterprise",
+            lines: [extraLine],
+            lineTitles: ClaudeUsageMapper.lineTitles(plan: "Enterprise"),
+            refreshedAt: Date()
+        )
+        XCTAssertEqual(store.data(for: descriptor).title, "Spend")
+
+        store.snapshots["claude"] = ProviderSnapshot.make(
+            provider: claude.provider,
+            plan: "Max",
+            lines: [extraLine],
+            lineTitles: ClaudeUsageMapper.lineTitles(plan: "Max"),
+            refreshedAt: Date()
+        )
+        XCTAssertEqual(store.data(for: descriptor).title, "Extra Usage")
+    }
+
     func testMapsResetsAtFromMicrosecondTimestampWithoutTimezone() throws {
         let response = HTTPResponse(
             statusCode: 200,

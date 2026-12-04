@@ -10,6 +10,8 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     var displayName: String
     var plan: String?
     var lines: [MetricLine]
+    /// Row titles overridden for this reading, keyed by metric line label. Optional for cached snapshots.
+    var lineTitles: [String: String]?
     var refreshedAt: Date
     /// Raw normalized daily history used to build spend rows. This always belongs to this Mac; peer
     /// history is combined only in the in-memory rendered view and is never written into the cache.
@@ -60,6 +62,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         displayName: String,
         plan: String? = nil,
         lines: [MetricLine],
+        lineTitles: [String: String]? = nil,
         refreshedAt: Date = Date(),
         usageHistory: ProviderUsageHistory? = nil,
         applicableMetricIDs: Set<String>? = nil,
@@ -72,6 +75,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         self.displayName = displayName
         self.plan = plan
         self.lines = lines
+        self.lineTitles = lineTitles?.isEmpty == true ? nil : lineTitles
         self.refreshedAt = refreshedAt
         self.usageHistory = usageHistory
         self.applicableMetricIDs = applicableMetricIDs
@@ -92,6 +96,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         provider: Provider,
         plan: String?,
         lines: [MetricLine],
+        lineTitles: [String: String]? = nil,
         refreshedAt: Date,
         usageHistory: ProviderUsageHistory? = nil,
         applicableMetricIDs: Set<String>? = nil,
@@ -105,6 +110,7 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
             displayName: provider.displayName,
             plan: plan,
             lines: lines,
+            lineTitles: lineTitles,
             refreshedAt: refreshedAt,
             usageHistory: usageHistory,
             applicableMetricIDs: applicableMetricIDs,
