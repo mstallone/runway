@@ -93,6 +93,15 @@ final class PopoverKeyReaderTests: XCTestCase {
         XCTAssertEqual(PopoverKeyReader.Action(ret), .return)
     }
 
+    func testModalEscapeInterceptsOnlyPlainEscapeWithoutMarkedText() {
+        XCTAssertTrue(PopoverKeyReader.shouldInterceptModalEscape(action: .escape, hasMarkedText: false))
+        XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .escape, hasMarkedText: true))
+        XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .return, hasMarkedText: false))
+        XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .undo, hasMarkedText: false))
+        XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .settings, hasMarkedText: false))
+        XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .memory, hasMarkedText: false))
+    }
+
     private func keyDown(
         characters: String,
         charactersIgnoringModifiers: String? = nil,

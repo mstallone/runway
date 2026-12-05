@@ -17,14 +17,13 @@ struct WidgetGroupedListView: View {
     let groups: [ProviderGroup]
     let reorderSpaceName: String
     @Binding var reorderLift: ReorderLift?
+    /// Requests the dashboard's in-panel Rename Card modal for the given card ID.
+    let onRenameCard: (String) -> Void
 
     // Not `private`: the reorder and family-card extensions live in sibling files.
     @State var rowFrames = ReorderFrameStore()
     @State var activeProviderID: String?
     @State var activeMetricID: String?
-    /// The card the "Rename…" alert is currently editing; `nil` when the alert is closed.
-    @State private var renameCardID: String?
-    @State private var renameDraft = ""
     @AppStorage(AccountCardGrouping.key) var groupsAccounts = false
     let density = DensitySetting.compact
 
@@ -42,25 +41,6 @@ struct WidgetGroupedListView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(Motion.spring, value: groups.map(\.provider.id))
-        .alert("Rename Card", isPresented: isRenamePresented) {
-            TextField("Name", text: $renameDraft)
-            Button("Rename") {
-                if let renameCardID {
-                    // A cleared field resets the card back to its derived name.
-                    container.accounts.rename(cardID: renameCardID, to: renameDraft)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Leave the name empty to go back to the default.")
-        }
-    }
-
-    private var isRenamePresented: Binding<Bool> {
-        Binding(
-            get: { renameCardID != nil },
-            set: { if !$0 { renameCardID = nil } }
-        )
     }
 
     /// The cards as dashboard sections: one per card, or one per provider when **Group Accounts
@@ -145,12 +125,7 @@ struct WidgetGroupedListView: View {
             // whose identity has been observed at least once.
             if container.canRename(group.provider.id) {
                 Button("Rename…") {
-                    // Seed with the STORED rename (empty when none), not the derived title —
-                    // confirming an untouched field must stay "no rename", not freeze the derived
-                    // name into a custom label that future account-label updates can't refresh.
-                    renameDraft = container.accounts
-                        .record(backingCardID: group.provider.id)?.customLabel ?? ""
-                    renameCardID = group.provider.id
+                    onRenameCard(group.provider.id)
                 }
             }
             Button("Customize…") {

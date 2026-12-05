@@ -111,10 +111,11 @@ struct DashboardView: View {
     /// `pendingExpansion`, and inferring "clean" from that let a third rapid toggle learn from an
     /// intermediate measurement.
     @State private var expansionSettling = false
-    /// Drives the macOS-native confirmation sheet for the Customize "reset all" button. The alert
-    /// attaches to this panel as a sheet (see `StatusItemController`'s attached-sheet guard), so a
-    /// click on its buttons can't be misread as an outside click that dismisses the popover.
-    @State private var isPresentingResetAllConfirm = false
+    /// Active in-panel modal (`Rename Card` or `Reset All Customization?`), rendered inside the
+    /// visual panel frame so its scrim and centering match the visible view height rather than the
+    /// taller transparent window (see `PopoverModalOverlay`).
+    @State private var activeModal: PopoverModal?
+    @State private var renameDraft = ""
     /// Shared horizontal inset for dashboard content and fixed chrome.
     private static let outerPadding: CGFloat = 14
     /// Breathing room between the bottom of the scrolling content and the pinned footer. Kept small
@@ -139,6 +140,9 @@ struct DashboardView: View {
 
     var body: some View {
         modeBody
+            .allowsHitTesting(activeModal == nil)
+            .disabled(activeModal != nil)
+            .accessibilityHidden(activeModal != nil)
             .frame(width: Self.popoverWidth)
             // The visual panel: exactly `animatedHeight` tall, growing and shrinking purely inside the
             // fixed-size window (see `PanelHeightController` — the window opens at the screen-clamped
@@ -165,6 +169,23 @@ struct DashboardView: View {
                     ReorderLiftPreview(lift: reorderLift)
                 }
             }
+            // Inside the height frame and rounded clip so the dimmed scrim matches the visible view
+            // height and panel corners instead of spilling into the transparent window headroom below.
+            .overlay {
+                if let activeModal {
+                    PopoverModalOverlay(
+                        modal: activeModal,
+                        renameDraft: $renameDraft,
+                        onConfirmRename: commitRename,
+                        onConfirmResetAll: confirmResetAll,
+                        onCancel: dismissModal
+                    )
+                    // Identity outer transition + zIndex lets the inner scrim opacity and card
+                    // scale transitions run independently on both insertion and removal.
+                    .transition(.identity)
+                    .zIndex(1)
+                }
+            }
             // Round the visual panel itself. The host layer's mask only rounds the window bounds, which
             // only coincide with the panel when the content happens to fill the whole window.
             .clipShape(RoundedRectangle(cornerRadius: StatusItemController.cornerRadius, style: .continuous))
@@ -186,6 +207,11 @@ struct DashboardView: View {
                 // dashboard from Customize — matching Esc and the back navigation. Always
                 // consumed, so a bare Return can't fall through and dismiss the popover.
                 PopoverKeyReader(
+                    onModalEscape: {
+                        guard activeModal != nil else { return false }
+                        dismissModal()
+                        return true
+                    },
                     onEscape: {
                         // From a provider's L2 detail, back out to the L1 list first; only from L1
                         // drop to the dashboard. Pressing Esc again from L1 closes the popover.
@@ -198,6 +224,12 @@ struct DashboardView: View {
                         return true
                     },
                     onReturn: {
+                        if let activeModal {
+                            if case .renameCard(let cardID) = activeModal {
+                                commitRename(cardID: cardID)
+                            }
+                            return true
+                        }
                         // From a provider's L2 detail, back out to the L1 list first — matching Esc —
                         // so Return steps L2 → L1 → dashboard instead of jumping L2 → dashboard.
                         if layout.customizeProviderID != nil {
@@ -230,6 +262,7 @@ struct DashboardView: View {
                     // (those keep their own ⌘Z), so returning false would only let AppKit beep on an empty
                     // undo. With nothing to undo we swallow it silently instead.
                     onUndo: {
+                        guard activeModal == nil else { return true }
                         guard layout.canUndo else { return true }
                         withAnimation(Motion.spring) { _ = layout.undo() }
                         return true
@@ -271,13 +304,13 @@ struct DashboardView: View {
                 measurementSettleTask = nil
                 pendingExpansion = nil
                 expansionSettling = false
+                // Dismiss any modal that no longer belongs to the destination screen.
+                dropInvalidModal()
             }
-            // The Reset All alert attaches to the Customize L1 nav bar. Leaving the list — back to the
-            // dashboard or into a provider's L2 detail — unmounts that host, which dismisses the alert
-            // but leaves `isPresentingResetAllConfirm` `true`. Drop it whenever L1 stops being visible
-            // so the destructive confirmation can't reappear stale on return without a fresh tap.
-            .onChange(of: layout.screen == .customize && layout.customizeProviderID == nil) { _, isL1Visible in
-                if !isL1Visible { isPresentingResetAllConfirm = false }
+            // Leaving the Customize L1 list into an L2 provider detail must drop a pending Reset All
+            // modal so the destructive confirmation can't reappear stale on return.
+            .onChange(of: layout.customizeProviderID) {
+                dropInvalidModal()
             }
             // Each screen switch mounts the destination at its directional entrance
             // (`slideProgress = 0`), then springs it to rest on the next runloop tick. Deferring the
@@ -586,9 +619,10 @@ struct DashboardView: View {
         // since the layout store survives the popover and only the timer clears it.
         layout.clearShareConfirmation()
         layout.clearCustomizationNotice()
-        // Dismiss a pending Reset All confirmation if the popover closes mid-alert — the SwiftUI tree
-        // survives `orderOut`, so without this the sheet would reappear stale on the next open.
-        isPresentingResetAllConfirm = false
+        // Dismiss any open in-panel modal if the popover closes — the SwiftUI tree survives
+        // `orderOut`, so without this the overlay would reappear stale on the next open.
+        activeModal = nil
+        renameDraft = ""
         // A debounce armed just before the close would otherwise fire ~120ms after `orderOut` and
         // spring a hidden panel (per-frame layout and backdrop work with nothing on screen). The
         // close-time settle re-measures the collapsed tree anyway, and its hidden-branch walk
@@ -729,11 +763,7 @@ struct DashboardView: View {
                     layout: layout,
                     height: Self.topBarHeight,
                     horizontalPadding: Self.footerHorizontalPadding,
-                    onResetAll: {
-                        layout.resetToDefault()
-                        container.reseedEnabledProviders()
-                    },
-                    isPresentingResetAllConfirm: $isPresentingResetAllConfirm
+                    onRequestResetAll: { presentModal(.resetAllCustomization) }
                 )
             }
             .pinnedFooter(spacing: 0) {
@@ -769,7 +799,8 @@ struct DashboardView: View {
                 horizontalPadding: Self.outerPadding,
                 bottomGap: Self.contentBottomGap,
                 reorderLift: $reorderLift,
-                scrollPosition: $dashboardScrollPosition
+                scrollPosition: $dashboardScrollPosition,
+                onRenameCard: presentRenameModal
             )
         case .customize:
             CustomizeView(
@@ -777,6 +808,52 @@ struct DashboardView: View {
                 reorderSpaceName: Self.reorderSpace,
                 reorderLift: $reorderLift
             )
+        }
+    }
+
+    // MARK: - In-panel modals
+
+    private func presentRenameModal(cardID: String) {
+        // Seed with the STORED rename (empty when none), not the derived title — confirming an
+        // untouched field must stay "no rename", not freeze the derived name into a custom label
+        // that future account-label updates can't refresh.
+        renameDraft = container.accounts.record(backingCardID: cardID)?.customLabel ?? ""
+        presentModal(.renameCard(cardID: cardID))
+    }
+
+    private func presentModal(_ modal: PopoverModal) {
+        reorderLift = nil
+        HoverTooltips.dismissAll()
+        HoverPopoverState.dismissAll()
+        withAnimation(Motion.snappy) {
+            activeModal = modal
+        }
+    }
+
+    private func dismissModal() {
+        withAnimation(Motion.snappy) {
+            activeModal = nil
+        }
+    }
+
+    private func dropInvalidModal() {
+        if let modal = activeModal,
+           !modal.isValid(on: layout.screen, customizeProviderID: layout.customizeProviderID) {
+            activeModal = nil
+        }
+    }
+
+    private func commitRename(cardID: String) {
+        // A cleared field resets the card back to its derived name.
+        container.accounts.rename(cardID: cardID, to: renameDraft)
+        dismissModal()
+    }
+
+    private func confirmResetAll() {
+        dismissModal()
+        withAnimation(Motion.spring) {
+            layout.resetToDefault()
+            container.reseedEnabledProviders()
         }
     }
 
