@@ -46,6 +46,7 @@ enum LayoutBootstrap {
             .map { PlacedWidget(descriptorID: $0) }
         let seededResult = seedNewDefaultMetrics(
             into: startingPlaced,
+            savedPlaced: savedPlaced,
             persistence: persistence,
             hasStoredLayout: hasStoredLayout,
             registry: registry,
@@ -100,7 +101,7 @@ enum LayoutBootstrap {
 
         // A newly-shipped default metric is new to an existing user, so it may safely start below the
         // caret when that is its declared default. Metrics they already had are never silently hidden.
-        let newlyExpanded = Set(seededResult.newlyPlaced)
+        let newlyExpanded = Set(seededResult.newlyIntroduced)
             .intersection(defaults.expandedMetricIDs)
             .filter { registry.descriptor(id: $0) != nil }
         if !newlyExpanded.isSubset(of: expandedMetricIDs) {
@@ -150,12 +151,13 @@ enum LayoutBootstrap {
         let seededDefaults: Set<String>
         let shouldPersistPlaced: Bool
         let shouldPersistSeededDefaults: Bool
-        let newlyPlaced: [String]
+        let newlyIntroduced: [String]
         let newAccountProviderIDs: Set<String>
     }
 
     private static func seedNewDefaultMetrics(
         into placed: [PlacedWidget],
+        savedPlaced: [PlacedWidget]?,
         persistence: LayoutPersistence,
         hasStoredLayout: Bool,
         registry: WidgetRegistry,
@@ -182,8 +184,17 @@ enum LayoutBootstrap {
             shouldPersistSeededDefaults = true
         }
 
-        let placedIDs = Set(placed.map(\.descriptorID))
-        let toAdd = knownDefaults.filter { !seededDefaults.contains($0) && !placedIDs.contains($0) }
+        // When `savedPlaced` is nil (an uncustomized install whose first launch persisted
+        // `seededDefaults` and `expandedMetrics` without persisting `placed`), `placed` was
+        // freshly derived from `defaults.metricIDs` and already includes newly shipped metrics.
+        // Filter against persisted `savedPlaced` ids so newly introduced On Demand metrics still
+        // enter `expandedMetricIDs`, while metrics the user already had in a saved layout are
+        // never silently hidden.
+        let savedPlacedIDs = Set((savedPlaced ?? []).map(\.descriptorID))
+        let newlyIntroduced = knownDefaults.filter {
+            !seededDefaults.contains($0) && !savedPlacedIDs.contains($0)
+        }
+        let toAdd = savedPlaced == nil ? [] : newlyIntroduced
         let previouslySeededProviderIDs = Set(seededDefaults.compactMap {
             registry.descriptor(id: $0)?.providerID
         })
@@ -201,7 +212,7 @@ enum LayoutBootstrap {
             seededDefaults: nextSeededDefaults,
             shouldPersistPlaced: !toAdd.isEmpty,
             shouldPersistSeededDefaults: shouldPersistSeededDefaults,
-            newlyPlaced: toAdd,
+            newlyIntroduced: newlyIntroduced,
             newAccountProviderIDs: newAccountProviderIDs
         )
     }

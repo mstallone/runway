@@ -54,6 +54,33 @@ final class AntigravityLayoutTests: XCTestCase {
                        "a metric the user already lived with is never silently tucked away")
     }
 
+    func testUncustomizedFreshInstallUpgradePlacesAntigravityHistoryOnDemand() {
+        // Exact v0.9.0 uncustomized fresh-install state: seededDefaults and expandedMetrics were
+        // persisted with the 4 quota metrics, while `layout` (`placed`) was never saved.
+        let defaults = makeDefaults("UncustomizedUpgrade")
+        saveStored([
+            "antigravity.geminiPro", "antigravity.geminiWeekly",
+            "antigravity.claude", "antigravity.claudeWeekly"
+        ], forKey: "layout.seededDefaults", in: defaults)
+        defaults.set(
+            ["antigravity.claude", "antigravity.claudeWeekly"],
+            forKey: "layout.expandedMetrics"
+        )
+
+        let store = LayoutStore(registry: .antigravityOnly, defaults: defaults, storageKey: "layout")
+
+        let group = store.customizeGroups.first { $0.provider.id == "antigravity" }
+        XCTAssertEqual(group?.alwaysShownMetrics.map(\.id), ["antigravity.geminiPro", "antigravity.geminiWeekly"])
+        XCTAssertEqual(group?.expandedMetrics.map(\.id), [
+            "antigravity.claude", "antigravity.claudeWeekly",
+            "antigravity.trend", "antigravity.today", "antigravity.yesterday", "antigravity.last30"
+        ])
+        XCTAssertTrue(
+            Set(defaults.stringArray(forKey: "layout.expandedMetrics") ?? [])
+                .isSuperset(of: ["antigravity.trend", "antigravity.today", "antigravity.yesterday", "antigravity.last30"])
+        )
+    }
+
     func testSavedGeminiFlashStateStaysInvisibleWhileItsTombstonesAreRetained() {
         // `antigravity.geminiFlash` no longer exists, so live registry lookups keep it out of the UI.
         // Its saved state remains as a harmless tombstone because an unknown descriptor can also be a
