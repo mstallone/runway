@@ -697,16 +697,23 @@ final class LayoutStoreTests: XCTestCase {
         XCTAssertEqual(expandedByProvider["grok"], [
             "grok.rateLimitResets", "grok.trend", "grok.today", "grok.yesterday", "grok.last30"
         ])
-        // Cursor spend tiles + usage trend are enabled: the trend joins the primary rows, and the
-        // today/yesterday/last30 rows sit below the caret alongside the other secondary metrics.
-        XCTAssertEqual(primaryByProvider["cursor"], ["cursor.usage", "cursor.auto", "cursor.api", "cursor.trend"])
+        // Cursor spend tiles + usage trend are enabled and sit below the caret alongside the other
+        // secondary metrics, matching every other spend-tracking provider.
+        XCTAssertEqual(primaryByProvider["cursor"], ["cursor.usage", "cursor.auto", "cursor.api"])
         XCTAssertEqual(expandedByProvider["cursor"], [
-            "cursor.grokBot", "cursor.onDemand", "cursor.today", "cursor.yesterday", "cursor.last30"
+            "cursor.grokBot", "cursor.onDemand", "cursor.trend", "cursor.today", "cursor.yesterday", "cursor.last30"
         ])
         XCTAssertEqual(primaryByProvider["sakana"], ["sakana.session", "sakana.weekly"])
         XCTAssertEqual(expandedByProvider["sakana"], [
             "sakana.trend", "sakana.today", "sakana.yesterday", "sakana.last30"
         ])
+
+        // Every default-enabled Usage Trend starts On Demand.
+        let trendDefaults = DefaultLayout.metricIDs.filter { $0.hasSuffix(".trend") }
+        XCTAssertFalse(trendDefaults.isEmpty)
+        for id in trendDefaults {
+            XCTAssertTrue(DefaultLayout.expandedMetricIDs.contains(id), "\(id) should start On Demand")
+        }
     }
 
     func testMetricOrderPersistsWhileMetricIsDisabled() {

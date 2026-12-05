@@ -2,7 +2,7 @@ import XCTest
 @testable import Runway
 
 /// Locks OpenCode's default metric placement (owner-confirmed, consistent with every other provider):
-/// the three Go caps and the Usage Trend above the fold, the spend tiles below the caret, nothing pinned.
+/// the three Go caps above the fold, Usage Trend and spend tiles below the caret, nothing pinned.
 @MainActor
 final class OpenCodeLayoutTests: XCTestCase {
     func testFreshDefaultsSeedApprovedOpenCodeLayout() {
@@ -16,8 +16,8 @@ final class OpenCodeLayoutTests: XCTestCase {
             storageKey: "layout"
         )
 
-        let aboveFold = ["opencode.session", "opencode.weekly", "opencode.monthly", "opencode.trend"]
-        let belowCaret = ["opencode.today", "opencode.yesterday", "opencode.last30"]
+        let aboveFold = ["opencode.session", "opencode.weekly", "opencode.monthly"]
+        let belowCaret = ["opencode.trend", "opencode.today", "opencode.yesterday", "opencode.last30"]
         XCTAssertEqual(store.placed.map(\.descriptorID), aboveFold + belowCaret)
         // A freshly auto-enabled provider adds no menu-bar pins (matches Grok/Devin).
         XCTAssertTrue(store.pinnedMetricIDs.isEmpty)

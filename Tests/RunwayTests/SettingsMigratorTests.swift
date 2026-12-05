@@ -313,7 +313,7 @@ final class SettingsMigratorTests: XCTestCase {
             forKey: "runway.layout.v1.menuBarPins"
         )
 
-        XCTAssertEqual(SettingsMigrator.migrate(defaults: defaults, domainName: domain), SettingsSchema.current)
+        XCTAssertEqual(SettingsMigrator.migrate(defaults: defaults, domainName: domain, current: 6), 6)
 
         XCTAssertEqual(
             defaults.stringArray(forKey: "runway.layout.v1.expandedMetrics"),
@@ -419,6 +419,32 @@ final class SettingsMigratorTests: XCTestCase {
             unchangedDefaults.stringArray(forKey: "runway.layout.v1.menuBarPins"),
             ["claude.session", "zai.session"]
         )
+    }
+
+    func testV8MovesCursorAndOpenCodeTrendsToExpandedWithoutDuplicating() {
+        let (defaults, domain) = makeDefaults("V8TrendsOnDemand")
+        defaults.set(7, forKey: SettingsMigrator.schemaVersionKey)
+        defaults.set(["claude.trend", "cursor.today"], forKey: "runway.layout.v1.expandedMetrics")
+
+        SettingsMigrator.migrate(defaults: defaults, domainName: domain)
+
+        XCTAssertEqual(
+            defaults.stringArray(forKey: "runway.layout.v1.expandedMetrics"),
+            ["claude.trend", "cursor.today", "cursor.trend", "opencode.trend"]
+        )
+        // Replaying v8 is idempotent.
+        defaults.set(7, forKey: SettingsMigrator.schemaVersionKey)
+        SettingsMigrator.migrate(defaults: defaults, domainName: domain)
+        XCTAssertEqual(
+            defaults.stringArray(forKey: "runway.layout.v1.expandedMetrics"),
+            ["claude.trend", "cursor.today", "cursor.trend", "opencode.trend"]
+        )
+
+        // Legacy install with no expandedMetrics key is untouched.
+        let (absentDefaults, absentDomain) = makeDefaults("V8TrendsAbsent")
+        absentDefaults.set(7, forKey: SettingsMigrator.schemaVersionKey)
+        SettingsMigrator.migrate(defaults: absentDefaults, domainName: absentDomain)
+        XCTAssertNil(absentDefaults.stringArray(forKey: "runway.layout.v1.expandedMetrics"))
     }
 
     // MARK: - Schema integrity
