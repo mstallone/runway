@@ -3,6 +3,24 @@
     <channel>
         <title>Runway</title>
         <item>
+            <title>0.9.0</title>
+            <pubDate>Sat, 05 Dec 2026 04:50:49 +0000</pubDate>
+            <sparkle:version>710</sparkle:version>
+            <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+### New Features
+- Account Cards: Metric Tiles, Group Accounts by Provider, Click-to-Expand Cards ([#170](https://github.com/mstallone/runway/pull/170)) by @mstallone
+- Pre-fill card rename fields with the default name when un-renamed ([#210](https://github.com/mstallone/runway/pull/210)) by @mstallone
+
+### Bug Fixes
+- Fix vertical text jitter when drag-selecting in Rename modal ([#211](https://github.com/mstallone/runway/pull/211)) by @mstallone
+- Keep popover modal scrim within the visible panel height ([#209](https://github.com/mstallone/runway/pull/209)) by @mstallone
+
+]]></description>
+            <enclosure url="https://github.com/mstallone/runway/releases/download/v0.9.0/Runway-0.9.0.dmg" length="22477058" type="application/octet-stream" sparkle:edSignature="w86ndo65NhRSEPhNpmEEULQwAvnfmHQ4sZRxNbajAz20+kQexoHVl/pUta45MQzB2ToXKQ7/FhR9A4Hx6nBrDA=="/>
+        </item>
+        <item>
             <title>0.8.19</title>
             <pubDate>Fri, 04 Dec 2026 23:52:32 +0000</pubDate>
             <sparkle:version>705</sparkle:version>
