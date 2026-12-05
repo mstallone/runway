@@ -94,4 +94,59 @@ final class PopoverModalOverlayTests: XCTestCase {
             "Reset All modal should fit inside the 200pt minimum visual panel height"
         )
     }
+
+    @MainActor
+    func testModalTextFieldLocksSingleLineAndFieldEditorVerticalBounds() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let field = ModalTextField.SingleLineField()
+        field.stringValue = "Claude — user@example.com (Long Organization Name)"
+        field.frame = NSRect(x: 20, y: 20, width: 224, height: field.intrinsicContentSize.height)
+        window.contentView?.addSubview(field)
+
+        XCTAssertTrue(field.usesSingleLineMode)
+        XCTAssertEqual(field.cell?.wraps, false)
+        XCTAssertEqual(field.cell?.isScrollable, true)
+
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        XCTAssertFalse(
+            editor.isVerticallyResizable,
+            "Field editor must not resize vertically during horizontal drag-selection"
+        )
+        XCTAssertEqual(editor.maxSize.height, editor.frame.height, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testModalTextFieldCoordinatorHandlesSubmitCancelAndTextChanges() {
+        var text = "Initial"
+        var submitted = 0
+        var cancelled = 0
+        let binding = Binding(get: { text }, set: { text = $0 })
+        let representable = ModalTextField(
+            placeholder: "Name",
+            text: binding,
+            onSubmit: { submitted += 1 },
+            onCancel: { cancelled += 1 }
+        )
+        let coordinator = representable.makeCoordinator()
+        let field = ModalTextField.SingleLineField()
+        let textView = NSTextView()
+
+        field.stringValue = "Updated"
+        coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        XCTAssertEqual(text, "Updated")
+
+        XCTAssertTrue(coordinator.control(field, textView: textView, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertEqual(submitted, 1)
+
+        XCTAssertTrue(coordinator.control(field, textView: textView, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        XCTAssertEqual(cancelled, 1)
+
+        XCTAssertFalse(coordinator.control(field, textView: textView, doCommandBy: #selector(NSResponder.moveLeft(_:))))
+    }
 }

@@ -28,11 +28,6 @@ enum PopoverModal: Equatable {
 /// Dimmed backdrop and centered macOS-style alert card sized strictly to its container (the visual
 /// panel frame in `DashboardView`).
 struct PopoverModalOverlay: View {
-    private enum FocusTarget: Hashable {
-        case renameField
-        case cancelButton
-    }
-
     let modal: PopoverModal
     @Binding var renameDraft: String
     let onConfirmRename: (_ cardID: String) -> Void
@@ -40,7 +35,7 @@ struct PopoverModalOverlay: View {
     let onCancel: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var focusedTarget: FocusTarget?
+    @FocusState private var isCancelFocused: Bool
 
     /// Matches native macOS alert width inside the 320pt popover (30pt horizontal breathing room).
     static let cardWidth: CGFloat = 260
@@ -64,15 +59,10 @@ struct PopoverModalOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityAddTraits(.isModal)
         .task(id: modal) {
-            // Defer one main-actor turn so a closing right-click NSMenu finishes returning key
-            // focus to `MenuBarPanel` before the modal claims first responder.
+            // `ModalTextField` claims initial focus for `.renameCard` directly in AppKit.
+            guard case .resetAllCustomization = modal else { return }
             await Task.yield()
-            switch modal {
-            case .renameCard:
-                focusedTarget = .renameField
-            case .resetAllCustomization:
-                focusedTarget = .cancelButton
-            }
+            isCancelFocused = true
         }
     }
 
@@ -93,12 +83,14 @@ struct PopoverModalOverlay: View {
                 isDestructive: false,
                 onConfirm: { onConfirmRename(cardID) }
             ) {
-                TextField("Name", text: $renameDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.large)
-                    .focused($focusedTarget, equals: .renameField)
-                    .onSubmit { onConfirmRename(cardID) }
-                    .padding(.top, 12)
+                ModalTextField(
+                    placeholder: "Name",
+                    text: $renameDraft,
+                    onSubmit: { onConfirmRename(cardID) },
+                    onCancel: onCancel
+                )
+                .id(cardID)
+                .padding(.top, 12)
             }
         case .resetAllCustomization:
             modalCard(
@@ -138,7 +130,7 @@ struct PopoverModalOverlay: View {
                     Text("Cancel")
                         .frame(maxWidth: .infinity)
                 }
-                .focused($focusedTarget, equals: .cancelButton)
+                .focused($isCancelFocused)
                 .glassButtonStyle(prominent: false)
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
