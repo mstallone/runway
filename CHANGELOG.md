@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.0
+
+### New Features
+- Account Cards: Metric Tiles, Group Accounts by Provider, Click-to-Expand Cards ([#170](https://github.com/mstallone/runway/pull/170)) by @mstallone
+- Pre-fill card rename fields with the default name when un-renamed ([#210](https://github.com/mstallone/runway/pull/210)) by @mstallone
+
+### Bug Fixes
+- Fix vertical text jitter when drag-selecting in Rename modal ([#211](https://github.com/mstallone/runway/pull/211)) by @mstallone
+- Keep popover modal scrim within the visible panel height ([#209](https://github.com/mstallone/runway/pull/209)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.8.19...v0.9.0](https://github.com/mstallone/runway/compare/v0.8.19...v0.9.0)
+
+- [341d981](https://github.com/mstallone/runway/commit/341d98173ee7a59b58e5c81024f2b85af4d6d69c) Fix vertical text jitter when drag-selecting in Rename modal (#211) by @mstallone
+- [eceaa18](https://github.com/mstallone/runway/commit/eceaa187d391f3e60e5925d52e354c81fa25b16f) Pre-fill card rename fields with the default name when un-renamed (#210) by @mstallone
+- [43c1d1d](https://github.com/mstallone/runway/commit/43c1d1d285df83821ff683371fec011b428d3387) Keep popover modal scrim within the visible panel height (#209) by @mstallone
+- [c9d7b39](https://github.com/mstallone/runway/commit/c9d7b39242216e11ff8339dc57efb9bb84878620) Account Cards: Metric Tiles, Group Accounts by Provider, Click-to-Expand Cards (#170) by @mstallone
+
 ## v0.8.19
 
 ### Chores
