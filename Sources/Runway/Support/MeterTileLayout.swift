@@ -41,13 +41,12 @@ enum MeterTileLayout {
         count == 4 ? 2 : min(max(count, 1), maxColumns)
     }
 
-    /// The column count every card of a provider uses for its limits, so a limit is the same width
-    /// and in the same place on each account. Accounts can differ (one carries a limit another
-    /// lacks): two by two only when every account has four, otherwise three across with any extra
-    /// wrapping below.
+    /// The column count every card of a provider shares when it has enough limits to fill those
+    /// columns, so sibling accounts align. Accounts with fewer tiles than the shared count fill the
+    /// card width (`min(limitColumns, grid.count)`) rather than leaving empty trailing slots.
     static func limitColumnsByFamily(_ cards: [(family: String, limits: Int)]) -> [String: Int] {
         Dictionary(grouping: cards.filter { $0.limits > 0 }, by: \.family).mapValues { accounts in
-            accounts.allSatisfy { $0.limits == 4 } ? 2 : min(accounts.map(\.limits).max() ?? 1, maxColumns)
+            accounts.map { columns(forLimits: $0.limits) }.max() ?? 1
         }
     }
 
@@ -70,7 +69,7 @@ enum MeterTileLayout {
         var grid: [Item] = []
         func flush() {
             guard !grid.isEmpty else { return }
-            let columns = limitColumns ?? columns(forLimits: grid.count)
+            let columns = min(limitColumns ?? columns(forLimits: grid.count), grid.count)
             segments.append(.grid(Grid(tiles: grid, columns: columns)))
             grid = []
         }

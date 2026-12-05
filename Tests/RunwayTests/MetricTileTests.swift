@@ -165,6 +165,16 @@ final class MetricTileTests: XCTestCase {
         XCTAssertEqual(shape([meter(), meter(), meter(), meter()]), ["4/2"], "Four sit two by two")
         XCTAssertEqual(shape([meter(), meter(), meter(), meter()], limitColumns: 3), ["4/3"])
         XCTAssertEqual(
+            shape([meter(), meter()], limitColumns: 3),
+            ["2/2"],
+            "Two limits fill two columns instead of leaving a blank third slot"
+        )
+        XCTAssertEqual(
+            shape([meter()], limitColumns: 3),
+            ["1/1"],
+            "A lone limit fills the full card width even when a sibling account has more limits"
+        )
+        XCTAssertEqual(
             MeterTileLayout.Grid(tiles: Array(0..<5), columns: 3)
                 .rows.map(\.count),
             [3, 2]
@@ -199,8 +209,9 @@ final class MetricTileTests: XCTestCase {
         let columns = MeterTileLayout.limitColumnsByFamily([
             (family: "claude", limits: 3), (family: "claude", limits: 4), (family: "claude", limits: 0),
             (family: "codex", limits: 1), (family: "cursor", limits: 4), (family: "kimi", limits: 0),
+            (family: "antigravity", limits: 2), (family: "antigravity", limits: 4),
         ])
-        XCTAssertEqual(columns, ["claude": 3, "codex": 1, "cursor": 2])
+        XCTAssertEqual(columns, ["claude": 3, "codex": 1, "cursor": 2, "antigravity": 2])
         let cards = [[meter(), meter(), meter()], [meter(), value()]].map {
             MeterTileLayout.limitGridSize(MeterTileLayout.segments($0, data: { $0 }))
         }
