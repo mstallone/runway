@@ -169,7 +169,8 @@ struct ReorderLiftPreview: View {
         StaticMetricRows(
             rows: card.rows,
             expandBoundaryIndex: card.expandBoundaryIndex,
-            limitColumns: card.limitColumns
+            limitColumns: card.limitColumns,
+            dashedExpandedDivider: card.accountTitle != nil
         )
     }
 

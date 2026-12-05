@@ -50,7 +50,7 @@ extension WidgetGroupedListView {
                         expandable(card) {
                             VStack(spacing: 0) {
                                 header(card, in: section, accountTitle: accountTitle(card, familyName: familyName))
-                                cardContent(card)
+                                cardContent(card, dashedExpandedDivider: true)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, density.cardGutter)

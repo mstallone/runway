@@ -207,7 +207,7 @@ struct WidgetGroupedListView: View {
     }
 
     @ViewBuilder
-    func cardContent(_ card: ResolvedCard) -> some View {
+    func cardContent(_ card: ResolvedCard, dashedExpandedDivider: Bool = false) -> some View {
         let providerID = card.id
         if let message = card.message {
             errorBody(message: message, providerID: providerID)
@@ -227,7 +227,7 @@ struct WidgetGroupedListView: View {
             case .links(let links):
                 ProviderLinksView(links: links)
             case .divider:
-                expandedSeparator(providerID: providerID)
+                expandedSeparator(providerID: providerID, isDashed: dashedExpandedDivider)
             }
         }
     }
@@ -309,9 +309,10 @@ struct WidgetGroupedListView: View {
     }
 
     /// The hairline between an open card's Always Visible rows and its On Demand ones. It is
-    /// also the boundary a metric is dragged across to move it between the two.
-    private func expandedSeparator(providerID: String) -> some View {
-        CardDivider(verticalPadding: MeterTileLayout.separatorRowPadding)
+    /// also the boundary a metric is dragged across to move it between the two. Grouped
+    /// multi-account cards draw it dashed so solid hairlines only separate accounts.
+    private func expandedSeparator(providerID: String, isDashed: Bool) -> some View {
+        CardDivider(verticalPadding: MeterTileLayout.separatorRowPadding, isDashed: isDashed)
             .contentShape(Rectangle())
             .reorderFrame(id: expandedDividerID(for: providerID), in: reorderSpaceName, store: rowFrames)
             .accessibilityHidden(true)
