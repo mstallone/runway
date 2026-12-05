@@ -104,13 +104,29 @@ struct MetricTileView: View {
     }
 
     /// The time under the bar: always the reset ("Resets in 2h 15m") or status ("Not started").
-    /// An empty line still holds its place so every tile in a row shares the same height.
+    /// Drops the "Resets" prefix on narrow columns via `ViewThatFits` rather than scaling the font
+    /// down, so every tile across a row keeps the exact same font size. An empty line still holds
+    /// its place so every tile in a row shares the same height.
     private var timeLine: some View {
-        Text(data.tileTime() ?? " ")
+        let time = data.tileTimeLabel()
+        return Group {
+            if let time, let compact = time.compact {
+                ViewThatFits(in: .horizontal) {
+                    timeText(time.full).fixedSize()
+                    timeText(compact)
+                }
+            } else {
+                timeText(time?.full ?? " ")
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(data.boundedTrailingText() ?? "")
+    }
+
+    private func timeText(_ text: String) -> some View {
+        Text(text)
             .font(.system(size: Self.timeSize))
             .foregroundStyle(.secondary)
-            .minimumScaleFactor(0.8)
-            .accessibilityLabel(data.boundedTrailingText() ?? "")
     }
 }
 
