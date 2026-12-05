@@ -182,15 +182,34 @@ struct TileDetailBubble: View {
 }
 
 /// Inset hairline rule shared by grouped account boundaries and open-card expand dividers.
+/// Grouped multi-account cards pass `isDashed: true` for their On Demand separator so solid
+/// hairlines only separate accounts.
 struct CardDivider: View {
     var verticalPadding: CGFloat = 2
+    var isDashed = false
 
     var body: some View {
-        Rectangle()
-            .fill(.separator)
-            .frame(height: 1)
-            .padding(.horizontal, MeterTileLayout.horizontalPadding)
-            .padding(.vertical, verticalPadding)
+        Group {
+            if isDashed {
+                HorizontalRule()
+                    .stroke(.separator, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            } else {
+                Rectangle()
+                    .fill(.separator)
+            }
+        }
+        .frame(height: 1)
+        .padding(.horizontal, MeterTileLayout.horizontalPadding)
+        .padding(.vertical, verticalPadding)
+    }
+}
+
+private struct HorizontalRule: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return path
     }
 }
 
@@ -265,13 +284,16 @@ struct StaticMetricRows: View {
     /// The provider's shared column count for the Always Visible limits (see
     /// `MeterTileLayout.limitColumnsByFamily`).
     var limitColumns: Int?
+    /// Grouped multi-account cards draw the On Demand divider dashed so solid hairlines only
+    /// separate accounts.
+    var dashedExpandedDivider = false
 
     var body: some View {
         let split = expandBoundaryIndex ?? rows.count
         let hasAnyData = rows.contains(where: \.hasData)
         side(Array(rows[..<split]), limitColumns: limitColumns, hasOtherData: hasAnyData)
         if split < rows.count {
-            CardDivider(verticalPadding: MeterTileLayout.separatorRowPadding)
+            CardDivider(verticalPadding: MeterTileLayout.separatorRowPadding, isDashed: dashedExpandedDivider)
             side(Array(rows[split...]), limitColumns: nil, hasOtherData: hasAnyData)
         }
     }
