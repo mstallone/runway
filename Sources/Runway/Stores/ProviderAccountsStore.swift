@@ -298,7 +298,9 @@ final class ProviderAccountsStore {
         return titles
     }
 
-    /// Stores a user rename for a card; `nil` or blank clears it back to the derived name.
+    /// Stores a user rename for a card; `nil`, blank, or the card's current derived default clears it
+    /// back to the derived name so confirming an untouched pre-filled default never freezes it into a
+    /// custom label that future account-label updates can't refresh.
     func rename(cardID: String, to name: String?) {
         guard let recordID = record(backingCardID: cardID)?.id,
               let index = records.firstIndex(where: { $0.id == recordID })
@@ -306,8 +308,13 @@ final class ProviderAccountsStore {
             return
         }
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        guard records[index].customLabel != trimmed else { return }
-        records[index].customLabel = trimmed
+        let resolved: String? = if let trimmed, trimmed == derivedDisplayName(for: records[index]) {
+            nil
+        } else {
+            trimmed
+        }
+        guard records[index].customLabel != resolved else { return }
+        records[index].customLabel = resolved
         persist()
     }
 

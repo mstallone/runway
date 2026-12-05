@@ -116,6 +116,9 @@ struct DashboardView: View {
     /// taller transparent window (see `PopoverModalOverlay`).
     @State private var activeModal: PopoverModal?
     @State private var renameDraft = ""
+    /// The initial name seeded when the Rename modal opened, so confirming unchanged never writes
+    /// a stale default even if a background refresh updates the derived name while the modal is open.
+    @State private var renameSeed = ""
     /// Shared horizontal inset for dashboard content and fixed chrome.
     private static let outerPadding: CGFloat = 14
     /// Breathing room between the bottom of the scrolling content and the pinned footer. Kept small
@@ -623,6 +626,7 @@ struct DashboardView: View {
         // `orderOut`, so without this the overlay would reappear stale on the next open.
         activeModal = nil
         renameDraft = ""
+        renameSeed = ""
         // A debounce armed just before the close would otherwise fire ~120ms after `orderOut` and
         // spring a hidden panel (per-frame layout and backdrop work with nothing on screen). The
         // close-time settle re-measures the collapsed tree anyway, and its hidden-branch walk
@@ -814,10 +818,11 @@ struct DashboardView: View {
     // MARK: - In-panel modals
 
     private func presentRenameModal(cardID: String) {
-        // Seed with the STORED rename (empty when none), not the derived title — confirming an
-        // untouched field must stay "no rename", not freeze the derived name into a custom label
-        // that future account-label updates can't refresh.
-        renameDraft = container.accounts.record(backingCardID: cardID)?.customLabel ?? ""
+        // Pre-fill with the current visible name (custom label if set, otherwise the derived
+        // default) so the user can edit the default directly instead of starting blank.
+        let initial = container.accounts.resolvedDisplayName(cardID: cardID) ?? ""
+        renameSeed = initial
+        renameDraft = initial
         presentModal(.renameCard(cardID: cardID))
     }
 
@@ -844,8 +849,12 @@ struct DashboardView: View {
     }
 
     private func commitRename(cardID: String) {
-        // A cleared field resets the card back to its derived name.
-        container.accounts.rename(cardID: cardID, to: renameDraft)
+        let trimmedDraft = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSeed = renameSeed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedDraft != trimmedSeed {
+            // A cleared field (or matching the derived default) resets back to the derived name.
+            container.accounts.rename(cardID: cardID, to: renameDraft)
+        }
         dismissModal()
     }
 

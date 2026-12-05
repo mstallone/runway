@@ -174,6 +174,45 @@ final class ProviderAccountsStoreTests: XCTestCase {
         XCTAssertEqual(store.records.count, 1, "renaming an unknown card is a no-op")
     }
 
+    func testConfirmingDerivedDefaultDoesNotFreezeCustomLabel() {
+        let defaults = makeScratchDefaults()
+        let store = ProviderAccountsStore(defaults: defaults)
+        store.reconcile(with: [defaultHomeObservation(family: "claude", identityKey: "acct-a", label: "a@example.com")])
+
+        // Confirming the pre-filled default (even with surrounding whitespace) must stay default.
+        let singleDefault = store.resolvedDisplayName(cardID: "claude")
+        XCTAssertEqual(singleDefault, "Claude")
+        store.rename(cardID: "claude", to: "  Claude  ")
+        XCTAssertNil(store.records[0].customLabel, "confirming the derived default must not freeze a custom label")
+
+        // Because customLabel stayed nil, adding a second account still updates the derived title.
+        store.reconcile(with: [
+            defaultHomeObservation(family: "claude", identityKey: "acct-a", label: "a@example.com"),
+            ProviderAccountsStore.AccountObservation(
+                family: "claude",
+                identityKey: "acct-b",
+                label: "b@example.com",
+                sources: [
+                    ProviderAccountSource(
+                        kind: .configDir,
+                        anchor: "/Users/dev/.claude-b",
+                        holdsDefaultSource: false
+                    ),
+                ]
+            ),
+        ])
+        XCTAssertEqual(store.resolvedDisplayName(cardID: "claude"), "Claude — a@example.com")
+
+        // Editing the pre-filled multi-account default persists the custom label.
+        store.rename(cardID: "claude", to: "Claude — Work")
+        XCTAssertEqual(store.records[0].customLabel, "Claude — Work")
+
+        // Typing back the exact current derived default clears customLabel back to default.
+        store.rename(cardID: "claude", to: "Claude — a@example.com")
+        XCTAssertNil(store.records[0].customLabel, "matching the current derived default clears customLabel")
+        XCTAssertNil(ProviderAccountsStore(defaults: defaults).records[0].customLabel)
+    }
+
     func testReconcileNeverTouchesACustomLabel() {
         let store = ProviderAccountsStore(defaults: makeScratchDefaults())
         store.reconcile(with: [defaultHomeObservation(family: "claude", identityKey: "acct-a", label: "old")])
