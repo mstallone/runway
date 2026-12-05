@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.1
+
+### New Features
+- Track Antigravity local token usage and include it in Total Spend ([#213](https://github.com/mstallone/runway/pull/213)) by @mstallone
+
+### Bug Fixes
+- Seed new On Demand defaults on uncustomized installs ([#215](https://github.com/mstallone/runway/pull/215)) by @mstallone
+- Move Cursor and OpenCode Usage Trend rows to On Demand ([#214](https://github.com/mstallone/runway/pull/214)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.9.0...v0.9.1](https://github.com/mstallone/runway/compare/v0.9.0...v0.9.1)
+
+- [57e7d49](https://github.com/mstallone/runway/commit/57e7d49860f56149eeb0c516bc3a02c44ce514fa) Seed new On Demand defaults on uncustomized installs (#215) by @mstallone
+- [0154579](https://github.com/mstallone/runway/commit/015457975b45bca09d8a0b3770478d6ee01d5a12) Move Cursor and OpenCode Usage Trend rows to On Demand (#214) by @mstallone
+- [f2c4d60](https://github.com/mstallone/runway/commit/f2c4d60c8fcf7f7cfc9c4a1b45d14b58a18c38ce) Track Antigravity local token usage and include it in Total Spend (#213) by @mstallone
+
 ## v0.9.0
 
 ### New Features
