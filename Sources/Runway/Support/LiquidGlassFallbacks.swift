@@ -119,14 +119,18 @@ extension View {
     /// Liquid Glass surface for an in-panel modal alert card (`PopoverModalOverlay`) on macOS 26+,
     /// or a frosted material card with a hairline separator on macOS 15. Uses the Tahoe continuous
     /// corner radius (22pt) on macOS 26+ so capsule action buttons sit concentrically inside it, and
-    /// 14pt on macOS 15.
+    /// 14pt on macOS 15. Kept in `.background` so child controls (`ModalTextField` and `.glass`
+    /// action buttons) never sit inside a parent glass refraction layer.
     @ViewBuilder
     func modalAlertCard() -> some View {
         if #available(macOS 26, *) {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-            background(Theme.traySurface.opacity(0.84), in: shape)
-                .glassEffect(.regular, in: shape)
-                .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
+            background {
+                shape
+                    .fill(Theme.traySurface.opacity(0.84))
+                    .glassEffect(.regular, in: shape)
+            }
+            .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
         } else {
             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             background(.regularMaterial, in: shape)
