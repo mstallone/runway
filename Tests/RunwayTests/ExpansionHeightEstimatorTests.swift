@@ -44,7 +44,7 @@ final class ExpansionHeightEstimatorTests: XCTestCase {
             XCTAssertEqual(
                 ExpansionHeightEstimator.estimatedDelta(revealedRows: revealed, linkCount: 0),
                 ExpansionHeightEstimator.estimatedRowHeight(textData(), condensedTop: false)
-                    + ExpansionHeightEstimator.separatorRowHeight
+                    + MeterTileLayout.separatorRowHeight
             )
         }
     }
@@ -64,6 +64,27 @@ final class ExpansionHeightEstimatorTests: XCTestCase {
         XCTAssertNotEqual(key, ExpansionHeightEstimator.deltaKey(
             providerID: "grok", revealedRows: [today, monthly], hasLinks: false
         ))
+
+        // Data arriving on a hidden no-data limit changes the rendered tile grid, so the cache
+        // key invalidates instead of replaying a stale expansion delta.
+        var missing = meterData()
+        missing.hasData = false
+        let beforeData = [
+            ExpansionHeightEstimator.Row(id: "limit1", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit2", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit3", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit4", data: missing, isApplicable: true),
+        ]
+        let afterData = [
+            ExpansionHeightEstimator.Row(id: "limit1", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit2", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit3", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit4", data: meterData(), isApplicable: true),
+        ]
+        XCTAssertNotEqual(
+            ExpansionHeightEstimator.deltaKey(providerID: "claude", revealedRows: beforeData, hasLinks: false),
+            ExpansionHeightEstimator.deltaKey(providerID: "claude", revealedRows: afterData, hasLinks: false)
+        )
     }
 
     // MARK: - Row anatomy pricing
@@ -82,7 +103,7 @@ final class ExpansionHeightEstimatorTests: XCTestCase {
         }
         XCTAssertEqual(
             ExpansionHeightEstimator.estimatedDelta(revealedRows: revealed, linkCount: 0),
-            one + ExpansionHeightEstimator.separatorRowHeight,
+            one + MeterTileLayout.separatorRowHeight,
             "Three limits share one row of tiles"
         )
         var exhausted = meterData()

@@ -8,23 +8,6 @@ extension WidgetData {
         isBounded && exhaustedWeeklyTitle == nil && !(isChart && hasData)
     }
 
-    /// A plain value that can sit in the grid beside a limit, as a tile with no bar: its first
-    /// value as the reading, the rest as the line under it ("$2.3K" over "56.3K credits"). `nil`
-    /// for rows that need their own line: badges and sentences, charts, and rows whose value opens
-    /// a popover (model breakdowns, reset credits).
-    var valueTile: (value: String, detail: String?)? {
-        guard !isBounded, !isChart, hasData, valueTextOverride == nil,
-              !hasModelBreakdown, !showsResetExpiries,
-              let first = selectedValues.first
-        else { return nil }
-        let rest = selectedValues.dropFirst()
-        if rest.isEmpty, first.kind == .dollars, let word = unboundedValueWord {
-            return (MetricFormatter.number(first.number, kind: .dollars, style: .row), word)
-        }
-        let detail = rest.map { MetricFormatter.string(for: $0, style: .row) }.joined(separator: " · ")
-        return (MetricFormatter.string(for: first, style: .row), detail.isEmpty ? unboundedSubtitle : detail)
-    }
-
     /// The limit's reading split for a tile: the number, and its Used/Left word small beside it.
     /// An overridden or missing value has no mode word and is shown whole.
     var limitReading: (value: String, word: String?) {
@@ -32,32 +15,47 @@ extension WidgetData {
         return (valueText, displayMode.label.lowercased())
     }
 
-    /// The one time a limit tile prints under its bar.
-    struct TileTime: Equatable {
-        let text: String
-        /// When the limit is projected to run out rather than when it resets; the tile marks it
-        /// with a flame.
-        let isRunOut: Bool
+    /// Projected run-out timing shown beside the reading on a burning-fast tile, keeping the title
+    /// clean and the reset line untouched while adding zero vertical height.
+    struct TileRunOut: Equatable {
+        /// Full inline label when width allows ("Out in 4h", "Out 5:40 PM", "Out soon").
+        let full: String
+        /// Compact fallback on narrower tiles ("4d 12h", "5:40 PM", "soon").
+        let compact: String
+        /// Full spoken phrase for VoiceOver ("Limit in 4h", "Limit today at 5:40 PM").
+        let spoken: String
     }
 
-    /// Normally the reset, in short form ("2h 15m", or "Sat 3:00 AM" in exact-time mode). On a
-    /// limit on course to run out, the run-out time instead: that is the one that matters, and the
-    /// reset moves to its tooltip. Anything else a limit has to say there ("Not started", "$20
-    /// limit", "No data") prints as is.
-    func tileTime(for state: MeterState, now: Date = Date(), calendar: Calendar = .current) -> TileTime? {
-        // A run-out that lands right at the reset has no time of its own: the tile keeps the reset
-        // and the red bar carries the verdict, rather than a flame beside a time the limit refills.
-        if case .runningOut = state, let date = runOutDate(now: now),
-           let when = Formatters.compactWhenLabel(at: date, mode: resetDisplayMode, now: now, calendar: calendar) {
-            return TileTime(text: when, isRunOut: true)
+    /// When a limit is projected to run out before it resets, returns its run-out label for the
+    /// reading line; `nil` otherwise (including when projected to land right at reset).
+    func tileRunOut(for state: MeterState, now: Date = Date(), calendar: Calendar = .current) -> TileRunOut? {
+        guard case .runningOut(let eta?, _) = state,
+              let date = runOutDate(now: now),
+              let when = Formatters.compactWhenLabel(at: date, mode: resetDisplayMode, now: now, calendar: calendar)
+        else { return nil }
+        return TileRunOut(
+            full: Self.labeled("Out", when: when, mode: resetDisplayMode),
+            compact: when,
+            spoken: eta
+        )
+    }
+
+    /// The one time a limit tile prints under its bar: always the labeled reset ("Resets in 2h 15m",
+    /// "Resets 6:38 PM", "Resets Sat 3:00 AM", or "Resets soon"), or whatever else the limit has
+    /// to say there ("Not started", "$20 limit", "No data").
+    func tileTime(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        if hasResetLabel(now: now), let resetsAt,
+           let when = Formatters.compactWhenLabel(at: resetsAt, mode: resetDisplayMode, now: now, calendar: calendar) {
+            return Self.labeled("Resets", when: when, mode: resetDisplayMode)
         }
-        let text: String?
-        if hasResetLabel(now: now), let resetsAt {
-            text = Formatters.compactWhenLabel(at: resetsAt, mode: resetDisplayMode, now: now, calendar: calendar)
-        } else {
-            text = boundedTrailingText(now: now)
-        }
-        return text.map { TileTime(text: $0, isRunOut: false) }
+        return boundedTrailingText(now: now)
+    }
+
+    /// Joins an optional verb prefix with a formatted time, inserting "in" for non-imminent
+    /// countdowns ("Resets in 2h 15m", "Out soon", "in 2d 0h").
+    private static func labeled(_ verb: String? = nil, when: String, mode: ResetDisplayMode) -> String {
+        let body = (mode == .relative && when != Formatters.imminent) ? "in \(when)" : when
+        return verb.map { "\($0) \(body)" } ?? body
     }
 }
 
@@ -74,24 +72,21 @@ extension WidgetData {
         var note: String?
     }
 
-    /// - A limit on course to run out: when, in the format its time line is not using.
+    /// - A limit on course to run out: when, in the complementary format (exact time when the tile
+    ///   shows a countdown, and vice versa).
     /// - A limit being paced: where it lands at reset.
-    /// - Any limit with a reset: the reset in the format its time line is not using (the exact
-    ///   time under a countdown, and the other way round) — and on a run-out, where the time line
-    ///   gave the reset up entirely, this is the only place it appears.
+    /// - Any limit with a reset: the reset in the complementary format.
     /// - A session that has not started: why there is no countdown.
-    /// - A plain value: the exact figures behind an abbreviated amount.
     /// `nil` when the tile already says everything (a level bar with no reset, no data).
     func tileDetail(for state: MeterState, now: Date = Date(), calendar: Calendar = .current) -> TileDetail? {
-        guard isLimitTile else { return unboundedValueTooltip.map { TileDetail(note: $0) } }
+        guard isLimitTile else { return nil }
         let other: ResetDisplayMode = resetDisplayMode == .relative ? .absolute : .relative
         func when(_ date: Date) -> String? {
-            Formatters.whenLabel(at: date, mode: other, now: now, calendar: calendar).map {
-                other == .relative && $0 != Formatters.imminent ? "in \($0)" : $0
-            }
+            Formatters.whenLabel(at: date, mode: other, now: now, calendar: calendar)
+                .map { Self.labeled(when: $0, mode: other) }
         }
         var detail = TileDetail(note: notStartedTooltip(now: now))
-        if case .runningOut = state, let runsOut = runOutDate(now: now).flatMap(when) {
+        if case .runningOut(_?, _) = state, let runsOut = runOutDate(now: now).flatMap(when) {
             detail.rows.append(.init(label: "Runs Out", value: runsOut))
         }
         if let projection = state.projection {

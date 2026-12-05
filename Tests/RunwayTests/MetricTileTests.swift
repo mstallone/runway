@@ -64,27 +64,52 @@ final class MetricTileTests: XCTestCase {
         XCTAssertNil(data.limitReading.word)
     }
 
-    func testTimeLineIsTheResetInShortForm() {
+    func testTimeLineAlwaysLabelsTheResetClearly() {
         var data = meter()
-        XCTAssertNil(data.tileTime(for: .level(.normal), now: now, calendar: calendar), "No reset, nothing to print")
+        XCTAssertNil(data.tileTime(now: now, calendar: calendar), "No reset, nothing to print")
         data.resetsAt = now.addingTimeInterval(2 * 3_600 + 15 * 60)
+        XCTAssertEqual(data.tileTime(now: now, calendar: calendar), "Resets in 2h 15m")
+        // Imminent resets never print a bare "soon".
+        data.resetsAt = now.addingTimeInterval(60)
+        XCTAssertEqual(data.tileTime(now: now, calendar: calendar), "Resets soon")
+        // Exact time mode prefixes cleanly too.
+        data.resetDisplayMode = .absolute
+        let laterToday = now.addingTimeInterval(3 * 3_600)
+        data.resetsAt = laterToday
         XCTAssertEqual(
-            data.tileTime(for: .healthy(projectedFraction: 0.5), now: now, calendar: calendar),
-            WidgetData.TileTime(text: "2h 15m", isRunOut: false)
+            data.tileTime(now: now, calendar: calendar),
+            "Resets \(TimeFormatSetting.current.shortTime(laterToday))"
         )
         data.hasData = false
-        XCTAssertEqual(data.tileTime(for: .noData, now: now, calendar: calendar)?.text, WidgetData.noDataSubtitle)
+        XCTAssertEqual(data.tileTime(now: now, calendar: calendar), WidgetData.noDataSubtitle)
     }
 
-    func testRunOutWithNoTimeOfItsOwnKeepsTheResetAndNoFlame() {
-        var data = meter()
-        data.resetsAt = now.addingTimeInterval(86_400)
-        // Projected to land right at the limit: there is no run-out time, so a flame beside the
-        // reset would say the limit dies at the moment it refills.
+    func testRunOutShowsBesideReadingWhileKeepingResetVisible() {
+        typealias Row = WidgetData.TileDetail.Row
+        var data = meter(used: 60)
+        data.periodDurationMs = 5 * 3_600 * 1_000
+        // 2h into a 5h window with 60% used → runs out in ~1h 20m, resets in 3h.
+        let reset = now.addingTimeInterval(3 * 3_600)
+        data.resetsAt = reset
+        let state = data.meterState(now: now)
+        // Line 4 keeps the reset time instead of swapping it out.
+        XCTAssertEqual(data.tileTime(now: now, calendar: calendar), "Resets in 3h")
+        // Run-out cue sits beside the reading with full and compact forms.
+        let runOut = data.tileRunOut(for: state, now: now, calendar: calendar)
+        XCTAssertEqual(runOut?.full.hasPrefix("Out in "), true)
+        XCTAssertEqual(runOut?.compact.hasPrefix("Out "), false)
+
+        // Hovering shows the complementary exact times for both Runs Out and Resets.
+        let detail = data.tileDetail(for: state, now: now, calendar: calendar)
+        XCTAssertEqual(detail?.rows.first?.label, "Runs Out")
+        XCTAssertEqual(detail?.rows.first?.value.hasPrefix("today at "), true)
         XCTAssertEqual(
-            data.tileTime(for: .runningOut(eta: nil, projectedFraction: 1), now: now, calendar: calendar),
-            WidgetData.TileTime(text: "1d 0h", isRunOut: false)
+            detail?.rows.last,
+            Row(label: "Resets", value: Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!)
         )
+
+        // Projected to land right at reset (no run-out before reset) shows no run-out cue.
+        XCTAssertNil(data.tileRunOut(for: .runningOut(eta: nil, projectedFraction: 1), now: now, calendar: calendar))
     }
 
     func testTileDetailSaysOnlyWhatTheTileDoesNot() {
@@ -115,23 +140,6 @@ final class MetricTileTests: XCTestCase {
         )
     }
 
-    func testPlainValueIsATileAndRowsWithTheirOwnSurfaceAreNot() {
-        let tile = value().valueTile
-        XCTAssertEqual(tile?.value, MetricFormatter.string(for: MetricValue(number: 2_300, kind: .dollars), style: .row))
-        XCTAssertEqual(tile?.detail, MetricFormatter.string(for: MetricValue(number: 56_300, kind: .count, label: "credits"), style: .row))
-
-        var badge = value()
-        badge.valueTextOverride = "Managed by Your Organization"
-        XCTAssertNil(badge.valueTile, "A sentence needs its own line")
-        var credits = value()
-        credits.showsResetExpiries = true
-        XCTAssertNil(credits.valueTile, "Its value opens the resets popover")
-        var empty = value()
-        empty.hasData = false
-        XCTAssertNil(empty.valueTile)
-        XCTAssertNil(meter().valueTile, "A limit is a limit tile")
-    }
-
     func testExhaustedWeekIsNotATile() {
         var exhausted = meter(used: 100)
         exhausted.exhaustedWeeklyTitle = "Usage Exhausted"
@@ -141,11 +149,11 @@ final class MetricTileTests: XCTestCase {
 
     // MARK: - Grid layout
 
-    /// The grid shape as text: `2+1/3` is a limit spanning two of three columns and a value one.
-    private func shape(_ rows: [WidgetData], limitColumns: Int? = nil) -> [String] {
-        MeterTileLayout.segments(rows, data: { $0 }, limitColumns: limitColumns).map { segment in
+    /// The grid shape as text: `2/2` is two equal-width tiles in a 2-column grid.
+    private func shape(_ rows: [WidgetData], limitColumns: Int? = nil, hasOtherData: Bool = false) -> [String] {
+        MeterTileLayout.segments(rows, data: { $0 }, limitColumns: limitColumns, hasOtherData: hasOtherData).map { segment in
             switch segment {
-            case .grid(let grid): grid.tiles.map { String($0.weight) }.joined(separator: "+") + "/\(grid.columns)"
+            case .grid(let grid): "\(grid.tiles.count)/\(grid.columns)"
             case .row(let row): "row:\(row.title)"
             }
         }
@@ -153,27 +161,23 @@ final class MetricTileTests: XCTestCase {
 
     func testLimitsFillTheirGrid() {
         XCTAssertEqual(shape([meter()]), ["1/1"])
-        XCTAssertEqual(shape([meter(), meter(), meter()]), ["1+1+1/3"])
-        XCTAssertEqual(shape([meter(), meter(), meter(), meter()]), ["1+1+1+1/2"], "Four sit two by two")
-        XCTAssertEqual(shape([meter(), meter(), meter(), meter()], limitColumns: 3), ["1+1+1+1/3"])
+        XCTAssertEqual(shape([meter(), meter(), meter()]), ["3/3"])
+        XCTAssertEqual(shape([meter(), meter(), meter(), meter()]), ["4/2"], "Four sit two by two")
+        XCTAssertEqual(shape([meter(), meter(), meter(), meter()], limitColumns: 3), ["4/3"])
         XCTAssertEqual(
-            MeterTileLayout.Grid(tiles: (0..<5).map { MeterTileLayout.Tile(item: $0, weight: 1) }, columns: 3, hasValues: false)
+            MeterTileLayout.Grid(tiles: Array(0..<5), columns: 3)
                 .rows.map(\.count),
             [3, 2]
         )
     }
 
-    func testAValueTakesAThirdAndTheLimitsShareTheRest() {
-        XCTAssertEqual(shape([meter(), value()]), ["2+1/3"])
-        XCTAssertEqual(shape([meter(), value(), value("Balance")]), ["1+1+1/3"])
-        XCTAssertEqual(shape([meter(), meter("Session"), value()]), ["1+1+1/3"])
-    }
-
-    func testValuesKeepTheirOwnLineWhenTheRowIsFullOrHasNoLimit() {
-        XCTAssertEqual(shape([value()]), ["row:Extra Usage"], "A value alone is a row, not a grid")
+    func testPlainValuesAlwaysStayFullWidthRows() {
+        XCTAssertEqual(shape([value()]), ["row:Extra Usage"])
+        XCTAssertEqual(shape([meter(), value()]), ["1/1", "row:Extra Usage"])
+        XCTAssertEqual(shape([meter(), meter("Session"), value()]), ["2/2", "row:Extra Usage"])
         XCTAssertEqual(
             shape([meter(), meter("Session"), meter("Fable"), value()]),
-            ["1+1+1/3", "row:Extra Usage"]
+            ["3/3", "row:Extra Usage"]
         )
     }
 
@@ -186,8 +190,9 @@ final class MetricTileTests: XCTestCase {
     func testLimitWithNoDataHoldsNoPlaceBesideOnesThatHaveIt() {
         var empty = meter("Extra Usage")
         empty.hasData = false
-        XCTAssertEqual(shape([meter(), meter("Session"), empty]), ["1+1/2"])
+        XCTAssertEqual(shape([meter(), meter("Session"), empty]), ["2/2"])
         XCTAssertEqual(shape([empty]), ["1/1"], "With nothing else to show, it stays so the card is not blank")
+        XCTAssertEqual(shape([empty], hasOtherData: true), [], "Hidden on the On Demand side when the card already has data")
     }
 
     func testAccountsOfOneProviderShareTheirLimitColumns() {
@@ -199,7 +204,7 @@ final class MetricTileTests: XCTestCase {
         let cards = [[meter(), meter(), meter()], [meter(), value()]].map {
             MeterTileLayout.limitGridSize(MeterTileLayout.segments($0, data: { $0 }))
         }
-        XCTAssertEqual(cards, [3, 0], "A grid with a value in it has its own widths")
+        XCTAssertEqual(cards, [3, 1], "Plain values stay rows so the limit grid still reports its real size")
     }
 
     func testExhaustedWeekNotePairsCountdownAndExactTime() {
@@ -263,10 +268,38 @@ final class MetricTileTests: XCTestCase {
         XCTAssertTrue(AccountAvailability.isExhausted([week]))
         XCTAssertFalse(AccountAvailability.isUsable(card(always: [week]), now: now))
 
-        // An independent pool shows its own exhausted message but leaves the account usable.
+        // Shared weekly tucked On Demand (no exhaustedWeeklyTitle presentation) still exhausts
+        // the account so the dashboard fades in sync with the menu bar.
+        let rawWeeklyDescriptor = WidgetDescriptor.percent(id: "codex.weekly", provider: provider, title: "Weekly")
+            .exportingLimit("weekly", unit: "percent")
+        let onDemandWeek = ResolvedRow(
+            widget: PlacedWidget(descriptorID: rawWeeklyDescriptor.id),
+            descriptor: rawWeeklyDescriptor,
+            data: meter(used: 100)
+        )
+        XCTAssertNil(onDemandWeek.data.exhaustedWeeklyTitle)
+        XCTAssertTrue(AccountAvailability.isExhausted([onDemandWeek], now: now))
+        XCTAssertFalse(AccountAvailability.isUsable(card(always: [row(meter("Session", used: 10), limit: "session")], expanded: [onDemandWeek]), now: now))
+
+        // An independent pool (Spark) shows its own exhausted message or spent tile but leaves the
+        // account usable whether it sits Always Visible or On Demand.
         let spark = row(meter("Spark Weekly", used: 100), limit: "sparkWeekly")
         XCTAssertEqual(spark.data.exhaustedWeeklyTitle, "Spark Usage Exhausted")
-        XCTAssertFalse(AccountAvailability.isExhausted([spark, row(meter(used: 20), limit: "weekly")]))
+        let healthyWeek = row(meter(used: 20), limit: "weekly")
+        XCTAssertFalse(AccountAvailability.isExhausted([spark, healthyWeek]))
+        XCTAssertTrue(AccountAvailability.isUsable(card(always: [spark, healthyWeek]), now: now))
+
+        let rawSparkDescriptor = WidgetDescriptor.percent(id: "codex.sparkWeekly", provider: provider, title: "Spark Weekly")
+            .exportingLimit("sparkWeekly", unit: "percent")
+        let onDemandSpark = ResolvedRow(
+            widget: PlacedWidget(descriptorID: rawSparkDescriptor.id),
+            descriptor: rawSparkDescriptor,
+            data: meter("Spark Weekly", used: 100)
+        )
+        XCTAssertTrue(
+            AccountAvailability.isUsable(card(always: [healthyWeek], expanded: [onDemandSpark]), now: now),
+            "An On Demand spent independent pool must not mark the account unready"
+        )
         XCTAssertFalse(AccountAvailability.isExhausted([row(meter("Session", used: 100), limit: "session")]))
     }
 }

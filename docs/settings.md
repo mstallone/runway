@@ -45,8 +45,8 @@ While Settings is open, Runway briefly appears in the Dock, the same as during a
 | Setting | Options | What it does |
 |---|---|---|
 | Show Usage As | Used / Left | Whether bounded metrics read "48% used" or "52% left". |
-| Reset Times | Countdown / Exact time | A countdown ("3h 25m") vs the exact time ("6:38 PM"). |
-| Always Show Pacing | Off / On | Off by default shows pacing only when a metric is close to or over its limit. On shows it on every metric with a reset window: on-track limits gain the even-pace tick on their bar, and hovering the tile gives the projection ("~33% left at reset"). Metrics without a reset window have no pace to show. A metric with nothing used yet stays plain. |
+| Reset Times | Countdown / Exact time | A countdown ("Resets in 3h 25m") vs the exact time ("Resets 6:38 PM"). |
+| Always Show Pacing | Off / On | Off by default shows the even-pace tick only when a metric is close to or over its limit. On adds the even-pace tick to on-track limits with a reset window as well. Hovering any paced tile shows its projection ("~33% left"). Metrics without a reset window have no pace to show. A metric with nothing used yet stays plain. |
 
 ## Notifications
 

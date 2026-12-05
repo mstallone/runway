@@ -30,7 +30,7 @@ struct WidgetRowView: View {
     @Environment(DashboardClock.self) private var clock: DashboardClock?
     /// The row font comes from the compact layout definition. The size is explicit because semantic
     /// `.headline.weight(.regular)` does not match `.headline` on macOS, and `minimumScaleFactor`
-    /// was shrinking only the trailing value. Names use the same size in semibold.
+    /// was shrinking only the trailing value. Names use regular weight; values carry medium.
     private var supportingFont: Font {
         .system(size: density.supportingPointSize, weight: .regular)
     }

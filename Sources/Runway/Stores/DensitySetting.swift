@@ -7,7 +7,7 @@ enum DensitySetting: Hashable, Sendable {
 
     // MARK: - Type
 
-    /// Row text: metric names (semibold) and their readings share one size.
+    /// Row text: metric names (regular) and their readings (medium) share one size.
     var supportingPointSize: CGFloat { 11 }
 
     /// Provider name in the section header — a touch larger than the metric label below it so the
@@ -31,13 +31,13 @@ enum DensitySetting: Hashable, Sendable {
     /// Vertical padding on a text row.
     var textRowPadding: CGFloat { 4 }
 
-    /// Vertical padding on a meter row. Wider than a text row's: each meter is its own reading,
-    /// so it needs air above and below to stay scannable.
+    /// Vertical padding on the bounded exhausted-week notice line.
     var meterRowPadding: CGFloat { 6 }
 
     /// Spacing between the dashboard's provider sections. Wider than `sectionSpacing`: the
-    /// outlined cards have no fill to hold them apart, so the gap does that work.
-    var dashboardSectionSpacing: CGFloat { 16 }
+    /// outlined cards have no fill to hold them apart, so the gap does that work without pushing
+    /// multi-provider dashboards unnecessarily far down the scroll view.
+    var dashboardSectionSpacing: CGFloat { 12 }
 
     /// Top padding for a text-only row sitting directly under another text-only row — the
     /// neighbor-aware rule makes runs of one-liners read as one cluster.
@@ -45,10 +45,6 @@ enum DensitySetting: Hashable, Sendable {
 
     /// Spacing between provider sections, still clearly wider than the in-card rhythm.
     var sectionSpacing: CGFloat { 8 }
-
-    /// Padding above an account's title line inside a grouped provider card, and below its last
-    /// row: the air that separates one account from the next on either side of the hairline.
-    var groupedAccountPadding: CGFloat { 8 }
 
     /// Gap between a grouped provider's header and its card. Wider than a single card's: the
     /// header names several accounts, so it stands a little further off them.

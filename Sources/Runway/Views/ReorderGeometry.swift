@@ -1,8 +1,23 @@
 import SwiftUI
 
 struct ReorderLift {
+    struct DashboardCardPreview {
+        let provider: Provider
+        var accountTitle: String? = nil
+        let plan: String?
+        let rows: [WidgetData]
+        var expandBoundaryIndex: Int? = nil
+        var limitColumns: Int? = nil
+        var errorMessage: String? = nil
+        var errorIsConnectPrompt: Bool = false
+        var errorAllowsRefresh: Bool = true
+        var isUnavailable: Bool = false
+        var isExpanded: Bool? = nil
+    }
+
     enum Payload {
-        case dashboardProvider(provider: Provider, plan: String?, rows: [WidgetData], expandBoundaryIndex: Int? = nil, limitColumns: Int? = nil, errorMessage: String? = nil, errorIsConnectPrompt: Bool = false, errorAllowsRefresh: Bool = true)
+        case dashboardProvider(DashboardCardPreview)
+        case dashboardProviderFamily(provider: Provider, name: String, usableCount: Int, accounts: [DashboardCardPreview])
         case dashboardMetric(data: WidgetData)
         case customizeProviderRow(provider: Provider, isEnabled: Bool, metricCount: Int)
         case customizeMetric(title: String)
@@ -60,16 +75,14 @@ struct ReorderLiftPreview: View {
     @ViewBuilder
     private var preview: some View {
         switch lift.payload {
-        case .dashboardProvider(let provider, let plan, let rows, let expandBoundaryIndex, let limitColumns, let errorMessage, let errorIsConnectPrompt, let errorAllowsRefresh):
-            dashboardProviderPreview(
+        case .dashboardProvider(let card):
+            dashboardProviderPreview(card)
+        case .dashboardProviderFamily(let provider, let name, let usableCount, let accounts):
+            dashboardProviderFamilyPreview(
                 provider: provider,
-                plan: plan,
-                rows: rows,
-                expandBoundaryIndex: expandBoundaryIndex,
-                limitColumns: limitColumns,
-                errorMessage: errorMessage,
-                errorIsConnectPrompt: errorIsConnectPrompt,
-                errorAllowsRefresh: errorAllowsRefresh
+                name: name,
+                usableCount: usableCount,
+                accounts: accounts
             )
         case .dashboardMetric(let data):
             dashboardMetricPreview(data)
@@ -80,35 +93,84 @@ struct ReorderLiftPreview: View {
         }
     }
 
-    private func dashboardProviderPreview(
-        provider: Provider,
-        plan: String?,
-        rows: [WidgetData],
-        expandBoundaryIndex: Int?,
-        limitColumns: Int?,
-        errorMessage: String?,
-        errorIsConnectPrompt: Bool,
-        errorAllowsRefresh: Bool
-    ) -> some View {
-        // Same anatomy as the live dashboard section (`WidgetGroupedListView.section`):
-        // Header over the shared metric card, at the compact layout's header→card spacing. The
-        // preview keeps the compact notice and any available rows; its controls are inert.
-        VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
-            ProviderSectionHeader(provider: provider, plan: plan)
-
+    @ViewBuilder
+    private func dashboardProviderPreview(_ card: ReorderLift.DashboardCardPreview) -> some View {
+        if card.accountTitle != nil {
+            // Account dragged within a grouped provider card: keep its iconless sub-header inside
+            // the lifted surface so it matches the section the user grabbed.
             DashboardMetricCard(isLifted: true) {
-                if let errorMessage {
-                    ProviderErrorCardView(
-                        message: errorMessage,
-                        isRefreshing: false,
-                        showsRefreshAction: errorAllowsRefresh,
-                        style: errorIsConnectPrompt ? .connect : .warning,
-                        onRefresh: {}
-                    )
+                previewHeader(card)
+                accountBody(card)
+            }
+        } else {
+            // Same anatomy as the live dashboard section (`WidgetGroupedListView.section`):
+            // Header over the shared metric card, at the compact layout's header→card spacing.
+            VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
+                previewHeader(card)
+                DashboardMetricCard(isLifted: true) {
+                    accountBody(card)
                 }
-                StaticMetricRows(rows: rows, expandBoundaryIndex: expandBoundaryIndex, limitColumns: limitColumns)
             }
         }
+    }
+
+    private func dashboardProviderFamilyPreview(
+        provider: Provider,
+        name: String,
+        usableCount: Int,
+        accounts: [ReorderLift.DashboardCardPreview]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: density.groupedHeaderToCardSpacing) {
+            ProviderFamilyHeader(
+                provider: provider,
+                name: name,
+                accountCount: accounts.count,
+                usableCount: usableCount
+            )
+            VStack(spacing: 0) {
+                ForEach(Array(accounts.enumerated()), id: \.offset) { index, account in
+                    VStack(spacing: 0) {
+                        if index > 0 {
+                            CardDivider()
+                        }
+                        VStack(spacing: 0) {
+                            previewHeader(account)
+                            accountBody(account)
+                        }
+                        .padding(.vertical, density.cardGutter)
+                    }
+                }
+            }
+            .cardSurface()
+        }
+    }
+
+    private func previewHeader(_ card: ReorderLift.DashboardCardPreview) -> some View {
+        ProviderSectionHeader(
+            provider: card.provider,
+            plan: card.plan,
+            accountTitle: card.accountTitle,
+            isUnavailable: card.isUnavailable,
+            isExpanded: card.isExpanded
+        )
+    }
+
+    @ViewBuilder
+    private func accountBody(_ card: ReorderLift.DashboardCardPreview) -> some View {
+        if let errorMessage = card.errorMessage {
+            ProviderErrorCardView(
+                message: errorMessage,
+                isRefreshing: false,
+                showsRefreshAction: card.errorAllowsRefresh,
+                style: card.errorIsConnectPrompt ? .connect : .warning,
+                onRefresh: {}
+            )
+        }
+        StaticMetricRows(
+            rows: card.rows,
+            expandBoundaryIndex: card.expandBoundaryIndex,
+            limitColumns: card.limitColumns
+        )
     }
 
     private func dashboardMetricPreview(_ data: WidgetData) -> some View {

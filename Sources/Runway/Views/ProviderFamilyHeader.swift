@@ -18,18 +18,11 @@ struct ProviderFamilyHeader: View {
             ProviderIcon(source: provider.icon, inset: ProviderSectionHeader.markInset)
                 .frame(width: density.headerIconSize, height: density.headerIconSize)
                 .partyPulse(partyMode)
-            // The provider's name leads at the header size; the count beside it and the tally at
-            // the trailing edge are one step quieter, so the header reads name first across its
-            // full width.
             Text(name)
                 .font(.system(size: density.headerPointSize, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-            Text("\(accountCount) accounts")
-                .font(.system(size: density.supportingPointSize))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
             Text("\(usableCount) of \(accountCount) ready")
                 .font(.system(size: density.supportingPointSize))
                 .foregroundStyle(.secondary)
@@ -38,6 +31,7 @@ struct ProviderFamilyHeader: View {
         .padding(.leading, Theme.cardCornerRadius - density.headerIconSize * ProviderSectionHeader.markInset)
         .padding(.trailing, ProviderSectionHeader.trailingPadding)
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }

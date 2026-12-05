@@ -216,29 +216,44 @@ extension LayoutStore {
         recordingUndoStep {
             let shown = customizeGroups.map(\.provider.id)
             guard let next = Self.reordered(shown, dragged: dragged, target: target, among: members) else { return false }
-            // Reorder only the visible slots in the raw persisted sequence. Unknown ids may be
-            // account cards absent from this launch's registry, and disabled providers are hidden
-            // from `customizeGroups`; both keep their exact positions while the visible ids move
-            // around them.
-            let shownSet = Set(shown)
-            var replacements = next.makeIterator()
-            var rebuilt: [String] = []
-            for providerID in providerOrder {
-                if shownSet.contains(providerID) {
-                    if let replacement = replacements.next() { rebuilt.append(replacement) }
-                } else {
-                    rebuilt.append(providerID)
-                }
-            }
-            while let replacement = replacements.next() { rebuilt.append(replacement) }
-            for providerID in orderedProviderIDs() where !rebuilt.contains(providerID) {
-                rebuilt.append(providerID)
-            }
-            providerOrder = rebuilt
-            persistProviderOrder()
-            syncPlacedOrder()
+            applyVisibleProviderOrder(next, replacing: shown)
             return true
         }
+    }
+
+    /// Reorders displayed dashboard sections (each a single card or a grouped provider's accounts)
+    /// as contiguous blocks. Rebuilding from the displayed sections prevents a single card dragged
+    /// past a non-contiguous grouped provider from jumping past sections in between.
+    @discardableResult
+    func reorderProviderSection(dragged: [String], target: [String], in sections: [[String]]) -> Bool {
+        recordingUndoStep {
+            let shown = sections.flatMap { $0 }
+            guard let next = Self.reorderedSections(sections, dragged: dragged, target: target) else { return false }
+            applyVisibleProviderOrder(next, replacing: shown)
+            return true
+        }
+    }
+
+    /// Writes `next` into the slots currently occupied by `shown` in `providerOrder`, leaving
+    /// unknown account cards and disabled/hidden providers in their exact positions.
+    private func applyVisibleProviderOrder(_ next: [String], replacing shown: [String]) {
+        let shownSet = Set(shown)
+        var replacements = next.makeIterator()
+        var rebuilt: [String] = []
+        for providerID in providerOrder {
+            if shownSet.contains(providerID) {
+                if let replacement = replacements.next() { rebuilt.append(replacement) }
+            } else {
+                rebuilt.append(providerID)
+            }
+        }
+        while let replacement = replacements.next() { rebuilt.append(replacement) }
+        for providerID in orderedProviderIDs() where !rebuilt.contains(providerID) {
+            rebuilt.append(providerID)
+        }
+        providerOrder = rebuilt
+        persistProviderOrder()
+        syncPlacedOrder()
     }
 
     /// Reorder metrics within one provider when `dragged` is dropped onto `target` (both descriptor ids of
@@ -399,9 +414,6 @@ extension LayoutStore {
         return result
     }
 
-    /// Pure reorder: remove `dragged`, reinsert it adjacent to `target` (after it when moving down, before
-    /// it when moving up). Returns nil when either id is missing or they're identical. Mirrors the proven
-    /// macOS drag-reorder math from crafcat7/Peakmon (Apache-2.0).
     /// `reordered` confined to `members`: they are reordered among themselves and written back into
     /// the slots they already occupy in `ids`, leaving every other id where it was.
     static func reordered(_ ids: [String], dragged: String, target: String, among members: [String]?) -> [String]? {
@@ -412,6 +424,21 @@ extension LayoutStore {
         return ids.map { members.contains($0) ? replacements.next() ?? $0 : $0 }
     }
 
+    /// Reorders displayed sections as whole blocks and flattens them to the new card order.
+    static func reorderedSections(_ sections: [[String]], dragged: [String], target: [String]) -> [String]? {
+        guard dragged != target,
+              let from = sections.firstIndex(of: dragged),
+              let to = sections.firstIndex(of: target)
+        else { return nil }
+        var next = sections
+        let moved = next.remove(at: from)
+        next.insert(moved, at: to)
+        return next.flatMap { $0 }
+    }
+
+    /// Pure reorder: remove `dragged`, reinsert it adjacent to `target` (after it when moving down, before
+    /// it when moving up). Returns nil when either id is missing or they're identical. Mirrors the proven
+    /// macOS drag-reorder math from crafcat7/Peakmon (Apache-2.0).
     static func reordered(_ ids: [String], dragged: String, target: String) -> [String]? {
         guard dragged != target,
               let from = ids.firstIndex(of: dragged),

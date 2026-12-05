@@ -35,9 +35,7 @@ struct TotalSpendCard: View {
     /// Whether the tiled styles are folded down to the period tiles alone.
     @State private var isCollapsed = UserDefaults.standard.bool(forKey: Self.collapsedKey)
 
-    private static let headerToContentSpacing: CGFloat = 11
-    /// Added to the dashboard's regular section spacing below the card.
-    private static let extraBottomSpacing: CGFloat = 7
+    private static let headerToContentSpacing: CGFloat = 8
 
     private static let periodKey = "runway.totalSpend.period"
     private static let metricKey = "runway.totalSpend.metric"
@@ -108,27 +106,30 @@ struct TotalSpendCard: View {
         // The outlined surface needs more air than a filled provider card: without it the line
         // crowds the header above and the next provider's header below.
         VStack(alignment: .leading, spacing: Self.headerToContentSpacing) {
-            header
+            header(projections: projections)
             content(projections: projections)
         }
-        .padding(.bottom, Self.extraBottomSpacing)
     }
 
     // MARK: - Header
 
-    /// Section header matching the provider headers' scale: the section name leading, the metric
-    /// menu trailing where a provider header shows its plan.
-    private var header: some View {
+    /// Section header matching the provider headers' scale and horizontal inset: the section name
+    /// and scope info icon leading, the metric menu trailing where a provider header shows its plan.
+    private func header(projections: [TotalSpendProjection]) -> some View {
         HStack(spacing: 5) {
             Text("Total Spend")
                 .font(.system(size: density.headerPointSize, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+            Image(systemName: "info.circle")
+                .imageScale(.small)
+                .foregroundStyle(.secondary)
+                .hoverTooltip(infoTooltip(projections: projections))
             Spacer(minLength: 8)
             metricMenu
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 4)
+        .padding(.leading, Theme.cardCornerRadius)
+        .padding(.trailing, Theme.cardCornerRadius)
         .padding(.vertical, 2)
     }
 
@@ -178,6 +179,18 @@ struct TotalSpendCard: View {
         let item = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
         item.submenu = submenu
         return item
+    }
+
+    /// Names the providers actually feeding the total — the enabled spend-capable set — instead of a
+    /// hardcoded list, so disabling a provider (or a new spend provider shipping) can't make the
+    /// tooltip lie about what the total reflects.
+    private func infoTooltip(projections: [TotalSpendProjection]) -> String {
+        let names = providers.map { container.displayName(for: $0) }
+        return TotalSpendInfo.tooltip(
+            providerNames: names,
+            metric: metric,
+            isEstimated: projections.contains(where: \.isEstimated)
+        )
     }
 
     /// Copies the whole grid in Table layout, otherwise the selected period's breakdown in the

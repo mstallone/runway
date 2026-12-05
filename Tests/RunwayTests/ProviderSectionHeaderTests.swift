@@ -37,11 +37,8 @@ final class ProviderSectionHeaderTests: XCTestCase {
         XCTAssertEqual(ProviderSectionHeader.warningTooltip(for: "  ", refreshable: true), "")
     }
 
-    func testExhaustedAccountFadesOnlyOutsideAGroupedCard() {
-        // A standalone exhausted card fades like its menu-bar icon; an account sub-header inside a
-        // grouped provider card keeps its title at full strength.
-        XCTAssertEqual(ProviderSectionHeader.nameOpacity(isUnavailable: true, accountTitle: nil), Theme.unavailableOpacity)
-        XCTAssertEqual(ProviderSectionHeader.nameOpacity(isUnavailable: true, accountTitle: "matt@example.com"), 1)
-        XCTAssertEqual(ProviderSectionHeader.nameOpacity(isUnavailable: false, accountTitle: nil), 1)
+    func testExhaustedAccountFadesStandaloneAndInsideGroupedCard() {
+        XCTAssertEqual(ProviderSectionHeader.nameOpacity(isUnavailable: true), Theme.unavailableOpacity)
+        XCTAssertEqual(ProviderSectionHeader.nameOpacity(isUnavailable: false), 1)
     }
 }

@@ -153,8 +153,8 @@ extension WidgetData {
         }
     }
 
-    /// True when the bounded primary row's trailing text is a concrete reset countdown (so the row makes
-    /// it the clickable toggle). False for limit/suffix context, fresh session windows, or no reset date.
+    /// True when the limit carries a concrete reset date to display (false for limit/suffix
+    /// context, fresh session windows, or missing reset dates).
     func hasResetLabel(now: Date = Date()) -> Bool {
         hasData && subtitleOverride == nil && resetsAt != nil && !isFreshSessionWindow(now: now)
     }

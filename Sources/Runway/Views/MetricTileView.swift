@@ -1,50 +1,39 @@
 import SwiftUI
 
-/// One tile in a card's grid. Every tile is the same four lines — name, reading, bar, time — so
-/// the accounts of a provider share one shape and the eye compares only the values. State changes
-/// what a line says and its color, never whether the line exists:
-/// - the reading turns red when the limit is spent;
+/// One tile in a card's grid. Every tile is the same four lines — name, reading, bar, reset — so
+/// every account of a provider shares one fixed shape and height:
+/// - the title sits cleanly on line 1;
+/// - the reading leads line 2 (turning red when spent), with a quiet trailing flame and run-out
+///   time ("🔥 Out in 4h") on burning-fast limits so both timings stay visible with no extra height;
 /// - the bar's color is the pace verdict, with the even-pace tick as its one comparison mark;
-/// - the time is the reset, or a flame and the run-out time on a limit on course to run out.
-/// A plain value (see `WidgetData.valueTile`) is the same tile with nothing drawn where the bar
-/// goes. Sentences ("~33% left at reset", "Limit in 3h 45m") live in the hover, not the tile —
-/// one hover card over the whole tile (`TileDetailView`), and only when it adds something the tile
-/// does not already show.
-/// The tile has no controls of its own: in the live card the whole tile is one click target that
-/// opens the card (see `WidgetGroupedListView.tile`).
+/// - line 4 always shows the labeled reset ("Resets in 2h 15m").
+/// Projections and complementary time formats live in the hover card (`TileDetailView`), and only
+/// when it adds something the tile does not already show.
 struct MetricTileView: View {
     let data: WidgetData
     private let density = DensitySetting.compact
     /// The popover's shared 30s clock (see `WidgetRowView`); `nil` in one-shot renders.
     @Environment(DashboardClock.self) private var clock: DashboardClock?
 
-    /// The tile's three sizes: the reading, the name, and the time under the bar.
+    /// The tile's three font sizes: the reading, the name, and the time under the bar.
     static let readingSize: CGFloat = 13
     static let nameSize: CGFloat = 11
     static let timeSize: CGFloat = 10
-    static let barPadding: CGFloat = 3
 
     var body: some View {
         // Dated tiles re-render on the clock's tick so countdowns and pace stay live.
         let _ = data.resetsAt != nil ? clock?.halfMinute : nil
         let state = data.meterState()
-        VStack(alignment: .leading, spacing: 1) {
+        let parts = data.limitReading
+        VStack(alignment: .leading, spacing: MeterTileLayout.tileLineSpacing) {
             Text(data.title)
                 .font(.system(size: Self.nameSize))
                 .foregroundStyle(.primary)
-            if let value = data.valueTile {
-                reading(value.value, word: nil, isSpent: false)
-                Color.clear
-                    .frame(height: density.meterHeight)
-                    .padding(.vertical, Self.barPadding)
-                time(Text(value.detail ?? " "))
-            } else {
-                let parts = data.limitReading
-                reading(parts.value, word: parts.word, isSpent: state == .spent)
-                MeterBar(data: data, state: state, height: density.meterHeight)
-                    .padding(.vertical, Self.barPadding)
-                timeLine(state)
-            }
+                .minimumScaleFactor(0.82)
+            reading(parts.value, word: parts.word, isSpent: state == .spent, runOut: data.tileRunOut(for: state))
+            MeterBar(data: data, state: state, height: density.meterHeight)
+                .padding(.vertical, MeterTileLayout.barPadding)
+            timeLine
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,72 +42,103 @@ struct MetricTileView: View {
         // One hover for the whole tile, saying only what its lines do not. It rides the app's
         // tooltip panel, so it appears in place with no animation and never takes a click.
         .contentShape(Rectangle())
-        .hoverDetail(title: data.title, data.tileDetail(for: state))
+        .hoverDetail(data.tileDetail(for: state))
     }
 
-    private func reading(_ value: String, word: String?, isSpent: Bool) -> some View {
+    private func reading(
+        _ value: String,
+        word: String?,
+        isSpent: Bool,
+        runOut: WidgetData.TileRunOut?
+    ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(value)
-                .font(.system(size: Self.readingSize, weight: .semibold))
-                .foregroundStyle(isSpent ? Theme.meterFill(.critical) : AnyShapeStyle(.primary))
-                .contentTransition(.numericText())
-            if let word {
-                Text(word)
-                    .font(.system(size: Self.timeSize))
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(.system(size: Self.readingSize, weight: .semibold))
+                    .foregroundStyle(isSpent ? Theme.meterFill(.critical) : AnyShapeStyle(.primary))
+                    .contentTransition(.numericText())
+                    .minimumScaleFactor(0.82)
+                if let word {
+                    Text(word)
+                        .font(.system(size: Self.timeSize))
+                        .foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            .layoutPriority(1)
+            if let runOut {
+                Spacer(minLength: 4)
+                runOutBadge(runOut)
             }
         }
     }
 
-    private func time(_ text: Text) -> some View {
-        text
-            .font(.system(size: Self.timeSize))
-            .foregroundStyle(.secondary)
-    }
-
-    /// The time under the bar: the reset, or a flame and the run-out time. The short form is for
-    /// the eye; VoiceOver gets the full phrase ("Resets in 2h 15m", "Limit in 1d 2h").
-    private func timeLine(_ state: WidgetData.MeterState) -> some View {
-        let tileTime = data.tileTime(for: state)
-        var spoken = data.boundedTrailingText()
-        if tileTime?.isRunOut == true, case .runningOut(let eta?, _) = state { spoken = eta }
-        return HStack(spacing: 3) {
-            if tileTime?.isRunOut == true {
-                Image(systemName: "flame.fill")
-                    .font(.system(size: Self.timeSize - 1))
-                    .foregroundStyle(Theme.meterFill(.critical))
-            }
-            // An empty line still holds its place: the four lines never change with state.
-            time(Text(tileTime?.text ?? " "))
+    /// Trailing run-out cue beside the reading on a burning-fast limit: degrades cleanly from
+    /// "🔥 Out in 4h" (wide tiles) to "🔥 4d 12h" (2-column tiles) to just the flame on tight
+    /// 3-column tiles, never adding vertical height or crowding the title.
+    private func runOutBadge(_ runOut: WidgetData.TileRunOut) -> some View {
+        ViewThatFits(in: .horizontal) {
+            runOutLabel(runOut.full)
+            runOutLabel(runOut.compact)
+            runOutFlame
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken ?? "")
+        .accessibilityLabel(runOut.spoken)
+    }
+
+    private func runOutLabel(_ text: String) -> some View {
+        HStack(spacing: 2) {
+            runOutFlame
+            Text(text)
+                .font(.system(size: Self.timeSize, weight: .medium))
+                .foregroundStyle(Theme.meterFill(.critical))
+                .monospacedDigit()
+        }
+        .fixedSize()
+    }
+
+    private var runOutFlame: some View {
+        Image(systemName: "flame.fill")
+            .font(.system(size: Self.timeSize - 1))
+            .foregroundStyle(Theme.meterFill(.critical))
+    }
+
+    /// The time under the bar: always the reset ("Resets in 2h 15m") or status ("Not started").
+    /// An empty line still holds its place so every tile in a row shares the same height.
+    private var timeLine: some View {
+        Text(data.tileTime() ?? " ")
+            .font(.system(size: Self.timeSize))
+            .foregroundStyle(.secondary)
+            .minimumScaleFactor(0.8)
+            .accessibilityLabel(data.boundedTrailingText() ?? "")
     }
 }
 
-/// A tile's hover detail: its name, then the few facts the tile does not print, as label and value
-/// pairs. Shown in the tooltip panel (see `hoverDetail`).
+/// A tile's hover detail: only the facts the tile does not print, in the dashboard's own 11pt
+/// row hierarchy (quiet secondary labels, medium monospaced values), sized snugly to its content.
+/// Shown in the tooltip panel (see `hoverDetail`).
 struct TileDetailView: View {
-    let title: String
     let detail: WidgetData.TileDetail
-    /// Wide enough for the longest value ("tomorrow at 12:00 PM") beside its label on one line.
-    private static let width: CGFloat = 186
+
+    private let density = DensitySetting.compact
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .fontWeight(.semibold)
-                .foregroundStyle(.primary)
-            ForEach(detail.rows, id: \.label) { row in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(row.label)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Text(row.value)
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
-                        .fixedSize()
+        VStack(alignment: .leading, spacing: 6) {
+            if !detail.rows.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                    ForEach(detail.rows, id: \.label) { row in
+                        GridRow {
+                            Text(row.label)
+                                .foregroundStyle(.secondary)
+                            Text(row.value)
+                                .foregroundStyle(.primary)
+                                .fontWeight(.medium)
+                                .monospacedDigit()
+                                .gridColumnAlignment(.trailing)
+                        }
+                    }
                 }
+                .fixedSize()
             }
             if let note = detail.note {
                 Text(note)
@@ -126,11 +146,35 @@ struct TileDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // A tooltip, so it is set a step below the tiles it annotates.
-        .font(.system(size: 10))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(width: Self.width, alignment: .leading)
+        .font(.system(size: density.supportingPointSize))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+    }
+}
+
+/// A tile's detail card styled to match Runway's outlined dashboard surfaces: the same opaque
+/// page fill (`Theme.traySurface`), 10pt continuous corners, and 1pt `.separator` hairline.
+struct TileDetailBubble: View {
+    let detail: WidgetData.TileDetail
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        TileDetailView(detail: detail)
+            .background { shape.fill(Theme.traySurface) }
+            .overlay { shape.strokeBorder(.separator, lineWidth: 1) }
+    }
+}
+
+/// Inset hairline rule shared by grouped account boundaries and open-card expand dividers.
+struct CardDivider: View {
+    var verticalPadding: CGFloat = 2
+
+    var body: some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(height: 1)
+            .padding(.horizontal, MeterTileLayout.horizontalPadding)
+            .padding(.vertical, verticalPadding)
     }
 }
 
@@ -147,9 +191,9 @@ struct MetricTileGrid<Item, ID: Hashable, Tile: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: MeterTileLayout.rowSpacing) {
             ForEach(Array(grid.rows.enumerated()), id: \.offset) { _, row in
-                WeightedRow(columns: grid.columns, spacing: MeterTileLayout.columnSpacing) {
-                    ForEach(row, id: (\MeterTileLayout.Tile<Item>.item).appending(path: id)) { entry in
-                        tile(entry.item).layoutValue(key: WeightedRow.Weight.self, value: entry.weight)
+                TileRow(columns: grid.columns, spacing: MeterTileLayout.columnSpacing) {
+                    ForEach(row, id: id) { item in
+                        tile(item)
                     }
                 }
             }
@@ -160,44 +204,35 @@ struct MetricTileGrid<Item, ID: Hashable, Tile: View>: View {
     }
 }
 
-/// Lays its children left to right on a fixed number of equal columns, each spanning its weight.
-/// A row with fewer weights than columns leaves the rest of the track empty, so a short last row
-/// keeps the column width of the rows above it.
-struct WeightedRow: Layout {
-    struct Weight: LayoutValueKey {
-        static let defaultValue = 1
-    }
-
+/// Lays its children left to right across a fixed number of equal columns. A short last row
+/// leaves the trailing columns empty so its tiles keep the exact width of the rows above.
+struct TileRow: Layout {
     let columns: Int
     let spacing: CGFloat
 
-    private func width(of weight: Int, in total: CGFloat) -> CGFloat {
-        let column = (total - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-        return column * CGFloat(weight) + spacing * CGFloat(weight - 1)
+    private func columnWidth(in total: CGFloat) -> CGFloat {
+        (total - spacing * CGFloat(columns - 1)) / CGFloat(columns)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let total = proposal.width ?? idealWidth(of: subviews)
+        let width = columnWidth(in: total)
         let height = subviews.map { subview in
-            subview.sizeThatFits(ProposedViewSize(width: width(of: subview[Weight.self], in: total), height: nil)).height
+            subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         }.max() ?? 0
         return CGSize(width: total, height: height)
     }
 
-    /// With no width proposed (an ideal-size query), the row is as wide as its widest column needs:
-    /// every column takes the largest per-column ideal width among the tiles.
+    /// With no width proposed (an ideal-size query), every column takes the widest tile's ideal width.
     private func idealWidth(of subviews: Subviews) -> CGFloat {
-        let column = subviews.map { subview in
-            let weight = CGFloat(subview[Weight.self])
-            return (subview.sizeThatFits(.unspecified).width - spacing * (weight - 1)) / weight
-        }.max() ?? 0
+        let column = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
         return column * CGFloat(columns) + spacing * CGFloat(columns - 1)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = columnWidth(in: bounds.width)
         var x = bounds.minX
         for subview in subviews {
-            let width = width(of: subview[Weight.self], in: bounds.width)
             subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: nil))
             x += width + spacing
         }
@@ -217,20 +252,22 @@ struct StaticMetricRows: View {
 
     var body: some View {
         let split = expandBoundaryIndex ?? rows.count
-        side(Array(rows[..<split]), limitColumns: limitColumns)
+        let hasAnyData = rows.contains(where: \.hasData)
+        side(Array(rows[..<split]), limitColumns: limitColumns, hasOtherData: hasAnyData)
         if split < rows.count {
-            Rectangle()
-                .fill(.separator)
-                .frame(height: 1)
-                .padding(.horizontal, MeterTileLayout.horizontalPadding)
-                .padding(.vertical, ExpansionHeightEstimator.separatorRowPadding)
-            side(Array(rows[split...]), limitColumns: nil)
+            CardDivider(verticalPadding: MeterTileLayout.separatorRowPadding)
+            side(Array(rows[split...]), limitColumns: nil, hasOtherData: hasAnyData)
         }
     }
 
-    private func side(_ rows: [WidgetData], limitColumns: Int?) -> some View {
+    private func side(_ rows: [WidgetData], limitColumns: Int?, hasOtherData: Bool) -> some View {
         let condensed = WidgetData.condensedTextRowOffsets(in: rows)
-        let segments = MeterTileLayout.segments(Array(rows.enumerated()), data: \.element, limitColumns: limitColumns)
+        let segments = MeterTileLayout.segments(
+            Array(rows.enumerated()),
+            data: \.element,
+            limitColumns: limitColumns,
+            hasOtherData: hasOtherData
+        )
         return ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
             switch segment {
             case .grid(let grid):

@@ -5,11 +5,24 @@ enum WeeklyQuotaVisibility {
     /// The one weekly limit every model on the account draws from. Spending it blocks the
     /// account; the other weekly keys are independent pools.
     private static let sharedWeeklyKey = "weekly"
+    /// Maps each independent-pool resource (session or weekly) to its owning weekly limit key.
+    private static let independentPools: [String: String] = [
+        "geminiSession": "geminiWeekly", "geminiWeekly": "geminiWeekly",
+        "nonGeminiSession": "nonGeminiWeekly", "nonGeminiWeekly": "nonGeminiWeekly",
+        "spark": "sparkWeekly", "sparkWeekly": "sparkWeekly"
+    ]
 
     /// Whether `descriptor` meters the account's shared weekly limit, so that exhausting it
     /// leaves the account unusable (an independent pool's weekly does not).
     static func blocksAccount(_ descriptor: WidgetDescriptor) -> Bool {
         descriptor.limitResources.contains { $0.key == sharedWeeklyKey }
+    }
+
+    /// Whether `descriptor` meters an independent model pool (Spark, Gemini, non-Gemini) whose
+    /// exhaustion leaves the rest of the account usable.
+    static func isIndependentPool(_ descriptor: WidgetDescriptor) -> Bool {
+        !descriptor.limitResources.isEmpty
+            && descriptor.limitResources.allSatisfy { independentPools[$0.key] != nil }
     }
 
     /// A bounded metric with real data whose usage has reached its limit.
@@ -31,12 +44,9 @@ enum WeeklyQuotaVisibility {
             return descriptor.limitResources.map(\.key)
         })
         if exhausted.contains(sharedWeeklyKey) { return true }
-        let pools = ["geminiSession": "geminiWeekly", "geminiWeekly": "geminiWeekly",
-                     "nonGeminiSession": "nonGeminiWeekly", "nonGeminiWeekly": "nonGeminiWeekly",
-                     "spark": "sparkWeekly", "sparkWeekly": "sparkWeekly"]
         return !pinned.isEmpty && pinned.allSatisfy { metric in
             metric.limitResources.contains { resource in
-                pools[resource.key].map { exhausted.contains($0) } ?? false
+                independentPools[resource.key].map { exhausted.contains($0) } ?? false
             }
         }
     }

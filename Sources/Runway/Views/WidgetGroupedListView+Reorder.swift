@@ -1,45 +1,84 @@
 import SwiftUI
 
-/// The dashboard's drag-to-reorder: whole cards by their header, and rows within a card.
+/// The dashboard's drag-to-reorder: whole cards (or grouped providers) by their header, accounts
+/// within a grouped provider by their sub-header, and non-tile rows within a card.
 extension WidgetGroupedListView {
-    func providerDragGesture(for card: ResolvedCard, in section: DashboardSection) -> some Gesture {
+    func providerDragGesture(
+        for card: ResolvedCard,
+        in section: DashboardSection,
+        accountTitle: String? = nil
+    ) -> some Gesture {
         reorderDragGesture(
             id: card.id,
             coordinateSpaceName: reorderSpaceName,
             rowFrames: rowFrames,
             active: $activeProviderID,
             lift: $reorderLift,
-            makeLift: { makeProviderLift(for: card, value: $0) },
+            makeLift: { makeProviderLift(for: card, accountTitle: accountTitle, value: $0) },
             orderedIDs: { providerTargetIDs(for: card, in: section) },
             reorder: { reorderProvider(card, in: section, target: $0) }
         )
     }
 
+    func providerFamilyDragGesture(
+        for section: DashboardSection,
+        name: String,
+        usableCount: Int
+    ) -> some Gesture {
+        reorderDragGesture(
+            id: section.id,
+            coordinateSpaceName: reorderSpaceName,
+            rowFrames: rowFrames,
+            active: $activeProviderID,
+            lift: $reorderLift,
+            makeLift: { makeProviderFamilyLift(for: section, name: name, usableCount: usableCount, value: $0) },
+            orderedIDs: { displayedSectionEntries().map(\.dropTargetID) },
+            reorder: { reorderSection(draggedDropTargetID: section.id, targetDropTargetID: $0) }
+        )
+    }
+
+    /// Lightweight section descriptors built from provider IDs alone so drag hit-testing never
+    /// resolves metric snapshots or tile grids on every pointer move.
+    private func displayedSectionEntries() -> [(dropTargetID: String, cardIDs: [String])] {
+        let grouped = AccountCardGrouping.sections(groups.map(\.provider.id), cardID: { $0 }, enabled: groupsAccounts)
+        return grouped.map { ids in
+            let dropTargetID = (groupsAccounts && ids.count > 1) ? DashboardSection.familyID(of: ids[0]) : ids[0]
+            return (dropTargetID: dropTargetID, cardIDs: ids)
+        }
+    }
+
     /// What a dragged card can be dropped on, in display order. Separate cards: every card.
     /// Grouped: an account trades places only with its provider's other accounts, and a provider
-    /// with one card moves among the sections, where a grouped provider is one target as a whole.
-    /// Dropping onto a single account of another provider would change the saved order without
-    /// changing the layout (the provider's accounts are gathered at its first card either way),
-    /// so the next drag event would undo it, and the two would alternate under a resting pointer.
+    /// with one card moves among the top-level sections, where a grouped provider is one target.
     private func providerTargetIDs(for card: ResolvedCard, in section: DashboardSection) -> [String] {
         guard groupsAccounts else { return groups.map(\.provider.id) }
-        guard section.cards.count == 1 else { return section.cards.map(\.id) }
-        return sections.map(\.dropTargetID)
+        guard section.cards.count == 1 else {
+            let family = ProviderAccountID.family(of: card.id)
+            return groups.map(\.provider.id).filter { ProviderAccountID.family(of: $0) == family }
+        }
+        return displayedSectionEntries().map(\.dropTargetID)
     }
 
     private func reorderProvider(_ card: ResolvedCard, in section: DashboardSection, target: String) -> Bool {
         guard groupsAccounts else { return layout.reorderProvider(dragged: card.id, target: target) }
         guard section.cards.count == 1 else {
-            // Among the provider's own slots, so its card stays where it is.
-            return layout.reorderProvider(dragged: card.id, target: target, among: section.cards.map(\.id))
+            let family = ProviderAccountID.family(of: card.id)
+            let members = groups.map(\.provider.id).filter { ProviderAccountID.family(of: $0) == family }
+            return layout.reorderProvider(dragged: card.id, target: target, among: members)
         }
-        let sections = sections
-        guard let from = sections.firstIndex(where: { $0.id == section.id }),
-              let to = sections.firstIndex(where: { $0.dropTargetID == target })
+        return reorderSection(draggedDropTargetID: card.id, targetDropTargetID: target)
+    }
+
+    private func reorderSection(draggedDropTargetID: String, targetDropTargetID: String) -> Bool {
+        let entries = displayedSectionEntries()
+        guard let dragged = entries.first(where: { $0.dropTargetID == draggedDropTargetID })?.cardIDs,
+              let target = entries.first(where: { $0.dropTargetID == targetDropTargetID })?.cardIDs
         else { return false }
-        // Past the whole provider: after its last account going down, before its first going up.
-        let edge = from < to ? sections[to].cards.last : sections[to].cards.first
-        return edge.map { layout.reorderProvider(dragged: card.id, target: $0.id) } ?? false
+        return layout.reorderProviderSection(
+            dragged: dragged,
+            target: target,
+            in: entries.map(\.cardIDs)
+        )
     }
 
     func metricDragGesture(for descriptor: WidgetDescriptor, providerID: String) -> some Gesture {
@@ -89,23 +128,52 @@ extension WidgetGroupedListView {
         return alwaysShown + [expandedDividerID(for: providerID)] + expanded
     }
 
-    /// The floating preview matches what the card shows: its notice when that is on screen, its
-    /// Always Visible rows, and its On Demand rows under the divider when the card is open, on the
-    /// same tile columns.
-    private func makeProviderLift(for card: ResolvedCard, value: DragGesture.Value) -> ReorderLift? {
-        let providerID = card.id
+    /// Shared preview snapshot for both standalone cards and accounts inside a grouped card.
+    private func cardPreview(for card: ResolvedCard, accountTitle: String? = nil) -> ReorderLift.DashboardCardPreview {
         let rows = card.isExpanded ? card.alwaysRows + card.expandedRows : card.alwaysRows
+        return ReorderLift.DashboardCardPreview(
+            provider: card.group.provider,
+            accountTitle: accountTitle,
+            plan: dataStore.plan(for: card.id),
+            rows: rows.map(\.data),
+            expandBoundaryIndex: card.isExpanded && !card.expandedRows.isEmpty ? card.alwaysRows.count : nil,
+            limitColumns: card.limitColumns,
+            errorMessage: card.message,
+            errorIsConnectPrompt: dataStore.noticeIsConnectPrompt(for: card.id),
+            errorAllowsRefresh: dataStore.headerNoticeAction(for: card.id) == .refresh,
+            isUnavailable: AccountAvailability.isExhausted(card.alwaysRows + card.expandedRows),
+            isExpanded: card.hasExpandedContent ? card.isExpanded : nil
+        )
+    }
+
+    private func makeProviderLift(
+        for card: ResolvedCard,
+        accountTitle: String?,
+        value: DragGesture.Value
+    ) -> ReorderLift? {
+        ReorderLift.make(
+            id: card.id,
+            payload: .dashboardProvider(cardPreview(for: card, accountTitle: accountTitle)),
+            value: value,
+            frames: rowFrames.frames
+        )
+    }
+
+    private func makeProviderFamilyLift(
+        for section: DashboardSection,
+        name: String,
+        usableCount: Int,
+        value: DragGesture.Value
+    ) -> ReorderLift? {
+        guard let first = section.cards.first else { return nil }
+        let previews = section.cards.map { cardPreview(for: $0, accountTitle: accountTitle($0, familyName: name)) }
         return ReorderLift.make(
-            id: providerID,
-            payload: .dashboardProvider(
-                provider: card.group.provider,
-                plan: dataStore.plan(for: providerID),
-                rows: rows.map(\.data),
-                expandBoundaryIndex: card.isExpanded && !card.expandedRows.isEmpty ? card.alwaysRows.count : nil,
-                limitColumns: card.limitColumns,
-                errorMessage: card.message,
-                errorIsConnectPrompt: dataStore.noticeIsConnectPrompt(for: providerID),
-                errorAllowsRefresh: dataStore.headerNoticeAction(for: providerID) == .refresh
+            id: section.id,
+            payload: .dashboardProviderFamily(
+                provider: first.group.provider,
+                name: name,
+                usableCount: usableCount,
+                accounts: previews
             ),
             value: value,
             frames: rowFrames.frames

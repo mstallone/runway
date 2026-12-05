@@ -10,7 +10,7 @@ import SwiftUI
 /// obvious place to do the same plus toggle metrics on/off. Both surfaces use the same local gesture/geometry
 /// helper so they work inside the menu-bar popover without a system drag/drop session.
 struct WidgetGroupedListView: View {
-    @Environment(AppContainer.self) private var container
+    @Environment(AppContainer.self) var container
     @Environment(LayoutStore.self) var layout
     @Environment(WidgetDataStore.self) var dataStore
     @Environment(\.colorScheme) private var colorScheme
@@ -18,7 +18,7 @@ struct WidgetGroupedListView: View {
     let reorderSpaceName: String
     @Binding var reorderLift: ReorderLift?
 
-    // Not `private`: the reorder gestures live in `WidgetGroupedListView+Reorder.swift`.
+    // Not `private`: the reorder and family-card extensions live in sibling files.
     @State var rowFrames = ReorderFrameStore()
     @State var activeProviderID: String?
     @State var activeMetricID: String?
@@ -26,7 +26,7 @@ struct WidgetGroupedListView: View {
     @State private var renameCardID: String?
     @State private var renameDraft = ""
     @AppStorage(AccountCardGrouping.key) var groupsAccounts = false
-    private let density = DensitySetting.compact
+    let density = DensitySetting.compact
 
     var body: some View {
         // Provider-section spacing is noticeably wider than the in-card row rhythm (so groups
@@ -65,7 +65,7 @@ struct WidgetGroupedListView: View {
 
     /// The cards as dashboard sections: one per card, or one per provider when **Group Accounts
     /// by Provider** is on.
-    var sections: [DashboardSection] {
+    private var sections: [DashboardSection] {
         AccountCardGrouping.sections(resolvedCards, cardID: \.id, enabled: groupsAccounts).map { cards in
             // Grouped, a section is its provider whichever account comes first: keyed by the
             // account, reordering two accounts would replace the section mid-drag and strand the
@@ -77,7 +77,7 @@ struct WidgetGroupedListView: View {
 
     /// Every card resolved once per render, with the tile column count its provider's accounts
     /// share — which only exists once all of them are resolved.
-    var resolvedCards: [ResolvedCard] {
+    private var resolvedCards: [ResolvedCard] {
         var cards = groups.map(resolveCard)
         let columns = MeterTileLayout.limitColumnsByFamily(cards.map {
             (family: ProviderAccountID.family(of: $0.id), limits: $0.limitGridSize)
@@ -88,72 +88,14 @@ struct WidgetGroupedListView: View {
         return cards
     }
 
-    /// Several accounts of one provider in a single card: the provider named once above it, then
-    /// each account's own sub-header and rows, separated by a hairline. Every account keeps what
-    /// its own card had — its plan, notices, expansion, context menu, and drag-to-reorder — and all of
-    /// their meters share one set of columns.
-    private func familySection(_ section: DashboardSection) -> some View {
-        let cards = section.cards
-        let accounts = cards.map(\.group)
-        let family = ProviderAccountID.family(of: accounts[0].provider.id)
-        let familyName = ProviderAccountID.familyDisplayName(family) ?? accounts[0].provider.displayName
-        return VStack(alignment: .leading, spacing: density.groupedHeaderToCardSpacing) {
-            ProviderFamilyHeader(
-                provider: accounts[0].provider,
-                name: familyName,
-                accountCount: accounts.count,
-                usableCount: cards.count { AccountAvailability.isUsable($0) }
-            )
-            VStack(spacing: 0) {
-                ForEach(cards) { card in
-                    VStack(spacing: 0) {
-                        if card.id != cards.first?.id {
-                            // Inset to the rows' edge, so it reads as a rule between accounts
-                            // rather than a second card border.
-                            Rectangle()
-                                .fill(.separator)
-                                .frame(height: 1)
-                                .padding(.horizontal, MeterTileLayout.horizontalPadding)
-                        }
-                        // The account's whole block is its expand target, its title line included:
-                        // inside the shared card that line is part of the account's box, the way
-                        // a separate card's box is everything under its header.
-                        expandable(card) {
-                            VStack(spacing: 0) {
-                                header(card, in: section, accountTitle: accountTitle(card, familyName: familyName))
-                                cardContent(card)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, density.groupedAccountPadding)
-                            .padding(.bottom, density.groupedAccountPadding - MeterTileLayout.bottomPadding / 2)
-                        }
-                    }
-                    .opacity(activeProviderID == card.id ? 0 : 1)
-                    .reorderFrame(id: card.id, in: reorderSpaceName, store: rowFrames)
-                }
-            }
-            .cardOutline()
-        }
-        // The whole provider is one drop target for a card dragged from outside it.
-        .reorderFrame(id: section.id, in: reorderSpaceName, store: rowFrames)
-    }
-
-    /// An account's title inside its provider's card. A name the user gave the card is shown as
-    /// written; only the derived default drops the provider prefix the header already carries.
-    private func accountTitle(_ card: ResolvedCard, familyName: String) -> String {
-        if let custom = container.accounts.record(backingCardID: card.id)?.customLabel?.nilIfEmpty {
-            return custom
-        }
-        return AccountCardGrouping.accountTitle(
-            displayName: container.displayName(for: card.group.provider),
-            familyName: familyName
-        )
-    }
-
     private func section(_ card: ResolvedCard, in section: DashboardSection) -> some View {
         let group = card.group
         return VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
             header(card, in: section)
+                .onTapGesture {
+                    guard card.hasExpandedContent else { return }
+                    toggleExpansion(providerID: card.id, isExpanded: card.isExpanded)
+                }
             // Same card builder the lifted preview uses, so the floating chip can't drift from the live card.
             expandable(card) {
                 DashboardMetricCard {
@@ -165,12 +107,15 @@ struct WidgetGroupedListView: View {
         .reorderFrame(id: group.provider.id, in: reorderSpaceName, store: rowFrames)
     }
 
-    private func header(_ card: ResolvedCard, in section: DashboardSection, accountTitle: String? = nil) -> some View {
+    func header(_ card: ResolvedCard, in section: DashboardSection, accountTitle: String? = nil) -> some View {
         let group = card.group
         // Only a notice a refresh can actually move gets the clickable triangle. A `.wait` notice
         // (Claude's "manual refreshes will make it worse" during an Anthropic rate limit) keeps the
         // inert glyph, so the app never offers the action its own tooltip warns against.
         let canRefreshNotice = dataStore.headerNoticeAction(for: group.provider.id) == .refresh
+        let toggleExpand: (() -> Void)? = card.hasExpandedContent
+            ? { toggleExpansion(providerID: card.id, isExpanded: card.isExpanded) }
+            : nil
         return ProviderSectionHeader(
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
@@ -180,9 +125,11 @@ struct WidgetGroupedListView: View {
             staleness: dataStore.stalenessHint(for: group.provider.id),
             onWarningRefresh: canRefreshNotice ? { refreshProvider(group.provider.id) } : nil,
             accountTitle: accountTitle,
-            isUnavailable: AccountAvailability.isExhausted(card.alwaysRows)
+            isUnavailable: AccountAvailability.isExhausted(card.alwaysRows + card.expandedRows),
+            isExpanded: card.hasExpandedContent ? card.isExpanded : nil,
+            onToggleExpand: accountTitle == nil ? toggleExpand : nil
         )
-        .highPriorityGesture(providerDragGesture(for: card, in: section))
+        .highPriorityGesture(providerDragGesture(for: card, in: section, accountTitle: accountTitle))
         .contextMenu {
             let name = container.displayName(for: group.provider)
             // Hides the whole provider section (the Customize provider list brings it back). Mirrors
@@ -257,7 +204,7 @@ struct WidgetGroupedListView: View {
     /// context menus, the error card's Refresh button, and the header's warning triangle. Interactive
     /// and forced because it is an explicit user action — the one that may legitimately raise a
     /// Keychain approval prompt, which background refreshes must never do.
-    private func refreshProvider(_ providerID: String) {
+    func refreshProvider(_ providerID: String) {
         Task { await dataStore.refresh(providerID: providerID, force: true, interactive: true) }
     }
 
@@ -285,7 +232,7 @@ struct WidgetGroupedListView: View {
     }
 
     @ViewBuilder
-    private func cardContent(_ card: ResolvedCard) -> some View {
+    func cardContent(_ card: ResolvedCard) -> some View {
         let providerID = card.id
         if let message = card.message {
             errorBody(message: message, providerID: providerID)
@@ -347,7 +294,7 @@ struct WidgetGroupedListView: View {
     /// Buttons inside the card (quick links, a notice's Refresh) take their own clicks. A card
     /// with nothing more to show keeps the same view structure and simply does nothing: branching
     /// on that would rebuild the whole card, and every row's state, whenever it changed.
-    private func expandable(_ card: ResolvedCard, @ViewBuilder body: () -> some View) -> some View {
+    func expandable(_ card: ResolvedCard, @ViewBuilder body: () -> some View) -> some View {
         let toggle = {
             guard card.hasExpandedContent else { return }
             toggleExpansion(providerID: card.id, isExpanded: card.isExpanded)
@@ -389,11 +336,7 @@ struct WidgetGroupedListView: View {
     /// The hairline between an open card's Always Visible rows and its On Demand ones. It is
     /// also the boundary a metric is dragged across to move it between the two.
     private func expandedSeparator(providerID: String) -> some View {
-        Rectangle()
-            .fill(.separator)
-            .frame(height: 1)
-            .padding(.horizontal, 14)
-            .padding(.vertical, ExpansionHeightEstimator.separatorRowPadding)
+        CardDivider(verticalPadding: MeterTileLayout.separatorRowPadding)
             .contentShape(Rectangle())
             .reorderFrame(id: expandedDividerID(for: providerID), in: reorderSpaceName, store: rowFrames)
             .accessibilityHidden(true)
@@ -432,12 +375,11 @@ struct WidgetGroupedListView: View {
             )
             .contentShape(Rectangle())
             .opacity(isActive ? 0 : 1)
-            // A limit or a plain value can become a tile the moment it lands beside a limit, which
-            // replaces this row view with one in a grid — and a drag's `onEnded` never reaches a
-            // view that is gone. So what can be a tile is never dragged, as a row or as a tile.
+            // Limit tiles live in multi-column grids and reorder in Customize; every non-limit row
+            // (spend, balances, charts) drags freely within its card and across the divider.
             .highPriorityGesture(
                 metricDragGesture(for: descriptor, providerID: providerID),
-                isEnabled: !data.isLimitTile && data.valueTile == nil
+                isEnabled: !data.isLimitTile
             )
             .contextMenu { rowMenu(descriptor, providerID: providerID) }
             .reorderFrame(id: descriptor.id, in: reorderSpaceName, store: rowFrames)
@@ -478,7 +420,7 @@ struct WidgetGroupedListView: View {
     }
 
     /// From the dashboard, jump straight into this provider's Customize metrics (L2), not the provider list.
-    private func openCustomize(for providerID: String) {
+    func openCustomize(for providerID: String) {
         withAnimation(Motion.modeSwitch) {
             layout.customizeProviderID = providerID
             layout.screen = .customize

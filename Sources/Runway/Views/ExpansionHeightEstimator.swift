@@ -31,12 +31,22 @@ enum ExpansionHeightEstimator {
         return expanded.filter { $0.isApplicable && (!hasNotice || $0.data.hasData) }
     }
 
-    /// Ties a learned delta to the provider's revealed composition: the ordered metric IDs (order
-    /// matters — adjacent text rows condense) plus quick-links presence. Customizing what sits
-    /// behind the caret — or an account/plan change shifting applicability — changes the key, so
-    /// a stale height can't retarget the first toggle after either.
+    /// Ties a learned delta to the provider's revealed layout: the rendered segments (grid row
+    /// counts, visible tile IDs, row order, and subtitle presence) plus quick-links presence.
+    /// Customizing what sits behind the expander, an account/plan change shifting applicability, or
+    /// data arriving that adds/removes a tile row all change the key so a stale height can't snap.
     static func deltaKey(providerID: String, revealedRows: [Row], hasLinks: Bool) -> String {
-        "\(providerID)|\(revealedRows.map(\.id).joined(separator: ","))\(hasLinks ? "|links" : "")"
+        let segments = MeterTileLayout.segments(revealedRows, data: \.data)
+        let layoutKey = segments.map { segment -> String in
+            switch segment {
+            case .grid(let grid):
+                return "g\(grid.rows.count):\(grid.tiles.map(\.id).joined(separator: ","))"
+            case .row(let row):
+                let suffix = row.data.unboundedSubtitle == nil ? "" : ":sub"
+                return "r:\(row.id)\(suffix)"
+            }
+        }.joined(separator: ";")
+        return "\(providerID)|\(layoutKey)\(hasLinks ? "|links" : "")"
     }
 
     /// The full expansion guess: every revealed row priced by its anatomy, plus the quick-links
@@ -56,13 +66,8 @@ enum ExpansionHeightEstimator {
         }
         let links = estimatedLinksRowHeight(linkCount: linkCount)
         // The hairline between Always Visible and On Demand exists only while the card is open.
-        return rows + links + (rows + links > 0 ? separatorRowHeight : 0)
+        return rows + links + (rows + links > 0 ? MeterTileLayout.separatorRowHeight : 0)
     }
-
-    /// The open card's separator row: a 1pt line inside its vertical padding (see
-    /// `WidgetGroupedListView.expandedSeparator`).
-    static let separatorRowHeight: CGFloat = 1 + separatorRowPadding * 2
-    static let separatorRowPadding: CGFloat = 4
 
     /// One row's estimated rendered height, mirroring `WidgetRowView`'s anatomy branch by branch
     /// (chart → sparkline, bounded → the exhausted message or a lone tile, unbounded → one
@@ -87,7 +92,7 @@ enum ExpansionHeightEstimator {
     }
 
     /// A tile grid's estimated height: its padding, its rows of tiles, and the gaps between them
-    /// (see `MetricTileGrid`). Every tile is the same height, whatever its state.
+    /// (see `MetricTileGrid`). Every tile is the same four-line height, whatever its state.
     static func estimatedTileGridHeight(rows: Int) -> CGFloat {
         guard rows > 0 else { return 0 }
         return MeterTileLayout.topPadding + MeterTileLayout.bottomPadding
@@ -100,7 +105,8 @@ enum ExpansionHeightEstimator {
         let nameLine: CGFloat = 14
         let readingLine: CGFloat = 16
         let timeLine: CGFloat = 12
-        return nameLine + readingLine + density.meterHeight + MetricTileView.barPadding * 2 + timeLine + 3
+        return nameLine + readingLine + density.meterHeight + MeterTileLayout.barPadding * 2
+            + timeLine + MeterTileLayout.tileLineSpacing * 3
     }
 
     /// The quick-links row's estimated height: small bordered buttons (~22pt) in up-to-three-across

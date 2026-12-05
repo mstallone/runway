@@ -4,13 +4,10 @@ import AppKit
 /// Central palette + surface styles. Surfaces stay adaptive (light/dark).
 ///
 /// By default the popover is a solid, opaque panel; the opt-in Increase Transparency mode (and the
-/// secret-code egg) make it translucent. Either way, Liquid Glass is reserved for the footer/top-bar
-/// chrome — the controls/navigation layer — and never the data cards: Apple's guidance is to keep
-/// Liquid Glass out of the content layer and back content with standard materials instead. The data
-/// region mirrors the macOS System Settings grouped look: a page "tray" with borderless grouped cards
-/// lifted off it by the system's own `.fill.quaternary` (no hand-tuned values), so it adapts to
-/// light/dark like every other Mac app. Under the translucent treatment the cards swap their opaque
-/// base for a frosted standard material so text stays legible (see `cardSurface`).
+/// secret-code egg) make it translucent. Dashboard sections use a hairline outline (`cardOutline`)
+/// directly on the page tray, while settings cards and lifted drag previews use the subtle
+/// `.fill.quaternary` fill (`cardSurface`). Under the translucent treatment both surfaces take a
+/// frosted standard material so text stays legible over whatever shows behind the window.
 enum Theme {
     /// Hierarchical secondary tint for the provider marks.
     static let iconGray = AnyShapeStyle(.secondary)

@@ -1,28 +1,18 @@
 import CoreGraphics
 
-/// How a card lays out its Always Visible or On Demand rows. Limits become a grid of tiles; a
-/// short plain value beside them joins that grid; everything else (spend rows with a breakdown,
-/// charts, the exhausted-week message) stays a full-width row in its saved place. Shared by the
-/// live dashboard, the drag preview, the share export, and the height estimate, so they cannot
-/// drift apart.
+/// How a card lays out its Always Visible or On Demand rows. Limits become a grid of equal-width
+/// tiles; everything else (balances, spend rows, charts, the exhausted-week message) stays a
+/// full-width row in its saved place. Shared by the live dashboard, the drag preview, the share
+/// export, and the height estimate, so they cannot drift apart.
 enum MeterTileLayout {
-    struct Tile<Item> {
-        let item: Item
-        /// How many of the grid's columns the tile spans.
-        let weight: Int
-    }
-
     struct Grid<Item> {
-        let tiles: [Tile<Item>]
-        /// The columns in one row of the grid; the tiles' weights fill it.
+        let tiles: [Item]
+        /// The columns in one row of the grid.
         let columns: Int
-        /// Whether a plain value sits among the limits (which gives the limits unequal weights, so
-        /// the grid is a single row).
-        let hasValues: Bool
 
-        /// The tiles in rows of `columns`.
-        var rows: [[Tile<Item>]] {
-            hasValues ? [tiles] : stride(from: 0, to: tiles.count, by: columns).map {
+        /// The tiles sliced into rows of `columns`.
+        var rows: [[Item]] {
+            stride(from: 0, to: tiles.count, by: columns).map {
                 Array(tiles[$0..<min($0 + columns, tiles.count)])
             }
         }
@@ -33,18 +23,22 @@ enum MeterTileLayout {
         case row(Item)
     }
 
-    static let columnSpacing: CGFloat = 14
+    static let columnSpacing: CGFloat = 10
     static let rowSpacing: CGFloat = 10
     static let horizontalPadding: CGFloat = 14
     static let topPadding: CGFloat = 7
     static let bottomPadding: CGFloat = 9
-    /// A grid with a value in it is cut in thirds: each value takes one, the limits share the rest.
-    static let thirds = 3
+    static let barPadding: CGFloat = 3
+    static let tileLineSpacing: CGFloat = 1
+    static let separatorRowPadding: CGFloat = 4
+    static let separatorRowHeight: CGFloat = 1 + separatorRowPadding * 2
+    /// Maximum tiles per row in the 320pt popover.
+    static let maxColumns = 3
 
-    /// Columns for a grid of limits alone. Up to three share a row; four sit two by two rather
-    /// than leaving one alone on a second row; more wrap in threes.
+    /// Columns for a grid of limits. Up to three share a row; four sit two by two rather than
+    /// leaving one alone on a second row; more wrap in threes.
     static func columns(forLimits count: Int) -> Int {
-        count == 4 ? 2 : min(max(count, 1), thirds)
+        count == 4 ? 2 : min(max(count, 1), maxColumns)
     }
 
     /// The column count every card of a provider uses for its limits, so a limit is the same width
@@ -53,54 +47,36 @@ enum MeterTileLayout {
     /// wrapping below.
     static func limitColumnsByFamily(_ cards: [(family: String, limits: Int)]) -> [String: Int] {
         Dictionary(grouping: cards.filter { $0.limits > 0 }, by: \.family).mapValues { accounts in
-            accounts.allSatisfy { $0.limits == 4 } ? 2 : min(accounts.map(\.limits).max() ?? 1, thirds)
+            accounts.allSatisfy { $0.limits == 4 } ? 2 : min(accounts.map(\.limits).max() ?? 1, maxColumns)
         }
     }
 
-    /// - Parameter limitColumns: the provider's shared column count for a grid of limits alone;
-    ///   `nil` uses the grid's own (`columns(forLimits:)`).
+    /// - Parameters:
+    ///   - limitColumns: the provider's shared column count for its limits; `nil` uses the grid's
+    ///     own (`columns(forLimits:)`).
+    ///   - hasOtherData: true when the other side of the card's divider already has live data, so
+    ///     no-data limits on this side are omitted too rather than rendering blank tiles.
     static func segments<Item>(
         _ items: [Item],
         data: (Item) -> WidgetData,
-        limitColumns: Int? = nil
+        limitColumns: Int? = nil,
+        hasOtherData: Bool = false
     ) -> [Segment<Item>] {
         // A limit with nothing to report holds no place while the card has something to show.
-        let hasData = items.contains { data($0).hasData }
+        let hasData = hasOtherData || items.contains { data($0).hasData }
         let visible = items.filter { !(hasData && data($0).isLimitTile && !data($0).hasData) }
 
         var segments: [Segment<Item>] = []
-        var run: [Item] = []
-        func limitGrid(_ limits: [Item]) -> Segment<Item> {
-            let columns = limitColumns ?? columns(forLimits: limits.count)
-            return .grid(Grid(tiles: limits.map { Tile(item: $0, weight: 1) }, columns: columns, hasValues: false))
-        }
+        var grid: [Item] = []
         func flush() {
-            defer { run = [] }
-            let limits = run.count { data($0).isLimitTile }
-            guard limits > 0 else { return segments.append(contentsOf: run.map(Segment.row)) }
-            let values = run.count - limits
-            if values > 0, run.count <= thirds {
-                // A value needs no more than a third; a bar reads better with the width.
-                let limitWeight = (thirds - values) / limits
-                let tiles = run.map { Tile(item: $0, weight: data($0).isLimitTile ? limitWeight : 1) }
-                return segments.append(.grid(Grid(tiles: tiles, columns: thirds, hasValues: true)))
-            }
-            // Too many to share one row with values: the limits form the grid, the values keep
-            // their own lines, all in saved order.
-            var grid: [Item] = []
-            for item in run {
-                if data(item).isLimitTile {
-                    grid.append(item)
-                } else {
-                    if !grid.isEmpty { segments.append(limitGrid(grid)); grid = [] }
-                    segments.append(.row(item))
-                }
-            }
-            if !grid.isEmpty { segments.append(limitGrid(grid)) }
+            guard !grid.isEmpty else { return }
+            let columns = limitColumns ?? columns(forLimits: grid.count)
+            segments.append(.grid(Grid(tiles: grid, columns: columns)))
+            grid = []
         }
         for item in visible {
-            if data(item).isLimitTile || data(item).valueTile != nil {
-                run.append(item)
+            if data(item).isLimitTile {
+                grid.append(item)
             } else {
                 flush()
                 segments.append(.row(item))
@@ -110,11 +86,11 @@ enum MeterTileLayout {
         return segments
     }
 
-    /// The size of a card's grid of limits alone — what `limitColumnsByFamily` compares across a
+    /// The size of a card's largest limit grid — what `limitColumnsByFamily` compares across a
     /// provider's accounts. Zero when the card has none.
     static func limitGridSize<Item>(_ segments: [Segment<Item>]) -> Int {
         segments.map { segment in
-            if case .grid(let grid) = segment, !grid.hasValues { grid.tiles.count } else { 0 }
+            if case .grid(let grid) = segment { grid.tiles.count } else { 0 }
         }.max() ?? 0
     }
 }

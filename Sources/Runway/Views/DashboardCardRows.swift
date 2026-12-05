@@ -14,7 +14,7 @@ struct ResolvedRow: Identifiable {
 
 enum DashboardMetricCardRow: Identifiable {
     case metric(ResolvedRow)
-    /// A grid of tiles: the card's limits, with any short value that sits among them.
+    /// A grid of limit tiles.
     case tiles(MeterTileLayout.Grid<ResolvedRow>)
     case divider
     /// The provider's quick-link buttons (Status / Console / Dashboard ...), pinned at the
@@ -27,7 +27,7 @@ enum DashboardMetricCardRow: Identifiable {
         case .metric(let row):
             "metric:\(row.descriptor.id)"
         case .tiles(let grid):
-            "tiles:\(grid.tiles.first?.item.descriptor.id ?? "")"
+            "tiles:\(grid.tiles.first?.descriptor.id ?? "")"
         case .divider:
             "expanded-divider"
         case .links:
@@ -67,17 +67,22 @@ struct ResolvedCard: Identifiable {
     /// section and collapse with it; the divider exists only while the card is open.
     var rows: [DashboardMetricCardRow] {
         let links = group.provider.visibleLinks
-        return cardRows(alwaysRows, limitColumns: limitColumns)
+        let cardHasData = alwaysRows.contains { $0.data.hasData } || expandedRows.contains { $0.data.hasData }
+        return cardRows(alwaysRows, limitColumns: limitColumns, hasOtherData: cardHasData)
             + (hasExpandedContent && isExpanded ? [.divider] : [])
             // The shared column count is taken from the Always Visible limits, so it only applies
             // to them; On Demand limits lay out on their own count.
-            + (isExpanded ? cardRows(expandedRows, limitColumns: nil) : [])
+            + (isExpanded ? cardRows(expandedRows, limitColumns: nil, hasOtherData: cardHasData) : [])
             + (isExpanded && !links.isEmpty ? [.links(links)] : [])
     }
 
-    /// Called per side of the caret, so tiles above and below it never share a grid.
-    private func cardRows(_ rows: [ResolvedRow], limitColumns: Int?) -> [DashboardMetricCardRow] {
-        MeterTileLayout.segments(rows, data: \.data, limitColumns: limitColumns).map { segment in
+    /// Called per side of the divider, so tiles above and below it never share a grid.
+    private func cardRows(
+        _ rows: [ResolvedRow],
+        limitColumns: Int?,
+        hasOtherData: Bool
+    ) -> [DashboardMetricCardRow] {
+        MeterTileLayout.segments(rows, data: \.data, limitColumns: limitColumns, hasOtherData: hasOtherData).map { segment in
             switch segment {
             case .grid(let grid): .tiles(grid)
             case .row(let row): .metric(row)

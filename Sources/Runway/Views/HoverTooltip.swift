@@ -30,24 +30,30 @@ extension View {
     }
 
     /// The same tooltip — same dwell, same placement, no animation, click-through — showing a
-    /// tile's detail card (title, then label and value pairs) instead of a line of text. `nil`
-    /// shows nothing.
-    func hoverDetail(title: String, _ detail: WidgetData.TileDetail?) -> some View {
-        modifier(HoverTooltipModifier(content: detail.map { .detail(title: title, $0) }))
+    /// tile's detail card (label/value pairs) instead of a line of text. Note-only details ride
+    /// the standard text bubble; `nil` shows nothing.
+    func hoverDetail(_ detail: WidgetData.TileDetail?) -> some View {
+        let content: TooltipContent? = detail.flatMap { detail in
+            if detail.rows.isEmpty {
+                return detail.note.flatMap { $0.isEmpty ? nil : .text($0) }
+            }
+            return .detail(detail)
+        }
+        return modifier(HoverTooltipModifier(content: content))
     }
 }
 
 /// What a tooltip shows.
 private enum TooltipContent: Equatable {
     case text(String)
-    case detail(title: String, WidgetData.TileDetail)
+    case detail(WidgetData.TileDetail)
 
     /// What VoiceOver reads as the target's hint — the part `.help()` gave it.
     var accessibilityHint: String {
         switch self {
         case .text(let text):
             return text
-        case .detail(_, let detail):
+        case .detail(let detail):
             return (detail.rows.map { "\($0.label) \($0.value)" } + [detail.note].compactMap { $0 }).joined(separator: ", ")
         }
     }
@@ -124,11 +130,10 @@ private struct HoverTooltipModifier: ViewModifier {
     @State private var id = UUID()
     /// Tracks the target's backing view so the presenter can anchor the bubble to the item itself.
     @State private var anchor = TooltipAnchor()
-    /// Whether the cursor is currently inside this target, so `onChange(of: resolved)` knows whether to
-    /// act when the text changes without a hover event firing.
+    /// Whether the cursor is currently inside this target, so `onChange(of: content)` knows whether to
+    /// act when the tooltip changes without a hover event firing.
     @State private var isHovering = false
 
-    /// `nil` (no tooltip) for a missing or blank string, collapsing the two "absent" cases.
     @ViewBuilder
     func body(content view: Content) -> some View {
         if disabled {
@@ -162,7 +167,7 @@ private struct HoverTooltipModifier: ViewModifier {
                     TooltipPresenter.shared.exit(id: id)
                 }
             }
-            // Text can change while the cursor sits still (e.g. a meter tooltip refreshing to a no-tip
+            // Content can change while the cursor sits still (e.g. a meter tooltip refreshing to a no-tip
             // state on its 30s tick), with no hover event to react to — reconcile so the bubble updates
             // or clears.
             .onChange(of: content) { syncPresenter() }
@@ -201,7 +206,7 @@ private final class TooltipPresenter {
     /// Targets the cursor is currently inside. More than one only while a hover sits in both a child
     /// and its container; the deepest wins.
     private var active: [UUID: Target] = [:]
-    /// The target currently on screen (and its text, to detect a live text change), and the one a
+    /// The target currently on screen (and its content, to detect a live change), and the one a
     /// pending reveal is scheduled for.
     private var shownID: UUID?
     private var shownContent: TooltipContent?
@@ -377,9 +382,9 @@ private final class TooltipPresenter {
         switch target.content {
         case .text(let string):
             text = string
-        case .detail(let title, let detail):
-            // A detail card sets its own width, so its fitting size is final.
-            return fit(TooltipDetailBubble(title: title, detail: detail))
+        case .detail(let detail):
+            // A detail card sizes snugly to its Grid columns, so its fitting size is final.
+            return fit(TileDetailBubble(detail: detail))
         }
         func fit(maxTextWidth: CGFloat?) -> CGSize {
             fit(TooltipBubble(text: text, maxTextWidth: maxTextWidth))
@@ -477,18 +482,5 @@ private struct TooltipBubble: View {
         } else {
             content.fixedSize()
         }
-    }
-}
-
-/// A tile's detail card in the tooltip's chrome.
-private struct TooltipDetailBubble: View {
-    let title: String
-    let detail: WidgetData.TileDetail
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        TileDetailView(title: title, detail: detail)
-            .background { shape.fill(Color(nsColor: .windowBackgroundColor)) }
-            .overlay { shape.strokeBorder(.separator, lineWidth: 0.5) }
     }
 }

@@ -39,9 +39,14 @@ struct ProviderSectionHeader: View {
     /// sub-header weight, and insets to the rows' edge. Everything else (plan, notices) is unchanged.
     var accountTitle: String?
     /// Whether the account's week is spent (see `AccountAvailability.isExhausted`): its mark and
-    /// name fade, the way its icon does in the menu bar — except as an account sub-header in a
-    /// grouped provider card, which keeps its title at full strength.
+    /// name fade, the way its icon does in the menu bar — both standalone and inside a grouped card,
+    /// so unavailable accounts recede at a glance.
     var isUnavailable = false
+    /// Whether this card's expanded section (On Demand metrics / quick links) is open (`true`),
+    /// closed (`false`), or absent (`nil`, hides the chevron — also used for static drag previews).
+    var isExpanded: Bool? = nil
+    /// Optional expand toggle run when the trailing chevron is clicked.
+    var onToggleExpand: (() -> Void)? = nil
 
     /// Header type and icon use the same compact layout definition as the rows beneath them.
     private let density = DensitySetting.compact
@@ -50,6 +55,8 @@ struct ProviderSectionHeader: View {
     static let markInset: CGFloat = 0.04
     /// Fixed layout slot for the warning triangle (its natural width is ~12pt at this size).
     static let warningSlotWidth: CGFloat = 14
+    /// Fixed layout slot for the trailing disclosure chevron.
+    static let chevronSlotWidth: CGFloat = 10
     /// The click rectangle the notice glyph owns: a 10pt symbol is a poor target, so its button is
     /// this large while negative padding keeps its layout slot small.
     static let glyphHitSize: CGFloat = 28
@@ -82,7 +89,9 @@ struct ProviderSectionHeader: View {
         staleness: StalenessHint? = nil,
         onWarningRefresh: (() -> Void)? = nil,
         accountTitle: String? = nil,
-        isUnavailable: Bool = false
+        isUnavailable: Bool = false,
+        isExpanded: Bool? = nil,
+        onToggleExpand: (() -> Void)? = nil
     ) {
         self.provider = provider
         self.plan = plan
@@ -93,18 +102,20 @@ struct ProviderSectionHeader: View {
         self.onWarningRefresh = onWarningRefresh
         self.accountTitle = accountTitle
         self.isUnavailable = isUnavailable
+        self.isExpanded = isExpanded
+        self.onToggleExpand = onToggleExpand
     }
 
-    /// An account whose week is spent fades, like its icon in the menu bar. An account sub-header
-    /// inside a grouped provider card stays at full strength: its rows already show the exhaustion.
-    private var nameOpacity: Double { Self.nameOpacity(isUnavailable: isUnavailable, accountTitle: accountTitle) }
+    /// An account whose week is spent fades, like its icon in the menu bar, whether standalone or
+    /// inside a grouped provider card.
+    private var nameOpacity: Double { Self.nameOpacity(isUnavailable: isUnavailable) }
 
-    static func nameOpacity(isUnavailable: Bool, accountTitle: String?) -> Double {
-        isUnavailable && accountTitle == nil ? Theme.unavailableOpacity : 1
+    static func nameOpacity(isUnavailable: Bool) -> Double {
+        isUnavailable ? Theme.unavailableOpacity : 1
     }
 
-    /// The rows' leading inset, which an account sub-header lines up with.
-    private static let accountLeadingPadding: CGFloat = 14
+    /// The rows' horizontal inset, which an account sub-header aligns to on both edges.
+    private static let accountHorizontalPadding: CGFloat = MeterTileLayout.horizontalPadding
 
     var body: some View {
         // One baseline-aligned row. The words (name, stale tag, plan) share the name's text baseline;
@@ -167,6 +178,7 @@ struct ProviderSectionHeader: View {
             // whatever the name's length.
             if let plan {
                 ProviderPlanBadge(plan: plan)
+                    .opacity(nameOpacity)
                     .fixedSize(horizontal: true, vertical: false)
             }
             // The warning sits at the far trailing edge — a header-level status instead of crowding
@@ -176,18 +188,24 @@ struct ProviderSectionHeader: View {
             if showsWarning, let warning {
                 warningTriangle(warning)
                     .centeredOnHeaderCapHeight()
+                    // Keep the warning click target above the trailing chevron's padded hit area
+                    // so clicking the triangle's right edge refreshes instead of toggling expand.
+                    .zIndex(1)
+            }
+            if let isExpanded {
+                expandChevron(isExpanded: isExpanded)
+                    .centeredOnHeaderCapHeight()
             }
         }
-        // Both ends of the header land on the corner radius of the card beneath it: the mark's ink
-        // starts, and the plan ends, exactly where the card's rounded corners give way to its
-        // straight top edge, with no further padding.
+        // Standalone headers land on the card's corner radius; account sub-headers inside a grouped
+        // card align to the 14pt horizontal inset of the tiles and rows directly beneath them.
         .padding(
             .leading,
             accountTitle == nil
                 ? Theme.cardCornerRadius - density.headerIconSize * Self.markInset
-                : Self.accountLeadingPadding
+                : Self.accountHorizontalPadding
         )
-        .padding(.trailing, Self.trailingPadding)
+        .padding(.trailing, accountTitle == nil ? Self.trailingPadding : Self.accountHorizontalPadding)
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
@@ -197,6 +215,31 @@ struct ProviderSectionHeader: View {
         // session, which read as the name "starting from the middle".
         .onChange(of: popoverIsVisible) { _, isVisible in
             if !isVisible { isHovered = false }
+        }
+    }
+
+    /// Quiet disclosure chevron at the header's trailing edge: signals that the card has On Demand
+    /// metrics or quick links behind it, and rotates smoothly when open.
+    @ViewBuilder
+    private func expandChevron(isExpanded: Bool) -> some View {
+        let chevron = Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(isHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            .animation(Motion.spring, value: isExpanded)
+        if let onToggleExpand {
+            Button(action: onToggleExpand) {
+                chevron
+                    .frame(width: Self.glyphHitSize, height: Self.glyphHitSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(-((Self.glyphHitSize - Self.chevronSlotWidth) / 2))
+            .accessibilityLabel(isExpanded ? "Show Less" : "Show More")
+        } else {
+            chevron
+                .frame(width: Self.chevronSlotWidth)
+                .accessibilityHidden(true)
         }
     }
 

@@ -49,9 +49,24 @@ final class AccountCardGroupingTests: XCTestCase {
         )
     }
 
-    @MainActor
     func testGroupedSectionIsKeyedByItsProviderNotItsFirstAccount() {
         XCTAssertEqual(DashboardSection.familyID(of: "claude"), DashboardSection.familyID(of: "claude@ab12cd34"))
         XCTAssertNotEqual(DashboardSection.familyID(of: "claude"), DashboardSection.familyID(of: "codex"))
+    }
+
+    @MainActor
+    func testReorderedSectionsKeepsNonContiguousGroupedProvidersFromJumpingPastNeighbors() {
+        // Saved order: X, A1, B, A2 -> displayed sections: [X], [A1, A2], [B].
+        let displayed = [["cursor"], ["claude", "claude@ab12cd34"], ["codex"]]
+        // Dragging X down past grouped A lands between A and B, never past B.
+        XCTAssertEqual(
+            LayoutStore.reorderedSections(displayed, dragged: ["cursor"], target: ["claude", "claude@ab12cd34"]),
+            ["claude", "claude@ab12cd34", "cursor", "codex"]
+        )
+        // Dragging grouped A down past B moves all of A's accounts together.
+        XCTAssertEqual(
+            LayoutStore.reorderedSections(displayed, dragged: ["claude", "claude@ab12cd34"], target: ["codex"]),
+            ["cursor", "codex", "claude", "claude@ab12cd34"]
+        )
     }
 }
