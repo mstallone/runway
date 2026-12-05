@@ -1,6 +1,6 @@
 {
   "$comment": "Runway pricing supplement. Prices Cursor-native models that no public catalog carries, supplies fast-variant multipliers the catalogs omit, and maps provider log/CSV model slugs to canonical pricing keys (LiteLLM keys, models.dev ids, or entries in this file). Cursor Router rows name the routed model in prose instead of a slug ('Opus 5 (Auto Balanced)'), so those labels get alias rules too. Muse Spark rates come from Meta's Model API pricing page. Published to update-feed by .github/workflows/pricing-supplement.yml on every change, so installed apps pick edits up within about an hour - no release needed. Rates are USD per million tokens. Sources: https://cursor.com/docs/models-and-pricing.md for Cursor-native entries; https://developers.openai.com/api/docs/models/daybreak-blue-latest and https://developers.openai.com/api/docs/pricing for Daybreak aliases and rates; https://dev.meta.ai/docs/pricing-rate-limits for Muse Spark; https://developers.openai.com/api/docs/pricing for GPT-6 fast multipliers.",
-  "updated_at": "2026-12-04T23:15:00Z",
+  "updated_at": "2026-12-05T06:20:00Z",
   "pricing": {
     "auto": {
       "input_per_million": 1.25,
@@ -292,6 +292,10 @@
     { "pattern": "^gemini-3\\.8-flash(?:-exp-[a-z])?(?:-preview)?(?:-(?:none|n|low|medium|high|xhigh))?(?:-preview)?$", "canonical": "gemini-3.8-flash" },
     { "pattern": "^gemini-3-pro(?=-)(?:-preview)?(?:-(?:none|n|low|medium|high|xhigh))?(?:-preview)?$", "canonical": "gemini-3-pro-preview" },
     { "pattern": "^gemini-3\\.1-pro(?:-preview)?(?:-(?:none|n|low|medium|high|xhigh))?(?:-preview)?$", "canonical": "gemini-3.1-pro-preview" },
+    { "pattern": "^(?:gemini/)?gemini-4-neon(?:-(?:none|n|minimal|low|medium|high|xhigh|max))?$", "canonical": "gemini/gemini-4-neon" },
+    { "pattern": "^(?:gemini/)?gemini-4-carbon(?:-(?:none|n|minimal|low|medium|high|xhigh|max))?$", "canonical": "gemini/gemini-4-carbon" },
+    { "pattern": "^(?:gemini/)?gemini-4-argon(?:-(?:none|n|minimal|low|medium|high|xhigh|max))?$", "canonical": "gemini/gemini-4-argon" },
+    { "pattern": "^(?:gemini/)?gemini-4-hydrogen(?:-(?:none|n|minimal|low|medium|high|xhigh|max))?$", "canonical": "gemini/gemini-4-hydrogen" },
     { "pattern": "^gpt-5(?:-(?:low|high))?-fast$", "canonical": "gpt-5-fast" },
     { "pattern": "^gpt-5(?:-(?:low|high))?$", "canonical": "gpt-5" },
     { "pattern": "^gpt-5\\.1(?:-(?:low|high))?-fast$", "canonical": "gpt-5-fast" },

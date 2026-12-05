@@ -14,7 +14,7 @@ Runway reads credentials that provider tools already keep on your Mac.
 - **Claude Code:** Runway never writes Claude Code's Keychain item or `.credentials.json` except in one guarded case. When a stored token has already been expired for a while, so no live Claude Code session can be mid-rotation, Runway renews it and writes the rotated credential back to the same store, keeping one token chain. See [Claude](providers/claude.md) for the rules and the switch that turns this off.
 - **Claude Desktop:** read-only. Runway can ask macOS for permission to use the `Claude Safe Storage` Keychain item so it can decrypt Desktop's current access token. It never uses Desktop's refresh token and never modifies Desktop's config, cookies, or Keychain data.
 - **Grok and Kimi:** Runway refreshes these tokens and saves them back to the same credential files their CLIs use, replacing each file atomically and restricting it to your macOS account (owner read and write only).
-- **Antigravity:** Runway runs `agy -p "/usage"` locally and parses its output. It never reads Antigravity's Keychain item, refreshes Google OAuth tokens, or caches Antigravity credentials.
+- **Antigravity:** Runway runs `agy -p "/usage"` locally for quota pools and reads token counts and model names from local conversation transcripts (`~/.gemini/antigravity-cli/brain` and `~/.gemini/antigravity/brain`). It never reads Antigravity's Keychain item, refreshes Google OAuth tokens, caches Antigravity credentials, or uploads raw transcript text.
 - **Muse Code:** Runway reads the Meta developer dashboard’s teams and subscription-quota JSON APIs with its existing browser session cookie from Chrome, Arc, Brave, Edge, or Firefox. Firefox cookie databases are read-only and require no Keychain access. Browser cookies stay in memory and are sent only to HTTPS `dev.meta.ai`; the Muse CLI login is not read, and no API keys are minted or model calls made.
 
 ## Other network requests
@@ -25,7 +25,7 @@ Release builds also check the signed update feed. See [Updates](updates.md).
 
 ## Local usage cache
 
-To avoid re-reading unchanged Claude, Codex, Grok, Muse, and pi logs after every relaunch, Runway keeps parsed usage events in `~/Library/Application Support/Runway/log-scan-cache/`. These records hold the usage metadata needed for local totals, including any per-event cost a provider recorded, but not raw JSONL lines or conversation text.
+To avoid re-reading unchanged Antigravity, Claude, Codex, Grok, Muse, and pi logs after every relaunch, Runway keeps parsed usage events in `~/Library/Application Support/Runway/log-scan-cache/`. These records hold the usage metadata needed for local totals, including any per-event cost a provider recorded, but not raw JSONL lines or conversation text.
 
 The cache is private to your macOS account and is never sent to a provider or iCloud. Runway drops old source-file records as the scan window advances and removes identity caches unused for 35 days. Pricing runs after the cache is read, so computed totals are not stored in it.
 

@@ -7,22 +7,26 @@ import XCTest
 @MainActor
 final class AntigravityLayoutTests: XCTestCase {
 
-    func testFreshDefaultsSeedFourMetricsTwoPinsAndClaudePairSecondary() {
+    func testFreshDefaultsSeedEightMetricsTwoPinsAndSecondaryRowsOnDemand() {
         let store = makeStore("FreshDefaults")
 
-        // All four metrics enabled, in declaration order.
+        // All eight metrics enabled, in declaration order.
         XCTAssertEqual(store.placed.map(\.descriptorID), [
             "antigravity.geminiPro", "antigravity.geminiWeekly",
-            "antigravity.claude", "antigravity.claudeWeekly"
+            "antigravity.claude", "antigravity.claudeWeekly",
+            "antigravity.trend", "antigravity.today", "antigravity.yesterday", "antigravity.last30"
         ])
 
         // The Gemini pair is pinned (2-per-provider cap), mirroring Claude/Codex Session+Weekly.
         XCTAssertEqual(store.pinnedMetricIDs, ["antigravity.geminiPro", "antigravity.geminiWeekly"])
 
-        // Gemini pair above the fold; the Claude pool pair below the caret.
+        // Gemini pair above the fold; Claude pool pair and local history below the caret.
         let group = store.customizeGroups.first { $0.provider.id == "antigravity" }
         XCTAssertEqual(group?.alwaysShownMetrics.map(\.id), ["antigravity.geminiPro", "antigravity.geminiWeekly"])
-        XCTAssertEqual(group?.expandedMetrics.map(\.id), ["antigravity.claude", "antigravity.claudeWeekly"])
+        XCTAssertEqual(group?.expandedMetrics.map(\.id), [
+            "antigravity.claude", "antigravity.claudeWeekly",
+            "antigravity.trend", "antigravity.today", "antigravity.yesterday", "antigravity.last30"
+        ])
     }
 
     func testExistingUserLayoutAutoSeedsWeeklyMetricsBelowCaretForClaudePool() {
@@ -40,7 +44,11 @@ final class AntigravityLayoutTests: XCTestCase {
 
         XCTAssertTrue(store.isMetricEnabled("antigravity.geminiWeekly"))
         XCTAssertTrue(store.isMetricEnabled("antigravity.claudeWeekly"))
+        XCTAssertTrue(store.isMetricEnabled("antigravity.trend"))
+        XCTAssertTrue(store.isMetricEnabled("antigravity.today"))
         XCTAssertTrue(store.expandedMetricIDs.contains("antigravity.claudeWeekly"))
+        XCTAssertTrue(store.expandedMetricIDs.contains("antigravity.trend"))
+        XCTAssertTrue(store.expandedMetricIDs.contains("antigravity.today"))
         XCTAssertFalse(store.expandedMetricIDs.contains("antigravity.geminiWeekly"))
         XCTAssertFalse(store.expandedMetricIDs.contains("antigravity.claude"),
                        "a metric the user already lived with is never silently tucked away")
