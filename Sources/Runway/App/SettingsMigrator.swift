@@ -30,7 +30,7 @@ struct SettingsMigration: Sendable {
 enum SettingsSchema {
     /// Current schema version. Keep equal to the highest migration `version` below (or the baseline when
     /// there are none). This is NOT the app version — bump it only alongside a migration you add.
-    static let current = 7
+    static let current = 8
 
     /// The provider IDs that existed when the v2 migration shipped, frozen forever. A migration is a
     /// point-in-time transform: any future build with more providers also contains this migration, so a
@@ -131,6 +131,20 @@ enum SettingsSchema {
                 pins[index] = "openrouter.balance"
             }
             defaults.set(pins, forKey: key)
+        },
+        // v8 moves Cursor and OpenCode Usage Trend rows into On Demand so every provider's Usage
+        // Trend starts below the expand divider alongside Today / Yesterday / Last 30 Days.
+        SettingsMigration(version: 8) { defaults in
+            let key = "runway.layout.v1.expandedMetrics"
+            guard var expanded = defaults.stringArray(forKey: key) else { return }
+            var changed = false
+            for id in ["cursor.trend", "opencode.trend"] where !expanded.contains(id) {
+                expanded.append(id)
+                changed = true
+            }
+            if changed {
+                defaults.set(expanded, forKey: key)
+            }
         }
     ]
 

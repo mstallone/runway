@@ -115,9 +115,9 @@ enum DefaultLayout {
         // Codex: Weekly stays above the fold; reset details and local history sit below the caret.
         "codex.rateLimitResets", "codex.trend", "codex.today", "codex.yesterday", "codex.last30",
         // Cursor: Total / Cursor Models / Other Models stay above the fold; Grok Bot sits above
-        // Extra Usage in the On Demand section, then spend tiles.
+        // Extra Usage in the On Demand section, then Usage Trend and spend tiles.
         "cursor.grokBot", "cursor.onDemand", "cursor.requests", "cursor.credits",
-        "cursor.today", "cursor.yesterday", "cursor.last30",
+        "cursor.trend", "cursor.today", "cursor.yesterday", "cursor.last30",
         // Copilot adapts its visible rows to the account: personal Credits/Extra Usage or org-wide
         // credits/spend stay above the fold; free-tier Chat + Completions sit below the caret.
         "copilot.chat", "copilot.completions",
@@ -130,9 +130,10 @@ enum DefaultLayout {
         "kimi.weekly", "kimi.extraBalance", "kimi.extraMonthly",
         // Muse: Five-Hour Usage and Weekly Usage stay above the fold; local history sits below.
         "muse.trend", "muse.today", "muse.yesterday", "muse.last30",
-        // OpenCode: the three Go caps (Session/Weekly/Monthly) and Usage Trend stay above the fold —
-        // matching every other provider — with the spend tiles (Today/Yesterday/Last 30 Days) below.
-        "opencode.today", "opencode.yesterday", "opencode.last30",
+        // OpenCode: the three Go caps (Session/Weekly/Monthly) stay above the fold; Usage Trend
+        // and the spend tiles (Today/Yesterday/Last 30 Days) sit below the caret, matching every
+        // other provider.
+        "opencode.trend", "opencode.today", "opencode.yesterday", "opencode.last30",
         // OpenRouter: Balance stays above the fold; period spend and the per-key cap
         // sit below the caret.
         "openrouter.today", "openrouter.week", "openrouter.month", "openrouter.keyLimit",

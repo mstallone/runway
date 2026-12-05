@@ -25,11 +25,11 @@ final class CursorLayoutTests: XCTestCase {
 
         let group = store.customizeGroups.first { $0.provider.id == "cursor" }
         XCTAssertEqual(group?.alwaysShownMetrics.map(\.id), [
-            "cursor.usage", "cursor.auto", "cursor.api", "cursor.trend"
+            "cursor.usage", "cursor.auto", "cursor.api"
         ])
         XCTAssertEqual(group?.expandedMetrics.map(\.id), [
             "cursor.grokBot", "cursor.onDemand", "cursor.requests", "cursor.credits",
-            "cursor.today", "cursor.yesterday", "cursor.last30"
+            "cursor.trend", "cursor.today", "cursor.yesterday", "cursor.last30"
         ])
     }
 

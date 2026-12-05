@@ -93,8 +93,8 @@ final class OpenCodeProvider: ProviderRuntime {
     }
 
     var widgetDescriptors: [WidgetDescriptor] {
-        // Go plan windows from `/zen/go/v1/usage` (Session/Weekly/Monthly + trend above the fold);
-        // the spend tiles below sum combined OpenCode-hosted (Go + Zen) spend from local logs.
+        // Go plan windows from `/zen/go/v1/usage` (Session/Weekly/Monthly above the fold);
+        // Usage Trend and the spend tiles below sum combined OpenCode-hosted (Go + Zen) spend from local logs.
         [
             .percent(id: "opencode.session", provider: provider, title: "Session", sessionStartSignal: .missingResetDate)
                 .exportingLimit("session", unit: "percent"),
