@@ -116,6 +116,25 @@ extension View {
         }
     }
 
+    /// Liquid Glass surface for an in-panel modal alert card (`PopoverModalOverlay`) on macOS 26+,
+    /// or a frosted material card with a hairline separator on macOS 15. Uses the Tahoe continuous
+    /// corner radius (22pt) on macOS 26+ so capsule action buttons sit concentrically inside it, and
+    /// 14pt on macOS 15.
+    @ViewBuilder
+    func modalAlertCard() -> some View {
+        if #available(macOS 26, *) {
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            background(Theme.traySurface.opacity(0.84), in: shape)
+                .glassEffect(.regular, in: shape)
+                .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
+        } else {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            background(.regularMaterial, in: shape)
+                .overlay { shape.strokeBorder(.separator, lineWidth: 0.5) }
+                .shadow(color: .black.opacity(0.22), radius: 16, y: 6)
+        }
+    }
+
     /// Applies the soft *bottom* scroll-edge effect on macOS 26 — the subtle blurred fade of content
     /// passing under the pinned footer (Apple's `.soft` `ScrollEdgeEffectStyle`, vs the `.hard`/default
     /// "linear, nearly opaque" bar). This is the native way to get the early-0.7 fade-into-footer look;

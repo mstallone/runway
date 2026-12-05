@@ -14,6 +14,7 @@ struct DashboardContentView: View {
 
     @Binding var reorderLift: ReorderLift?
     @Binding var scrollPosition: ScrollPosition
+    let onRenameCard: (String) -> Void
 
     private let density = DensitySetting.compact
     @AppStorage(TotalSpendSetting.key) private var showTotalSpend = true
@@ -68,7 +69,8 @@ struct DashboardContentView: View {
             WidgetGroupedListView(
                 groups: displayGroups,
                 reorderSpaceName: reorderSpaceName,
-                reorderLift: $reorderLift
+                reorderLift: $reorderLift,
+                onRenameCard: onRenameCard
             )
         }
     }

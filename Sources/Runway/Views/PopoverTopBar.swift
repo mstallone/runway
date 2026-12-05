@@ -8,9 +8,7 @@ struct PopoverTopBar: View {
     let layout: LayoutStore
     let height: CGFloat
     let horizontalPadding: CGFloat
-    let onResetAll: () -> Void
-
-    @Binding var isPresentingResetAllConfirm: Bool
+    let onRequestResetAll: () -> Void
 
     /// Read for the live card name, so a renamed card's Customize detail title follows the rename.
     @Environment(AppContainer.self) private var container
@@ -28,14 +26,6 @@ struct PopoverTopBar: View {
             } else {
                 navigationBar(title: customizeTitle, back: customizeBack) {
                     resetAllButton
-                }
-                .alert("Reset All Customization?", isPresented: $isPresentingResetAllConfirm) {
-                    Button("Reset All", role: .destructive) {
-                        withAnimation(Motion.spring) { onResetAll() }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Turns providers back on for the tools you have installed and resets every provider's metrics and order. Are you sure?")
                 }
             }
         }
@@ -108,9 +98,7 @@ struct PopoverTopBar: View {
     }
 
     private var resetAllButton: some View {
-        Button {
-            isPresentingResetAllConfirm = true
-        } label: {
+        Button(action: onRequestResetAll) {
             Image(systemName: "arrow.counterclockwise")
                 .font(.system(size: 13, weight: .semibold))
                 .frame(width: 16, height: 16)

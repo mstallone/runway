@@ -15,6 +15,10 @@ import AppKit
 ///   gear options menu's Customize item carries). Consuming the key here is also what stops a bare
 ///   Return from falling through and dismissing the popover.
 struct PopoverKeyReader: NSViewRepresentable {
+    /// Called on Esc BEFORE the `NSText` focus guard so an in-panel modal (like Rename Card, whose
+    /// text field is first responder) still cancels cleanly on Esc. Skipped while an IME has active
+    /// marked text so composition can cancel first. Return `true` when a modal consumed Esc.
+    var onModalEscape: @MainActor () -> Bool = { false }
     /// Called first on Esc. Return `true` when the press was handled in-popover (Esc then does
     /// NOT close); return `false` to let the popover dismiss.
     var onEscape: @MainActor () -> Bool = { false }
@@ -39,6 +43,7 @@ struct PopoverKeyReader: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = MonitorView()
+        view.onModalEscape = onModalEscape
         view.onEscape = onEscape
         view.onReturn = onReturn
         view.onSettings = onSettings
@@ -49,6 +54,7 @@ struct PopoverKeyReader: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard let view = nsView as? MonitorView else { return }
+        view.onModalEscape = onModalEscape
         view.onEscape = onEscape
         view.onReturn = onReturn
         view.onSettings = onSettings
@@ -67,6 +73,13 @@ struct PopoverKeyReader: NSViewRepresentable {
     // from non-MainActor callers — including its own tests (3 verified [#ActorIsolatedCall] warnings).
     nonisolated static func keyTargetsPopover(eventWindowID: ObjectIdentifier?, popoverWindowID: ObjectIdentifier) -> Bool {
         eventWindowID == popoverWindowID
+    }
+
+    /// Whether an in-panel modal should get first refusal on a keyDown before the `NSText` guard
+    /// hands editing keys to the field editor: only Esc, and never while an IME has marked text
+    /// (so Esc cancels active composition before cancelling the modal).
+    nonisolated static func shouldInterceptModalEscape(action: Action, hasMarkedText: Bool) -> Bool {
+        action == .escape && !hasMarkedText
     }
 
     enum Action: Equatable {
@@ -89,6 +102,7 @@ struct PopoverKeyReader: NSViewRepresentable {
     }
 
     final class MonitorView: NSView {
+        var onModalEscape: (@MainActor () -> Bool)?
         var onEscape: (@MainActor () -> Bool)?
         var onReturn: (@MainActor () -> Bool)?
         var onSettings: (@MainActor () -> Bool)?
@@ -117,6 +131,13 @@ struct PopoverKeyReader: NSViewRepresentable {
                         eventWindowID: eventWindowID,
                         popoverWindowID: ObjectIdentifier(window)
                     ) else { return false }
+                    // Let an active in-panel modal (e.g. Rename Card) cancel on Esc even while its
+                    // text field holds focus, unless an IME is actively composing marked text.
+                    let hasMarkedText = (window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+                    if PopoverKeyReader.shouldInterceptModalEscape(action: action, hasMarkedText: hasMarkedText),
+                       self.onModalEscape?() == true {
+                        return true
+                    }
                     // A text control is editing, or the Settings shortcut recorder is capturing a
                     // combo: the key belongs to it (insert / cancel / record), not to popover nav.
                     if window.firstResponder is NSText || ShortcutRecorderField.isRecordingActive {
