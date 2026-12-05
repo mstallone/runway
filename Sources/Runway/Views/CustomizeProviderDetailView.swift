@@ -193,14 +193,19 @@ struct CustomizeProviderDetailView: View {
 }
 
 /// The card-name editor shown at the top of an account card's Customize detail (Claude/Codex cards
-/// with an account record). The field holds the user's rename; the placeholder shows the derived
-/// name the card falls back to, so clearing the field reads as "back to the default". Commits on
-/// Return and when focus leaves the field — never per keystroke, so half-typed names don't persist.
+/// with an account record). Starts pre-filled with the card's current resolved name (its custom
+/// label if renamed, otherwise its derived default) so the user can edit the default directly;
+/// clearing the field or matching the derived default resets back to default without freezing it.
+/// Commits on Return and when focus leaves the field — never per keystroke, so half-typed names
+/// don't persist.
 private struct CardNameSection: View {
     let providerID: String
     @Environment(AppContainer.self) private var container
     private let density = DensitySetting.compact
     @State private var draft = ""
+    /// The initial name last synced from the store, so blurring untouched never freezes a stale
+    /// default if a background refresh changed the derived name while the field was focused.
+    @State private var seed = ""
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -217,22 +222,36 @@ private struct CardNameSection: View {
                 .padding(.vertical, density.controlRowPadding)
                 .cardSurface()
         }
-        .onAppear { draft = record?.customLabel ?? "" }
+        .onAppear { syncFromStore() }
+        .onChange(of: resolvedName) {
+            if !isFocused { syncFromStore() }
+        }
         .onChange(of: isFocused) { _, focused in
             if !focused { commit() }
         }
     }
 
-    private var record: ProviderAccountRecord? {
-        container.accounts.record(backingCardID: providerID)
+    private var resolvedName: String {
+        container.accounts.resolvedDisplayName(cardID: providerID) ?? ""
     }
 
     private var placeholder: String {
         container.accounts.derivedDisplayName(cardID: providerID) ?? ""
     }
 
+    private func syncFromStore() {
+        let current = resolvedName
+        draft = current
+        seed = current
+    }
+
     private func commit() {
-        container.accounts.rename(cardID: providerID, to: draft)
+        let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSeed = seed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedDraft != trimmedSeed {
+            container.accounts.rename(cardID: providerID, to: draft)
+        }
+        syncFromStore()
     }
 }
 

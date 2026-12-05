@@ -75,7 +75,7 @@ Runway honors the system Reduce Motion setting. Screen switches and panel growth
 
 Every row: **Hide**, **Star for menu bar** / **Unstar**, **Refresh \<provider\>**, **Customize…** (opens straight to that provider's metrics).
 
-Provider headers: **Hide \<provider\>** (turns the whole provider off; turn it back on in Customize), **Refresh \<provider\>**, **Customize…**, and **Share Screenshot** (see below). Claude and Codex cards also offer **Rename…**. Give the card any name you like, which helps with multiple accounts. Leave the field empty to go back to the default name. The name follows the card everywhere: the dashboard, the Total Spend legend, share screenshots, notifications, and the CLI and API output.
+Provider headers: **Hide \<provider\>** (turns the whole provider off; turn it back on in Customize), **Refresh \<provider\>**, **Customize…**, and **Share Screenshot** (see below). Claude and Codex cards also offer **Rename…**. The field starts with the card's current name (including its default name if you haven't renamed it yet) so you can edit it directly; confirming it unchanged keeps the default, and leaving the field empty resets back to the default name. The name follows the card everywhere: the dashboard, the Total Spend legend, share screenshots, notifications, and the CLI and API output.
 
 ## Share
 
