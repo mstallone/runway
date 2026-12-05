@@ -40,15 +40,33 @@ extension WidgetData {
         )
     }
 
+    /// Reset or status line printed under a tile's bar, with a compact form for tight columns so
+    /// every tile keeps the same font size instead of scaling down unevenly.
+    struct TileTime: Equatable {
+        /// Full label when width allows ("Resets in 2h 15m", "Resets Sat 3:00 AM", "Not started").
+        let full: String
+        /// Shorter form for narrow tiles ("in 2h 15m", "Sat 3:00 AM"), omitting the "Resets"
+        /// prefix; `nil` when there is no shorter variant (imminent resets or status text).
+        let compact: String?
+    }
+
     /// The one time a limit tile prints under its bar: always the labeled reset ("Resets in 2h 15m",
     /// "Resets 6:38 PM", "Resets Sat 3:00 AM", or "Resets soon"), or whatever else the limit has
     /// to say there ("Not started", "$20 limit", "No data").
     func tileTime(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        tileTimeLabel(now: now, calendar: calendar)?.full
+    }
+
+    /// Full and compact forms of the tile's reset/status line so `MetricTileView` can drop the
+    /// "Resets" prefix via `ViewThatFits` on tight 3-column tiles at a fixed font size.
+    func tileTimeLabel(now: Date = Date(), calendar: Calendar = .current) -> TileTime? {
         if hasResetLabel(now: now), let resetsAt,
            let when = Formatters.compactWhenLabel(at: resetsAt, mode: resetDisplayMode, now: now, calendar: calendar) {
-            return Self.labeled("Resets", when: when, mode: resetDisplayMode)
+            let full = Self.labeled("Resets", when: when, mode: resetDisplayMode)
+            let compact = when == Formatters.imminent ? nil : Self.labeled(when: when, mode: resetDisplayMode)
+            return TileTime(full: full, compact: compact)
         }
-        return boundedTrailingText(now: now)
+        return boundedTrailingText(now: now).map { TileTime(full: $0, compact: nil) }
     }
 
     /// Joins an optional verb prefix with a formatted time, inserting "in" for non-imminent

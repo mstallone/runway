@@ -84,6 +84,42 @@ final class MetricTileTests: XCTestCase {
         XCTAssertEqual(data.tileTime(now: now, calendar: calendar), WidgetData.noDataSubtitle)
     }
 
+    func testTileTimeLabelProvidesCompactFallbackForNarrowColumns() {
+        var data = meter()
+        XCTAssertNil(data.tileTimeLabel(now: now, calendar: calendar))
+
+        // Relative countdowns drop only the "Resets " prefix ("in 2h 15m").
+        data.resetsAt = now.addingTimeInterval(2 * 3_600 + 15 * 60)
+        XCTAssertEqual(
+            data.tileTimeLabel(now: now, calendar: calendar),
+            .init(full: "Resets in 2h 15m", compact: "in 2h 15m")
+        )
+
+        // Imminent resets never drop "Resets" into a bare "soon".
+        data.resetsAt = now.addingTimeInterval(60)
+        XCTAssertEqual(
+            data.tileTimeLabel(now: now, calendar: calendar),
+            .init(full: "Resets soon", compact: nil)
+        )
+
+        // Exact timestamps drop the "Resets " prefix so tight 3-column tiles stay at 10pt.
+        data.resetDisplayMode = .absolute
+        let laterThisWeek = now.addingTimeInterval(3 * 86_400 + 2 * 3_600)
+        data.resetsAt = laterThisWeek
+        let expectedWhen = Formatters.compactWhenLabel(at: laterThisWeek, mode: .absolute, now: now, calendar: calendar)!
+        XCTAssertEqual(
+            data.tileTimeLabel(now: now, calendar: calendar),
+            .init(full: "Resets \(expectedWhen)", compact: expectedWhen)
+        )
+
+        // Status lines have no compact variant.
+        data.hasData = false
+        XCTAssertEqual(
+            data.tileTimeLabel(now: now, calendar: calendar),
+            .init(full: WidgetData.noDataSubtitle, compact: nil)
+        )
+    }
+
     func testRunOutShowsBesideReadingWhileKeepingResetVisible() {
         typealias Row = WidgetData.TileDetail.Row
         var data = meter(used: 60)
