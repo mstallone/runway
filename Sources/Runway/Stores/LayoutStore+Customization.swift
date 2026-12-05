@@ -207,34 +207,53 @@ extension LayoutStore {
     /// Reorder whole providers when `dragged`'s header is dropped onto `target`'s. Works on the currently
     /// shown (enabled) provider order; disabled providers keep their relative tail position.
     /// Returns whether the order actually changed — the drag gestures key haptics off it.
+    ///
+    /// With `among`, only those cards trade places and every other card keeps its slot: the
+    /// dashboard's grouped view reorders a provider's accounts this way, so swapping two accounts
+    /// can never move the provider's card past its neighbors.
     @discardableResult
-    func reorderProvider(dragged: String, target: String) -> Bool {
+    func reorderProvider(dragged: String, target: String, among members: [String]? = nil) -> Bool {
         recordingUndoStep {
             let shown = customizeGroups.map(\.provider.id)
-            guard let next = Self.reordered(shown, dragged: dragged, target: target) else { return false }
-            // Reorder only the visible slots in the raw persisted sequence. Unknown ids may be
-            // account cards absent from this launch's registry, and disabled providers are hidden
-            // from `customizeGroups`; both keep their exact positions while the visible ids move
-            // around them.
-            let shownSet = Set(shown)
-            var replacements = next.makeIterator()
-            var rebuilt: [String] = []
-            for providerID in providerOrder {
-                if shownSet.contains(providerID) {
-                    if let replacement = replacements.next() { rebuilt.append(replacement) }
-                } else {
-                    rebuilt.append(providerID)
-                }
-            }
-            while let replacement = replacements.next() { rebuilt.append(replacement) }
-            for providerID in orderedProviderIDs() where !rebuilt.contains(providerID) {
-                rebuilt.append(providerID)
-            }
-            providerOrder = rebuilt
-            persistProviderOrder()
-            syncPlacedOrder()
+            guard let next = Self.reordered(shown, dragged: dragged, target: target, among: members) else { return false }
+            applyVisibleProviderOrder(next, replacing: shown)
             return true
         }
+    }
+
+    /// Reorders displayed dashboard sections (each a single card or a grouped provider's accounts)
+    /// as contiguous blocks. Rebuilding from the displayed sections prevents a single card dragged
+    /// past a non-contiguous grouped provider from jumping past sections in between.
+    @discardableResult
+    func reorderProviderSection(dragged: [String], target: [String], in sections: [[String]]) -> Bool {
+        recordingUndoStep {
+            let shown = sections.flatMap { $0 }
+            guard let next = Self.reorderedSections(sections, dragged: dragged, target: target) else { return false }
+            applyVisibleProviderOrder(next, replacing: shown)
+            return true
+        }
+    }
+
+    /// Writes `next` into the slots currently occupied by `shown` in `providerOrder`, leaving
+    /// unknown account cards and disabled/hidden providers in their exact positions.
+    private func applyVisibleProviderOrder(_ next: [String], replacing shown: [String]) {
+        let shownSet = Set(shown)
+        var replacements = next.makeIterator()
+        var rebuilt: [String] = []
+        for providerID in providerOrder {
+            if shownSet.contains(providerID) {
+                if let replacement = replacements.next() { rebuilt.append(replacement) }
+            } else {
+                rebuilt.append(providerID)
+            }
+        }
+        while let replacement = replacements.next() { rebuilt.append(replacement) }
+        for providerID in orderedProviderIDs() where !rebuilt.contains(providerID) {
+            rebuilt.append(providerID)
+        }
+        providerOrder = rebuilt
+        persistProviderOrder()
+        syncPlacedOrder()
     }
 
     /// Reorder metrics within one provider when `dragged` is dropped onto `target` (both descriptor ids of
@@ -393,6 +412,28 @@ extension LayoutStore {
         }
 
         return result
+    }
+
+    /// `reordered` confined to `members`: they are reordered among themselves and written back into
+    /// the slots they already occupy in `ids`, leaving every other id where it was.
+    static func reordered(_ ids: [String], dragged: String, target: String, among members: [String]?) -> [String]? {
+        guard let members else { return reordered(ids, dragged: dragged, target: target) }
+        let slots = ids.filter(members.contains)
+        guard let next = reordered(slots, dragged: dragged, target: target) else { return nil }
+        var replacements = next.makeIterator()
+        return ids.map { members.contains($0) ? replacements.next() ?? $0 : $0 }
+    }
+
+    /// Reorders displayed sections as whole blocks and flattens them to the new card order.
+    static func reorderedSections(_ sections: [[String]], dragged: [String], target: [String]) -> [String]? {
+        guard dragged != target,
+              let from = sections.firstIndex(of: dragged),
+              let to = sections.firstIndex(of: target)
+        else { return nil }
+        var next = sections
+        let moved = next.remove(at: from)
+        next.insert(moved, at: to)
+        return next.flatMap { $0 }
     }
 
     /// Pure reorder: remove `dragged`, reinsert it adjacent to `target` (after it when moving down, before

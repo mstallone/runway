@@ -24,7 +24,7 @@ The Rate Limit Resets row counts the resets you have left (`1 available`) with a
 
 Accounts outside the program read `0 available`, and the popover says `You have no rate limit resets`. If Anthropic does not report the program at all for your plan, the row reads **No data**.
 
-The row is on by default and sits behind the caret, above Usage Trend. It is not pinned to the menu bar.
+The row is on by default and sits in the expanded section, above Usage Trend. It is not pinned to the menu bar.
 
 Runway only shows your resets. It never spends one. To use a reset, run `/rate-limit-options` in Claude Code, or accept it when Claude Code offers it at a usage limit.
 

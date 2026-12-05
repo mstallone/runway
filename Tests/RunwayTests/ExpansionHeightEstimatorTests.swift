@@ -44,6 +44,7 @@ final class ExpansionHeightEstimatorTests: XCTestCase {
             XCTAssertEqual(
                 ExpansionHeightEstimator.estimatedDelta(revealedRows: revealed, linkCount: 0),
                 ExpansionHeightEstimator.estimatedRowHeight(textData(), condensedTop: false)
+                    + MeterTileLayout.separatorRowHeight
             )
         }
     }
@@ -63,6 +64,27 @@ final class ExpansionHeightEstimatorTests: XCTestCase {
         XCTAssertNotEqual(key, ExpansionHeightEstimator.deltaKey(
             providerID: "grok", revealedRows: [today, monthly], hasLinks: false
         ))
+
+        // Data arriving on a hidden no-data limit changes the rendered tile grid, so the cache
+        // key invalidates instead of replaying a stale expansion delta.
+        var missing = meterData()
+        missing.hasData = false
+        let beforeData = [
+            ExpansionHeightEstimator.Row(id: "limit1", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit2", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit3", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit4", data: missing, isApplicable: true),
+        ]
+        let afterData = [
+            ExpansionHeightEstimator.Row(id: "limit1", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit2", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit3", data: meterData(), isApplicable: true),
+            ExpansionHeightEstimator.Row(id: "limit4", data: meterData(), isApplicable: true),
+        ]
+        XCTAssertNotEqual(
+            ExpansionHeightEstimator.deltaKey(providerID: "claude", revealedRows: beforeData, hasLinks: false),
+            ExpansionHeightEstimator.deltaKey(providerID: "claude", revealedRows: afterData, hasLinks: false)
+        )
     }
 
     // MARK: - Row anatomy pricing
@@ -70,9 +92,26 @@ final class ExpansionHeightEstimatorTests: XCTestCase {
     func testRowHeightsFollowRenderedAnatomy() {
         let condensedText = ExpansionHeightEstimator.estimatedRowHeight(textData(), condensedTop: true)
         let text = ExpansionHeightEstimator.estimatedRowHeight(textData(), condensedTop: false)
-        let meter = ExpansionHeightEstimator.estimatedRowHeight(meterData(), condensedTop: false)
         XCTAssertLessThan(condensedText, text, "A condensed text row pulls up against its neighbor")
-        XCTAssertLessThan(text, meter, "A meter row stacks label, bar, and reading")
+    }
+
+    func testLimitsArePricedAsOneTileGrid() {
+        let one = ExpansionHeightEstimator.estimatedTileGridHeight(rows: 1)
+        XCTAssertGreaterThan(ExpansionHeightEstimator.estimatedTileGridHeight(rows: 2), one)
+        let revealed = (0..<3).map {
+            ExpansionHeightEstimator.Row(id: "limit\($0)", data: meterData(), isApplicable: true)
+        }
+        XCTAssertEqual(
+            ExpansionHeightEstimator.estimatedDelta(revealedRows: revealed, linkCount: 0),
+            one + MeterTileLayout.separatorRowHeight,
+            "Three limits share one row of tiles"
+        )
+        var exhausted = meterData()
+        exhausted.exhaustedWeeklyTitle = "Usage Exhausted"
+        XCTAssertLessThan(
+            ExpansionHeightEstimator.estimatedRowHeight(exhausted, condensedTop: false), one,
+            "The exhausted-week message is one line, with no tile"
+        )
     }
 
     func testChartRowPricesLabelBesideTheBarsNotStacked() {

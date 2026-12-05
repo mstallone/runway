@@ -4,13 +4,10 @@ import AppKit
 /// Central palette + surface styles. Surfaces stay adaptive (light/dark).
 ///
 /// By default the popover is a solid, opaque panel; the opt-in Increase Transparency mode (and the
-/// secret-code egg) make it translucent. Either way, Liquid Glass is reserved for the footer/top-bar
-/// chrome — the controls/navigation layer — and never the data cards: Apple's guidance is to keep
-/// Liquid Glass out of the content layer and back content with standard materials instead. The data
-/// region mirrors the macOS System Settings grouped look: a page "tray" with borderless grouped cards
-/// lifted off it by the system's own `.fill.quaternary` (no hand-tuned values), so it adapts to
-/// light/dark like every other Mac app. Under the translucent treatment the cards swap their opaque
-/// base for a frosted standard material so text stays legible (see `cardSurface`).
+/// secret-code egg) make it translucent. Dashboard sections use a hairline outline (`cardOutline`)
+/// directly on the page tray, while settings cards and lifted drag previews use the subtle
+/// `.fill.quaternary` fill (`cardSurface`). Under the translucent treatment both surfaces take a
+/// frosted standard material so text stays legible over whatever shows behind the window.
 enum Theme {
     /// Hierarchical secondary tint for the provider marks.
     static let iconGray = AnyShapeStyle(.secondary)
@@ -60,6 +57,10 @@ enum Theme {
     /// floating drag preview always matches the live card's shape.
     static let cardCornerRadius: CGFloat = 12
 
+    /// How far an unavailable account recedes: its mark, its name, and its one line, the way the
+    /// menu bar fades an exhausted account's icon.
+    static let unavailableOpacity: Double = 0.45
+
     /// The rounded rectangle shared by every card surface (live and lifted), so the shape is defined once.
     static var cardShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
@@ -74,6 +75,14 @@ extension View {
     /// the preview's depth comes from `ReorderLiftPreview`'s shadow, not a different card surface.
     func cardSurface() -> some View {
         modifier(CardSurfaceModifier())
+    }
+
+    /// The dashboard's section surface: a hairline outline with no fill, shared by the provider
+    /// cards and Total Spend so the popover reads as one list of sections. Under the translucent
+    /// treatment the tray is see-through, so the section takes the frosted material the filled
+    /// cards carry to keep its text legible over whatever shows behind the window.
+    func cardOutline() -> some View {
+        modifier(CardOutlineModifier())
     }
 
     /// A single-row lifted preview surface: the card surface plus a thin separator hairline that fences
@@ -124,6 +133,20 @@ private struct CardSurfaceModifier: ViewModifier {
                     .fill(.regularMaterial)
                     .overlay { Theme.cardShape.fill(Theme.cardFill) }
             }
+        }
+    }
+}
+
+/// Backs `cardOutline`.
+private struct CardOutlineModifier: ViewModifier {
+    @Environment(\.popoverSurfaceTreatment) private var treatment
+
+    func body(content: Content) -> some View {
+        content.background {
+            if treatment == .translucent {
+                Theme.cardShape.fill(.regularMaterial)
+            }
+            Theme.cardShape.strokeBorder(.separator, lineWidth: 1)
         }
     }
 }

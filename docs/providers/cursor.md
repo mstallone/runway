@@ -11,7 +11,7 @@ Tracks your Cursor plan usage using the login from the Cursor app.
 | Requests | Optional copy of the included request count vs. cap for custom layouts |
 | Cursor Models | Cursor-native model usage percent (Grok, Composer); omitted on unified accounts |
 | Other Models | Third-party model usage percent; omitted on unified accounts |
-| Grok Bot | Grok Bot weekly usage percent and reset countdown. Enabled by default, below the caret |
+| Grok Bot | Grok Bot weekly usage percent and reset countdown. Enabled by default, in the expanded section |
 | Extra Usage | On-demand spend from the same budget as the limit: personal when Cursor returns a personal cap (including $0), otherwise the team pool. Without a limit, the first reported spend. Shown as a meter when Cursor returns a limit. Seats with no personal cap that spend from the team's shared pool see this row titled **Team Spend**. On unified accounts this comes from `usage-status?scope=user`, and is hidden when extra usage is off or unavailable, the limit is $0, or there is no limit and nothing spent |
 
 Team seats that report both model-pool percentages, with at least one above zero, use those percentages instead of the legacy included-dollar cap. Total Usage shows Cursor's own total percentage when Cursor sends one, and has no data when Cursor sends only the two pools. Enterprise and Team seats that report a total percentage without a dollar limit stay on the primary path using that percentage; the REST fallback is used only when neither a dollar limit nor a total percentage is present. Team accounts without usable pool data keep the dollar meter, including accounts that return two zero pools.

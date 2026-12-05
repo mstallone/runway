@@ -35,14 +35,12 @@ struct TotalSpendCard: View {
     /// Whether the tiled styles are folded down to the period tiles alone.
     @State private var isCollapsed = UserDefaults.standard.bool(forKey: Self.collapsedKey)
 
-    private static let headerToContentSpacing: CGFloat = 11
-    /// Added to the dashboard's regular section spacing below the card.
-    private static let extraBottomSpacing: CGFloat = 7
+    private static let headerToContentSpacing: CGFloat = 8
 
     private static let periodKey = "runway.totalSpend.period"
     private static let metricKey = "runway.totalSpend.metric"
     private static let collapsedKey = "runway.totalSpend.collapsed"
-    /// Table, Bar, or Pie — chosen in Settings → General.
+    /// Table, Bar, or Pie — chosen in Settings → Appearance → Dashboard.
     @AppStorage(TotalSpendLayout.key) private var layoutStyle = TotalSpendLayout.fallback
     /// Providers whose accounts are listed. Session state: closing the popover collapses them.
     @State private var expandedFamilies: Set<String> = []
@@ -111,13 +109,12 @@ struct TotalSpendCard: View {
             header(projections: projections)
             content(projections: projections)
         }
-        .padding(.bottom, Self.extraBottomSpacing)
     }
 
     // MARK: - Header
 
-    /// Section header matching the provider headers' scale: the section name leading, the metric
-    /// menu trailing where a provider header shows its plan.
+    /// Section header matching the provider headers' scale and horizontal inset: the section name
+    /// and scope info icon leading, the metric menu trailing where a provider header shows its plan.
     private func header(projections: [TotalSpendProjection]) -> some View {
         HStack(spacing: 5) {
             Text("Total Spend")
@@ -131,8 +128,8 @@ struct TotalSpendCard: View {
             Spacer(minLength: 8)
             metricMenu
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 4)
+        .padding(.leading, Theme.cardCornerRadius)
+        .padding(.trailing, Theme.cardCornerRadius)
         .padding(.vertical, 2)
     }
 
@@ -259,6 +256,13 @@ struct TotalSpendCard: View {
                 // Clicking the selected tile again folds the card down to the headline; any tile
                 // opens it back up on that period.
                 let collapses = !isCollapsed && candidate == period
+                // Opening from the headline lands on the clicked period already in place: the
+                // joined tab and breakdown switch with no animation, so only the reveal moves.
+                if isCollapsed {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { period = candidate }
+                }
                 animate(projections, period: candidate, collapsed: collapses) {
                     if !collapses { period = candidate }
                     isCollapsed = collapses
