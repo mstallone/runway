@@ -3,6 +3,23 @@
     <channel>
         <title>Runway</title>
         <item>
+            <title>0.9.1</title>
+            <pubDate>Sat, 05 Dec 2026 20:22:05 +0000</pubDate>
+            <sparkle:version>714</sparkle:version>
+            <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+### New Features
+- Track Antigravity local token usage and include it in Total Spend ([#213](https://github.com/mstallone/runway/pull/213)) by @mstallone
+
+### Bug Fixes
+- Seed new On Demand defaults on uncustomized installs ([#215](https://github.com/mstallone/runway/pull/215)) by @mstallone
+- Move Cursor and OpenCode Usage Trend rows to On Demand ([#214](https://github.com/mstallone/runway/pull/214)) by @mstallone
+
+]]></description>
+            <enclosure url="https://github.com/mstallone/runway/releases/download/v0.9.1/Runway-0.9.1.dmg" length="23288153" type="application/octet-stream" sparkle:edSignature="AhHXved0DWH21lHntleGUxDjXreOg675PQ4+cqer4eR2gSOs02Fk4mk4JpF0ACnwCYhW8AeKNmzIthBWTm7aBQ=="/>
+        </item>
+        <item>
             <title>0.9.0</title>
             <pubDate>Sat, 05 Dec 2026 04:50:49 +0000</pubDate>
             <sparkle:version>710</sparkle:version>
