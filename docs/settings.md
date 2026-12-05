@@ -36,7 +36,7 @@ While Settings is open, Runway briefly appears in the Dock, the same as during a
 
 | Setting | Options | What it does |
 |---|---|---|
-| Show Total Spend | on/off | Whether the cross-provider [Total Spend](dashboard.md#total-spend) card shows at the top of the dashboard. On by default. The card appears whenever at least one enabled provider tracks spend (Claude, Codex, Cursor, Grok, Muse, OpenCode, Sakana Fugu). |
+| Show Total Spend | on/off | Whether the cross-provider [Total Spend](dashboard.md#total-spend) card shows at the top of the dashboard. On by default. The card appears whenever at least one enabled provider tracks spend (Antigravity, Claude, Codex, Cursor, Grok, Muse, OpenCode, Sakana Fugu). |
 | Total Spend Style | Pie / Bar / Table | How the Total Spend card draws its breakdown. Table shows providers down and periods across. Bar and Pie show period tiles over a share bar or a ring. Pie by default. Hidden while Show Total Spend is off. The same choice is in the **View** submenu of the card's header menu. See [Total Spend](dashboard.md#total-spend). |
 | Group Accounts by Provider | Off / On | Off by default gives every account its own card. On puts all accounts of one provider (several Claude or Codex logins) in a single card under one provider header. See [Dashboard](dashboard.md). |
 

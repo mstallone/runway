@@ -1,6 +1,6 @@
 # Model Pricing
 
-How Runway turns token counts into the estimated dollars on the spend tiles (Claude, Codex, Cursor, Grok, Muse, and fixed-rate Sakana Fugu models). OpenRouter and OpenCode are different: OpenRouter's API reports billed dollars directly, and OpenCode records its own per-message cost in its local logs.
+How Runway turns token counts into the estimated dollars on the spend tiles (Antigravity, Claude, Codex, Cursor, Grok, Muse, and fixed-rate Sakana Fugu models). OpenRouter and OpenCode are different: OpenRouter's API reports billed dollars directly, and OpenCode records its own per-message cost in its local logs.
 
 ## Where prices come from
 

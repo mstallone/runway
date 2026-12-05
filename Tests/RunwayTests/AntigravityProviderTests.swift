@@ -5,6 +5,13 @@ final class AntigravityProviderTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private func makeEmptyScanner() -> AntigravityLogUsageScanner {
+        AntigravityLogUsageScanner(
+            rootsOverride: [FileManager.default.temporaryDirectory.appendingPathComponent("empty-agy-\(UUID().uuidString)")],
+            incrementalScanner: IncrementalJSONLScanner(logTag: LogTag.plugin("antigravity-test"))
+        )
+    }
+
     private func used(_ line: MetricLine?) -> Double? {
         guard case .progress(_, let used, _, _, _, _, _)? = line else { return nil }
         return used
@@ -182,11 +189,15 @@ final class AntigravityProviderTests: XCTestCase {
 
     @MainActor
     func testDescriptorLabelsMatchMapperBucketLabels() throws {
-        let descriptorLabels = Set(AntigravityProvider().widgetDescriptors.map(\.metricLabel))
-        XCTAssertEqual(Set(AntigravityUsageMapper.Bucket.allCases.map(\.label)), descriptorLabels)
+        let quotaDescriptorLabels = Set(
+            AntigravityProvider().widgetDescriptors
+                .filter { $0.sample.kind == .percent }
+                .map(\.metricLabel)
+        )
+        XCTAssertEqual(Set(AntigravityUsageMapper.Bucket.allCases.map(\.label)), quotaDescriptorLabels)
 
         let parsedLabels = Set(try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(sampleTSV)).map(\.label))
-        XCTAssertEqual(parsedLabels, descriptorLabels)
+        XCTAssertEqual(parsedLabels, quotaDescriptorLabels)
     }
 
     // MARK: - Executable resolution
@@ -319,7 +330,7 @@ final class AntigravityProviderTests: XCTestCase {
             fallbackDirectories: ["/usr/local/bin"],
             isExecutableFile: { $0 == "/Users/test/.local/bin/agy" }
         )
-        let provider = AntigravityProvider(usageClient: client)
+        let provider = AntigravityProvider(usageClient: client, logUsageScanner: makeEmptyScanner())
 
         let snapshot = await provider.refresh()
 
@@ -347,12 +358,70 @@ final class AntigravityProviderTests: XCTestCase {
             fallbackDirectories: [],
             isExecutableFile: { _ in false }
         )
-        let provider = AntigravityProvider(usageClient: client)
+        let provider = AntigravityProvider(
+            usageClient: client,
+            logUsageScanner: makeEmptyScanner()
+        )
 
         let snapshot = await provider.refresh()
 
         XCTAssertEqual(snapshot.errorText, AntigravityError.cliNotFound.localizedDescription)
         XCTAssertTrue(runner.invocations.isEmpty)
+    }
+
+    @MainActor
+    func testRefreshAppendsLocalTokenUsageAndFeedsTotalSpend() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("agy-provider-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let logsDir = root.appendingPathComponent("conv-1/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+        let now = try XCTUnwrap(RunwayISO8601.date(from: "2026-12-04T20:00:00Z"))
+        let transcript = """
+        {"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","input_tokens":10000,"cache_read_tokens":40000,"output_tokens":2000,"created_at":"2026-12-04T19:00:00Z"}
+        """
+        try transcript.write(to: logsDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
+
+        let runner = RecordingProcessRunner(result: .success(ProcessResult(exitCode: 0, stdout: sampleTSV, stderr: "")))
+        let client = AntigravityUsageClient(
+            processRunner: runner,
+            processPath: { "/opt/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { $0 == "/opt/bin/agy" }
+        )
+        let scanner = AntigravityLogUsageScanner(
+            rootsOverride: [root],
+            incrementalScanner: IncrementalJSONLScanner(logTag: LogTag.plugin("antigravity-test"))
+        )
+        let pricingDir = FileManager.default.temporaryDirectory.appendingPathComponent("agy-pricing-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pricingDir) }
+        let pricing = await ModelPricingStore(
+            http: RoutingHTTPClient(handler: { _ in throw URLError(.notConnectedToInternet) }),
+            cacheDirectory: pricingDir
+        ).current()
+        let provider = AntigravityProvider(
+            usageClient: client,
+            logUsageScanner: scanner,
+            now: { now },
+            pricing: { pricing }
+        )
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertNil(snapshot.errorText)
+        XCTAssertNotNil(snapshot.usageHistory)
+        XCTAssertTrue(snapshot.lines.contains { $0.label == "Today" })
+        XCTAssertTrue(snapshot.lines.contains { $0.label == "Last 30 Days" })
+        XCTAssertTrue(snapshot.lines.contains { $0.label == "Usage Trend" })
+
+        let totalSpend = TotalSpendAggregator.total(
+            for: .today,
+            providers: [provider.provider],
+            snapshots: [provider.provider.id: snapshot]
+        )
+        XCTAssertEqual(totalSpend.slices.count, 1)
+        XCTAssertEqual(totalSpend.slices[0].tokenCount, 52_000, accuracy: 0.5)
+        XCTAssertGreaterThan(totalSpend.slices[0].amountUSD, 0)
     }
 
     @MainActor
@@ -366,7 +435,7 @@ final class AntigravityProviderTests: XCTestCase {
                 fallbackDirectories: [],
                 isExecutableFile: { $0 == "/opt/bin/agy" }
             )
-            return await AntigravityProvider(usageClient: client).refresh()
+            return await AntigravityProvider(usageClient: client, logUsageScanner: makeEmptyScanner()).refresh()
         }
 
         let notSignedInStderr = await run(result: .success(ProcessResult(exitCode: 1, stdout: "", stderr: "Error: not logged in. Run agy to sign in.")))

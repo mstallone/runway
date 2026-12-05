@@ -54,6 +54,7 @@ enum PersistentJSONLScanCaches {
     /// A one-shot CLI has no run loop to outlive the debounce, so it explicitly drains every local-log
     /// parser before returning. Scanners without pending work return immediately.
     static func flushPendingWrites() async {
+        await AntigravityLogUsageScanner.flushPersistentCacheWrites()
         await ClaudeLogUsageScanner.flushPersistentCacheWrites()
         await CodexLogUsageScanner.flushPersistentCacheWrites()
         await GrokLogUsageScanner.flushPersistentCacheWrites()
