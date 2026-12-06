@@ -14,8 +14,6 @@ struct PopoverFooter: View {
     let height: CGFloat
 
     @Environment(\.popoverIsVisible) private var popoverIsVisible
-    /// Shared 1s clock from the environment so open/close does not rebuild the button subtree.
-    @Environment(DashboardClock.self) private var clock: DashboardClock?
 
     @State private var isRefreshHovered = false
 
@@ -76,7 +74,7 @@ struct PopoverFooter: View {
         Button {
             refreshNow()
         } label: {
-            updateStatusLabel(now: clock?.perSecond ?? Date())
+            updateStatusLabel
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -95,7 +93,7 @@ struct PopoverFooter: View {
         .onDisappear { isRefreshHovered = false }
     }
 
-    private func updateStatusLabel(now: Date) -> some View {
+    private var updateStatusLabel: some View {
         HStack(spacing: 4) {
             if isUpdating {
                 ProgressView()
@@ -103,16 +101,7 @@ struct PopoverFooter: View {
             } else {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 9, weight: .semibold))
-                // The countdown must sit perfectly still: no rolling-digit transition, and a slot
-                // reserved for the widest value ("59s") so a tick that drops a digit can't nudge the
-                // glyph or the gear sideways. The text just swaps in place each second.
-                ZStack(alignment: .leading) {
-                    Text("59s")
-                        .monospacedDigit()
-                        .hidden()
-                    Text(countdownText(now: now))
-                        .monospacedDigit()
-                }
+                FooterCountdownText(lastRefreshAt: dataStore.lastRefreshAt)
             }
         }
         .font(.caption2)
@@ -128,9 +117,28 @@ struct PopoverFooter: View {
         guard !isUpdating else { return }
         Task { await dataStore.refreshAll(force: true, interactive: true) }
     }
+}
 
-    private func countdownText(now: Date) -> String {
-        let base = dataStore.lastRefreshAt ?? now
+/// Leaf countdown text observing `DashboardClock.perSecond` in isolation so 1-second ticks while
+/// the popover is open never re-evaluate the rest of `PopoverFooter` or `HeaderView`.
+private struct FooterCountdownText: View {
+    let lastRefreshAt: Date?
+    @Environment(DashboardClock.self) private var clock: DashboardClock?
+
+    var body: some View {
+        // Reserve a slot for the widest value ("59s") so a tick that drops a digit can't nudge
+        // the glyph or gear sideways.
+        ZStack(alignment: .leading) {
+            Text("59s")
+                .monospacedDigit()
+                .hidden()
+            Text(Self.countdownText(lastRefreshAt: lastRefreshAt, now: clock?.perSecond ?? Date()))
+                .monospacedDigit()
+        }
+    }
+
+    static func countdownText(lastRefreshAt: Date?, now: Date) -> String {
+        let base = lastRefreshAt ?? now
         let remaining = max(0, base.addingTimeInterval(RefreshSetting.interval).timeIntervalSince(now))
         let totalSeconds = Int(remaining.rounded(.up))
         if totalSeconds >= 60 {

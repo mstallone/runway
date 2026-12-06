@@ -57,7 +57,9 @@ final class WidgetDataStore {
 
     /// Rendered snapshots consumed by every UI/API surface. Equal to `localSnapshots` when iCloud sync
     /// is off; machine-local history rows are rebuilt from the union while sync is on.
-    var snapshots: [String: ProviderSnapshot] = [:]
+    var snapshots: [String: ProviderSnapshot] = [:] {
+        didSet { invalidateResolvedDataCache() }
+    }
     /// Last-good snapshots produced on this Mac. These alone are cached and exported to iCloud, so a
     /// peer contribution can never echo back out and multiply on the next device.
     private(set) var localSnapshots: [String: ProviderSnapshot] = [:]
@@ -117,23 +119,42 @@ final class WidgetDataStore {
     /// Accounts synced from other Macs with no local card, surfaced only in Total Spend.
     private(set) var remoteOnlySpend: [(provider: Provider, snapshot: ProviderSnapshot)] = []
 
+    /// Lazily populated O(1) label index and resolved `WidgetData` cache for `data(for:)`.
+    /// Invalidated whenever `snapshots` or display mode settings change.
+    @ObservationIgnored private var lineLookupByProvider: [String: [String: MetricLine]] = [:]
+    @ObservationIgnored private var resolvedDataCache: [String: WidgetData] = [:]
+
     /// Global meter style: whether every bounded tile (and the menu-bar value) renders as "used" or
     /// "left/remaining". Persisted so the choice survives relaunch; defaults to `.remaining`.
     var meterStyle: WidgetDisplayMode {
-        didSet { defaults.set(meterStyle.rawValue, forKey: Self.meterStyleKey) }
+        didSet {
+            defaults.set(meterStyle.rawValue, forKey: Self.meterStyleKey)
+            resolvedDataCache.removeAll(keepingCapacity: true)
+        }
     }
 
     /// Global reset-countdown format: relative ("Resets in 4d 17h") or absolute ("Resets tomorrow at
     /// 9:00 AM"). Persisted across relaunch; defaults to `.relative`. Toggled by clicking a reset label.
     var resetDisplayMode: ResetDisplayMode {
-        didSet { defaults.set(resetDisplayMode.rawValue, forKey: Self.resetDisplayModeKey) }
+        didSet {
+            defaults.set(resetDisplayMode.rawValue, forKey: Self.resetDisplayModeKey)
+            resolvedDataCache.removeAll(keepingCapacity: true)
+        }
     }
 
     /// Global "always show pacing" opt-in: when on, on-track rows surface their pace projection (the
     /// blue/healthy row gains its "~N% left at reset" copy + an even-pace tick, the amber tick switches
     /// to the same even-pace line). Persisted across relaunch; defaults to `false` (every row unchanged).
     var alwaysShowPacing: Bool {
-        didSet { defaults.set(alwaysShowPacing, forKey: Self.alwaysShowPacingKey) }
+        didSet {
+            defaults.set(alwaysShowPacing, forKey: Self.alwaysShowPacingKey)
+            resolvedDataCache.removeAll(keepingCapacity: true)
+        }
+    }
+
+    private func invalidateResolvedDataCache() {
+        lineLookupByProvider.removeAll(keepingCapacity: true)
+        resolvedDataCache.removeAll(keepingCapacity: true)
     }
 
     init(
@@ -215,8 +236,22 @@ final class WidgetDataStore {
         // the rendered union and re-encoding the snapshot blob once per provider is O(N²) — defer
         // both to a single batch-end rebuild + persist.
         snapshotRebuildDeferrals += 1
+        // Pre-claim eligible providers into `refreshingProviderIDs` in one `@Observable` mutation
+        // instead of triggering N separate UI invalidations as each provider task starts.
+        let preclaimed = Set(providerIDs.filter { shouldStartRefresh(providerID: $0, force: force) })
+        if !preclaimed.isEmpty {
+            refreshingProviderIDs.formUnion(preclaimed)
+        }
         let tasks = providerIDs.map { providerID in
-            Task { await self.refresh(providerID: providerID, force: force, interactive: interactive, notifyStateChange: false) }
+            Task {
+                await self.refresh(
+                    providerID: providerID,
+                    force: force,
+                    interactive: interactive,
+                    notifyStateChange: false,
+                    preclaimed: preclaimed.contains(providerID)
+                )
+            }
         }
         var outcomes: [RefreshOutcome] = []
         outcomes.reserveCapacity(tasks.count)
@@ -402,6 +437,24 @@ final class WidgetDataStore {
     /// backoff suppression is visible in logs).
     enum RefreshOutcome: Sendable { case refreshed, failed, cacheHit, skipped, backedOff }
 
+    /// Synchronous pre-flight matching `refresh(providerID:...)` guards so `refreshAll` can batch
+    /// initial `refreshingProviderIDs` insertions without flickering spinners on cached/backed-off cards.
+    private func shouldStartRefresh(providerID: String, force: Bool) -> Bool {
+        guard isProviderEnabled(providerID), providersByID[providerID] != nil else { return false }
+        let staleAccountStamp = cache.hasStaleAccountStamp(
+            providerID: providerID,
+            currentIdentityKey: providerIdentityKeys[providerID],
+            rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(providerID)
+        )
+        if !force, !staleAccountStamp, providerErrors[providerID] == nil, cache.snapshot(providerID: providerID) != nil {
+            return false
+        }
+        if !force, let retryAfter = failureRetryAfter[providerID], now() < retryAfter {
+            return false
+        }
+        return !refreshingProviderIDs.contains(providerID) && !hungRefreshProviderIDs.contains(providerID)
+    }
+
     @discardableResult
     func refresh(
         providerID: String,
@@ -409,6 +462,28 @@ final class WidgetDataStore {
         interactive: Bool = false,
         notifyStateChange: Bool = true
     ) async -> RefreshOutcome {
+        await refresh(
+            providerID: providerID,
+            force: force,
+            interactive: interactive,
+            notifyStateChange: notifyStateChange,
+            preclaimed: false
+        )
+    }
+
+    private func refresh(
+        providerID: String,
+        force: Bool,
+        interactive: Bool,
+        notifyStateChange: Bool,
+        preclaimed: Bool
+    ) async -> RefreshOutcome {
+        var ownsRefreshSlot = preclaimed
+        defer {
+            if ownsRefreshSlot {
+                refreshingProviderIDs.remove(providerID)
+            }
+        }
         guard isProviderEnabled(providerID) else { return .skipped }
         // A TTL-fresh entry that provably belongs to another account (swap since it was written) must
         // not short-circuit the refresh — under persisted freshness (the one-shot CLI) it would copy
@@ -440,9 +515,11 @@ final class WidgetDataStore {
         guard let provider = providersByID[providerID] else { return .skipped }
         // Skip if an in-flight refresh already owns this provider (e.g. the background timer racing the
         // first popover open), so we never fire duplicate network calls for the same provider.
-        guard !refreshingProviderIDs.contains(providerID) else {
-            AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
-            return .skipped
+        if !ownsRefreshSlot {
+            guard !refreshingProviderIDs.contains(providerID) else {
+                AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
+                return .skipped
+            }
         }
         // A timed-out attempt's straggler may still be running detached; don't stack a second
         // network/auth pass on the same runtime while it lives (see `hungRefreshProviderIDs`).
@@ -450,8 +527,10 @@ final class WidgetDataStore {
             AppLog.debug(.refresh, "hung-refresh skip \(providerID) (straggler still running)")
             return .skipped
         }
-        refreshingProviderIDs.insert(providerID)
-        defer { refreshingProviderIDs.remove(providerID) }
+        if !ownsRefreshSlot {
+            refreshingProviderIDs.insert(providerID)
+            ownsRefreshSlot = true
+        }
         let start = monotonicNow()
         // Each provider owns its ceiling (`ProviderRuntime.refreshTimeout`).
         let refreshTimeout = provider.refreshTimeout
@@ -876,9 +955,20 @@ final class WidgetDataStore {
     }
 
     func data(for descriptor: WidgetDescriptor) -> WidgetData {
+        // Read tracked `@Observable` properties unconditionally so SwiftUI callers subscribe to
+        // updates even on cache hits.
+        let snapshot = snapshots[descriptor.providerID]
+        let currentMeterStyle = meterStyle
+        let currentResetDisplayMode = resetDisplayMode
+        let currentAlwaysShowPacing = alwaysShowPacing
+
+        if let cached = resolvedDataCache[descriptor.id] {
+            return cached
+        }
+
         var result: WidgetData
-        if let snapshot = snapshots[descriptor.providerID],
-           let line = snapshot.line(label: descriptor.metricLabel),
+        if let snapshot,
+           let line = cachedLine(label: descriptor.metricLabel, in: snapshot, providerID: descriptor.providerID),
            let data = resolve(line, descriptor: descriptor) {
             result = data
             if let title = snapshot.lineTitles?[descriptor.metricLabel] {
@@ -894,10 +984,28 @@ final class WidgetDataStore {
         // Single global choke point: dashboard/share rows and menu-bar values all funnel through here,
         // so stamping the mode once makes them follow the global setting. Inert for unbounded rows
         // (limit == nil), whose displayed value ignores displayMode.
-        result.displayMode = meterStyle
-        result.resetDisplayMode = resetDisplayMode
-        result.alwaysShowPacing = alwaysShowPacing
+        result.displayMode = currentMeterStyle
+        result.resetDisplayMode = currentResetDisplayMode
+        result.alwaysShowPacing = currentAlwaysShowPacing
+        resolvedDataCache[descriptor.id] = result
         return result
+    }
+
+    private func cachedLine(
+        label: String,
+        in snapshot: ProviderSnapshot,
+        providerID: String
+    ) -> MetricLine? {
+        if let index = lineLookupByProvider[providerID] {
+            return index[label]
+        }
+        var index: [String: MetricLine] = [:]
+        index.reserveCapacity(snapshot.lines.count)
+        for line in snapshot.lines where index[line.label] == nil {
+            index[line.label] = line
+        }
+        lineLookupByProvider[providerID] = index
+        return index[label]
     }
 
     /// Whether a descriptor applies to the provider's current account type (defaults to `true` when

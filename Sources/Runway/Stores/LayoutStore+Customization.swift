@@ -29,7 +29,7 @@ extension LayoutStore {
     /// Enabled providers with local spend tiles (`WidgetDescriptor.isSpendTile`), in provider order.
     /// Independent of `displayGroups` so hidden tiles still count in Total Spend.
     var spendCapableProviders: [Provider] {
-        let capableIDs = Set(registry.descriptors.filter(\.isSpendTile).map(\.providerID))
+        let capableIDs = registry.spendCapableProviderIDs
         return orderedProviders().filter { capableIDs.contains($0.id) && isProviderEnabled($0.id) }
     }
 

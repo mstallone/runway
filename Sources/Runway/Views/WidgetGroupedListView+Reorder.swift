@@ -141,7 +141,7 @@ extension WidgetGroupedListView {
             errorMessage: card.message,
             errorIsConnectPrompt: dataStore.noticeIsConnectPrompt(for: card.id),
             errorAllowsRefresh: dataStore.headerNoticeAction(for: card.id) == .refresh,
-            isUnavailable: AccountAvailability.isExhausted(card.alwaysRows + card.expandedRows),
+            isUnavailable: AccountAvailability.isExhausted(card),
             isExpanded: card.hasExpandedContent ? card.isExpanded : nil
         )
     }

@@ -66,7 +66,7 @@ final class StatusItemOcclusionMonitor {
             while !Task.isCancelled {
                 guard let self else { return }
                 self.recheck()
-                try? await Task.sleep(for: Self.pollInterval)
+                try? await Task.sleep(for: Self.pollInterval, tolerance: .seconds(10))
             }
         }
     }

@@ -64,6 +64,11 @@ final class PopoverKeyReaderTests: XCTestCase {
         let azertyMemory = try XCTUnwrap(keyDown(characters: "m", modifiers: .command, keyCode: 41))
         XCTAssertEqual(PopoverKeyReader.Action(azertyMemory), .memory)
 
+        let cmdQuit = try XCTUnwrap(keyDown(characters: "q", modifiers: .command, keyCode: 12))
+        XCTAssertEqual(PopoverKeyReader.Action(cmdQuit), .quit)
+        let bareQuit = try XCTUnwrap(keyDown(characters: "q", modifiers: [], keyCode: 12))
+        XCTAssertNil(PopoverKeyReader.Action(bareQuit))
+
         // Dvorak - QWERTY Cmd: holding Cmd remaps keyCode 6 to "z" in `characters` while
         // `charactersIgnoringModifiers` stays ";".
         let dvorakQwertyUndo = try XCTUnwrap(
@@ -100,6 +105,17 @@ final class PopoverKeyReaderTests: XCTestCase {
         XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .undo, hasMarkedText: false))
         XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .settings, hasMarkedText: false))
         XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .memory, hasMarkedText: false))
+        XCTAssertFalse(PopoverKeyReader.shouldInterceptModalEscape(action: .quit, hasMarkedText: false))
+    }
+
+    func testQuitBypassesTextFocusUnlessRecordingShortcut() {
+        XCTAssertTrue(PopoverKeyReader.shouldBypassTextFocus(action: .quit, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldBypassTextFocus(action: .quit, isRecordingShortcut: true))
+        XCTAssertFalse(PopoverKeyReader.shouldBypassTextFocus(action: .settings, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldBypassTextFocus(action: .memory, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldBypassTextFocus(action: .undo, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldBypassTextFocus(action: .return, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldBypassTextFocus(action: .escape, isRecordingShortcut: false))
     }
 
     private func keyDown(
