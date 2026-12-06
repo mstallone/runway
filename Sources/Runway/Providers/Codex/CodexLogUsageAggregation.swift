@@ -25,15 +25,16 @@ extension CodexLogUsageScanner {
     }
 
     private struct EventPricingContext {
-        var rates: ModelRates
-        var rateModel: String
-        var fastTier: Bool
-        var ultrafastTier: Bool
+        var prepared: CodexUsagePricing.Prepared
 
         func cost(for event: Event) -> Double {
-            CodexLogUsageScanner.cost(
-                rates: rates, event: event, model: rateModel, fastTier: fastTier,
-                ultrafastTier: ultrafastTier
+            CodexUsagePricing.cost(
+                prepared: prepared,
+                tokens: TokenBreakdown(
+                    input: max(0, event.input - event.cached),
+                    cacheRead: event.cached,
+                    output: event.output
+                )
             )
         }
     }
@@ -129,10 +130,12 @@ extension CodexLogUsageScanner {
         return .priced(
             model: model,
             context: EventPricingContext(
-                rates: rates,
-                rateModel: resolution.rateModel,
-                fastTier: appliesCodexFastTier,
-                ultrafastTier: appliesUltrafastTier
+                prepared: CodexUsagePricing.prepared(
+                    rates: rates,
+                    model: resolution.rateModel,
+                    fastTier: appliesCodexFastTier,
+                    ultrafastTier: appliesUltrafastTier
+                )
             )
         )
     }

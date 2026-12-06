@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Turns local daily token/cost data into the shared Today / Yesterday / Last 30 Days spend tiles.
 /// Every spend-tracking provider funnels through here so the tiles render identically regardless of
@@ -113,11 +114,33 @@ enum SpendTileMapper {
         DailyUsageAccumulator.dayKey(from: date)
     }
 
+    private static let fallbackMonthDayYearFormatter: OSAllocatedUnfairLock<DateFormatter> = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "MMM dd, yyyy"
+        return OSAllocatedUnfairLock(initialState: formatter)
+    }()
+
+    private static func isISODay(_ bytes: Substring.UTF8View) -> Bool {
+        guard bytes.count == 10 else { return false }
+        var it = bytes.makeIterator()
+        func digit() -> Bool {
+            guard let b = it.next() else { return false }
+            return b >= 0x30 && b <= 0x39
+        }
+        return digit() && digit() && digit() && digit()
+            && it.next() == 0x2D
+            && digit() && digit()
+            && it.next() == 0x2D
+            && digit() && digit()
+    }
+
     private static func dayKey(fromUsageDate rawDate: String) -> String? {
         let value = rawDate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
 
-        if value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil {
+        if value.utf8.count == 10, isISODay(value[...].utf8) {
             return value
         }
 
@@ -125,20 +148,20 @@ enum SpendTileMapper {
             return dayKey(from: date)
         }
 
-        if let match = value.range(of: #"^\d{4}-\d{2}-\d{2}"#, options: .regularExpression) {
-            return String(value[match])
+        if value.utf8.count >= 10 {
+            let prefix = value.prefix(10)
+            if isISODay(prefix.utf8) {
+                return String(prefix)
+            }
         }
-        if value.range(of: #"^\d{8}$"#, options: .regularExpression) != nil {
+        if value.utf8.count == 8, value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) {
             let year = value.prefix(4)
             let month = value.dropFirst(4).prefix(2)
             let day = value.suffix(2)
             return "\(year)-\(month)-\(day)"
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MMM dd, yyyy"
-        if let date = formatter.date(from: value) {
+        if let date = fallbackMonthDayYearFormatter.withLock({ $0.date(from: value) }) {
             return dayKey(from: date)
         }
 

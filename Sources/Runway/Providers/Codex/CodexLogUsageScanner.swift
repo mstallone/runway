@@ -92,22 +92,52 @@ actor CodexLogUsageScanner {
     /// Scan the last `daysBack` days of Codex rollouts. Returns `nil` when no Codex home or no
     /// session files exist (the spend tiles then render "No data").
     func scan(daysBack: Int = 30, now: Date = Date(), pricing: ModelPricing) async -> LogUsageScan? {
-        guard let output = await scanEventsOutput(daysBack: daysBack, now: now) else { return nil }
+        let homes = rootsOverride ?? codexHomes()
         let since = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
-
-        // Most 5-minute refreshes find nothing changed; skip re-running dedup + aggregation over
-        // hundreds of thousands of unchanged cached events.
-        let calendarKey = DailyUsageAccumulator.calendarMemoKey
-        if let memo = lastAggregate,
-           memo.revision == output.revision, memo.filesDigest == output.filesDigest,
-           memo.since == since, memo.calendarKey == calendarKey, memo.pricing === pricing
-        {
-            aggregateMemoHitsForTesting += 1
-            return memo.scan
+        let identity = cacheIdentityOverride ?? {
+            let paths = Set(homes.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
+                .sorted()
+            return paths.isEmpty ? "no-codex-home" : paths.joined(separator: "\n")
+        }()
+        let files = Self.sessionFiles(homes: homes)
+        guard !files.isEmpty else {
+            _ = await scanner.items(
+                from: [], since: since, cacheIdentity: identity, tailParser: Self.tailParser
+            )
+            return nil
         }
-        let scan = Self.aggregate(events: output.events, since: since, pricing: pricing)
-        lastAggregate = (output.revision, output.filesDigest, since, calendarKey, pricing, scan)
-        return scan
+
+        // Most 5-minute refreshes find nothing changed; check before copying hundreds of thousands
+        // of cached events out of the scanner actor. Capture the matching memo before the await so
+        // a re-entrant scan with a different window or pricing cannot replace it underneath us.
+        let filesDigest = JSONLScanning.digest(of: files)
+        let calendarKey = DailyUsageAccumulator.calendarMemoKey
+        let matchedMemo = lastAggregate.flatMap { memo in
+            memo.since == since && memo.calendarKey == calendarKey && memo.pricing === pricing
+                ? memo : nil
+        }
+        guard let result = await scanner.outputIfChanged(
+            from: files,
+            since: since,
+            cacheIdentity: identity,
+            filesDigest: filesDigest,
+            matchingRevision: matchedMemo?.revision,
+            matchingDigest: matchedMemo?.filesDigest,
+            tailParser: Self.tailParser
+        ), !Task.isCancelled else { return nil }
+
+        switch result {
+        case .unchanged:
+            if let matchedMemo {
+                aggregateMemoHitsForTesting += 1
+                return matchedMemo.scan
+            }
+            return nil
+        case .updated(let output):
+            let scan = Self.aggregate(events: output.items, since: since, pricing: pricing)
+            lastAggregate = (output.revision, filesDigest, since, calendarKey, pricing, scan)
+            return scan
+        }
     }
 
     /// Parse the selected Codex homes without assigning provider pricing. Sakana reuses the exact
@@ -525,10 +555,21 @@ actor CodexLogUsageScanner {
     ]
 
     static func autoReviewFallback(at timestamp: String) -> String {
-        let date = String(timestamp.prefix(10))
-        guard date.count == 10, date.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else {
+        guard timestamp.utf8.count >= 10 else { return "gpt-5" }
+        let prefix = timestamp.prefix(10)
+        var bytes = prefix.utf8.makeIterator()
+        func digit() -> Bool {
+            guard let b = bytes.next() else { return false }
+            return b >= 0x30 && b <= 0x39
+        }
+        func dash() -> Bool { bytes.next() == 0x2D }
+        guard digit(), digit(), digit(), digit(), dash(),
+              digit(), digit(), dash(),
+              digit(), digit()
+        else {
             return "gpt-5"
         }
+        let date = String(prefix)
         return autoReviewFallbacks.first(where: { date >= $0.releasedOn })?.model ?? "gpt-5"
     }
 }

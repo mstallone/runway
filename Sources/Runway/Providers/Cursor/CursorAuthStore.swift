@@ -83,7 +83,7 @@ struct CursorAuthStore: Sendable {
     var now: @Sendable () -> Date
 
     init(
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteAccessing = SQLite3Accessor(),
         keychain: KeychainReading = SecurityKeychainAccessor(),
         now: @escaping @Sendable () -> Date = Date.init
     ) {

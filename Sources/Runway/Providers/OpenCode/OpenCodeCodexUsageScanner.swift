@@ -16,7 +16,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
 
     init(
         authStore: OpenCodeAuthStore = OpenCodeAuthStore(),
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteAccessing = SQLite3Accessor(),
         databasePaths: @escaping @Sendable () throws -> [String] = OpenCodeUsageScanner.defaultDatabasePaths,
         readFailureWarning: UsageLogReadFailureReporter.Warning? = nil
     ) {

@@ -104,28 +104,38 @@ actor ClaudeLogUsageScanner {
             return nil
         }
 
-        // Entries come back concatenated in path-sorted file order, so dedup's keep-first is deterministic.
-        guard let output = await scanner.output(
+        // Most 5-minute refreshes find nothing changed; check before copying tens of thousands of
+        // cached entries out of the scanner actor. Capture the matching memo before the await so a
+        // re-entrant scan with a different window or pricing cannot replace it underneath us.
+        let filesDigest = JSONLScanning.digest(of: files)
+        let calendarKey = DailyUsageAccumulator.calendarMemoKey
+        let matchedMemo = lastAggregate.flatMap { memo in
+            memo.since == since && memo.calendarKey == calendarKey && memo.pricing === pricing
+                ? memo : nil
+        }
+        guard let result = await scanner.outputIfChanged(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
+            filesDigest: filesDigest,
+            matchingRevision: matchedMemo?.revision,
+            matchingDigest: matchedMemo?.filesDigest,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
 
-        // Most 5-minute refreshes find nothing changed; skip re-running dedup + aggregation over
-        // tens of thousands of unchanged cached entries.
-        let filesDigest = JSONLScanning.digest(of: files)
-        let calendarKey = DailyUsageAccumulator.calendarMemoKey
-        if let memo = lastAggregate,
-           memo.revision == output.revision, memo.filesDigest == filesDigest,
-           memo.since == since, memo.calendarKey == calendarKey, memo.pricing === pricing
-        {
-            aggregateMemoHitsForTesting += 1
-            return memo.scan
+        switch result {
+        case .unchanged:
+            if let matchedMemo {
+                aggregateMemoHitsForTesting += 1
+                return matchedMemo.scan
+            }
+            return nil
+        case .updated(let output):
+            // Entries come back concatenated in path-sorted file order, so dedup's keep-first is deterministic.
+            let scan = Self.aggregate(entries: Self.dedup(output.items), since: since, pricing: pricing)
+            lastAggregate = (output.revision, filesDigest, since, calendarKey, pricing, scan)
+            return scan
         }
-        let scan = Self.aggregate(entries: Self.dedup(output.items), since: since, pricing: pricing)
-        lastAggregate = (output.revision, filesDigest, since, calendarKey, pricing, scan)
-        return scan
     }
 
     /// Stable source configuration identity rather than the discovered root list: Cowork adds session
@@ -270,7 +280,7 @@ actor ClaudeLogUsageScanner {
         var entries: [Entry] = []
         for line in data.split(separator: UInt8(ascii: "\n")) {
             guard line.range(of: marker) != nil else { continue }
-            entries.append(contentsOf: parseEntries(Data(line)))
+            entries.append(contentsOf: parseEntries(line))
         }
         return entries
     }
@@ -389,19 +399,22 @@ actor ClaudeLogUsageScanner {
         return index < bytes.count && bytes[index].isASCIIDigit
     }
 
+    private static let topLevelNonNullFields = [
+        "cwd", "costUSD", "version", "sessionId", "requestId", "isApiErrorMessage"
+    ]
+    private static let messageNonNullFields = ["id", "model"]
+    private static let usageNonNullFields = [
+        "speed", "cache_read_input_tokens", "cache_creation_input_tokens"
+    ]
+
     /// Rejects explicit `null` in consumed schema fields (scoped to top level, `message`, and
     /// `message.usage` so unrelated nested fields like `usage.iterations[].model` do not reject the record).
     private static func hasUnsupportedNullField(
         _ object: [String: Any], message: [String: Any], usage: [String: Any]
     ) -> Bool {
-        let levels: [([String: Any], [String])] = [
-            (object, ["cwd", "costUSD", "version", "sessionId", "requestId", "isApiErrorMessage"]),
-            (message, ["id", "model"]),
-            (usage, ["speed", "cache_read_input_tokens", "cache_creation_input_tokens"])
-        ]
-        for (container, fields) in levels {
-            for field in fields where container[field] is NSNull { return true }
-        }
+        for field in topLevelNonNullFields where object[field] is NSNull { return true }
+        for field in messageNonNullFields where message[field] is NSNull { return true }
+        for field in usageNonNullFields where usage[field] is NSNull { return true }
         return false
     }
 

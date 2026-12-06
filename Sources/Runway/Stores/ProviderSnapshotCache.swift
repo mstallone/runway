@@ -20,8 +20,13 @@ struct ProviderSnapshotCache {
     /// `allowsPersistedFreshness` is enabled.
     private let sessionWrites = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
-    /// Whether a deferred (`persist: false`) write updated the mirror since the last save.
-    private let hasDeferredWrites = OSAllocatedUnfairLock<Bool>(initialState: false)
+    /// Tracks deferred (`persist: false`) mirror updates vs completed disk writes so an app
+    /// termination during an off-main encode still sees unpersisted data and flushes synchronously.
+    private struct PersistVersions {
+        var dirty: UInt64 = 0
+        var persisted: UInt64 = 0
+    }
+    private let persistVersions = OSAllocatedUnfairLock<PersistVersions>(initialState: PersistVersions())
 
     private let userDefaults: UserDefaults
     private let storageKey: String
@@ -107,18 +112,48 @@ struct ProviderSnapshotCache {
         } else {
             let updated = payload
             memo.withLock { $0 = updated }
-            hasDeferredWrites.withLock { $0 = true }
+            persistVersions.withLock { $0.dirty &+= 1 }
         }
     }
 
-    /// Persist the in-memory mirror if any deferred `store` happened since the last save. Batch
-    /// refresh calls this once at the end of a pass.
+    /// Persist the in-memory mirror if any deferred `store` has not landed on disk yet.
+    /// Synchronous variant used on app termination and single-provider flushes.
     func persistPending() {
-        guard hasDeferredWrites.withLock({ pending in
-            defer { pending = false }
-            return pending
-        }) else { return }
+        let needsSave = persistVersions.withLock { $0.dirty != $0.persisted }
+        guard needsSave else { return }
         save(loadPayload())
+    }
+
+    /// Persist deferred writes by JSON-encoding the payload off the caller's actor (typically
+    /// `@MainActor`) so large multi-provider histories never stall UI frames, while still awaiting
+    /// completion before batch refresh returns. `persisted` only advances after `userDefaults.set`,
+    /// so a quit mid-encode still triggers a synchronous save in `persistPending()`.
+    @MainActor
+    func persistPendingOffMain() async {
+        let targetVersion: UInt64? = persistVersions.withLock { versions in
+            versions.dirty != versions.persisted ? versions.dirty : nil
+        }
+        guard let targetVersion else { return }
+        let payload = loadPayload()
+        let encoded: Data? = await Task.detached(priority: .utility) {
+            let encoder = Self.makeEncoder()
+            do {
+                return try encoder.encode(payload)
+            } catch {
+                AppLog.warn(.cache, "encode failed, snapshot not persisted: \(error.localizedDescription)")
+                return nil
+            }
+        }.value
+        guard let encoded else { return }
+        let shouldWrite = persistVersions.withLock { versions -> Bool in
+            // Skip if a newer synchronous save already persisted past this version.
+            guard versions.persisted < targetVersion else { return false }
+            versions.persisted = targetVersion
+            return true
+        }
+        if shouldWrite {
+            userDefaults.set(encoded, forKey: storageKey)
+        }
     }
 
     /// Whether this provider's stored entry cannot be attributed to its current runtime source.
@@ -174,12 +209,27 @@ struct ProviderSnapshotCache {
         }
     }
 
+    private static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
     private func save(_ payload: Payload) {
         // Update the in-memory mirror first so the running session stays current even if persistence fails.
         memo.withLock { $0 = payload }
+        let targetVersion = persistVersions.withLock { versions -> UInt64 in
+            versions.dirty &+= 1
+            return versions.dirty
+        }
         do {
             let data = try encoder.encode(payload)
             userDefaults.set(data, forKey: storageKey)
+            persistVersions.withLock { versions in
+                if versions.persisted < targetVersion {
+                    versions.persisted = targetVersion
+                }
+            }
         } catch {
             AppLog.warn(.cache, "encode failed, snapshot not persisted: \(error.localizedDescription)")
         }

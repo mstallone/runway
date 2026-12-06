@@ -57,29 +57,32 @@ actor AntigravityLogUsageScanner {
             return nil
         }
 
-        guard let output = await scanner.output(
+        let filesDigest = JSONLScanning.digest(of: files)
+        let calendarKey = DailyUsageAccumulator.calendarMemoKey
+        let matchedMemo = lastAggregate.flatMap { memo in
+            memo.since == since && memo.calendarKey == calendarKey && memo.pricing === pricing
+                ? memo : nil
+        }
+        guard let result = await scanner.outputIfChanged(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
+            filesDigest: filesDigest,
+            matchingRevision: matchedMemo?.revision,
+            matchingDigest: matchedMemo?.filesDigest,
             tailParser: Self.tailParser
         ), !Task.isCancelled else {
             return nil
         }
 
-        let filesDigest = JSONLScanning.digest(of: files)
-        let calendarKey = DailyUsageAccumulator.calendarMemoKey
-        if let memo = lastAggregate,
-           memo.revision == output.revision,
-           memo.filesDigest == filesDigest,
-           memo.since == since,
-           memo.calendarKey == calendarKey,
-           memo.pricing === pricing {
-            return memo.scan
+        switch result {
+        case .unchanged:
+            return matchedMemo?.scan
+        case .updated(let output):
+            let scan = Self.aggregate(output.items, since: since, pricing: pricing)
+            lastAggregate = (output.revision, filesDigest, since, calendarKey, pricing, scan)
+            return scan
         }
-
-        let scan = Self.aggregate(output.items, since: since, pricing: pricing)
-        lastAggregate = (output.revision, filesDigest, since, calendarKey, pricing, scan)
-        return scan
     }
 
     // MARK: - Discovery
@@ -209,13 +212,22 @@ actor AntigravityLogUsageScanner {
     static func aggregate(_ entries: [Entry], since: Date, pricing: ModelPricing) -> LogUsageScan {
         var accumulator = DailyUsageAccumulator()
         var dayKeys = DailyUsageAccumulator.DayKeyCache()
+        var ratesByModel: [String: ModelRates?] = [:]
         for entry in entries where entry.timestamp >= since {
             let day = dayKeys.key(for: entry.timestamp)
-            guard let cost = pricing.estimatedCostDollars(model: entry.model, tokens: entry.tokens) else {
+            let rates: ModelRates?
+            if let cached = ratesByModel[entry.model] {
+                rates = cached
+            } else {
+                let resolved = pricing.resolve(model: entry.model)
+                ratesByModel[entry.model] = resolved
+                rates = resolved
+            }
+            guard let rates else {
                 accumulator.addUnknownModel(day: day, model: entry.model)
                 continue
             }
-            accumulator.add(day: day, tokens: entry.tokens.totalTokens, cost: cost, model: entry.model)
+            accumulator.add(day: day, tokens: entry.tokens.totalTokens, cost: rates.costDollars(for: entry.tokens), model: entry.model)
         }
         return accumulator.build()
     }

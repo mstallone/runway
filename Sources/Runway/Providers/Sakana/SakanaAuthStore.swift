@@ -214,7 +214,7 @@ struct SakanaAuthStore: Sendable {
     private let providerID: String
 
     init(
-        sqlite: any SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: any SQLiteAccessing = SQLite3Accessor(),
         files: any TextFileAccessing = LocalTextFileAccessor(),
         keyReader: any SakanaSafeStorageKeyReading = SakanaSafeStorageKeyReader(),
         sources: (@Sendable () -> [SakanaBrowserCookieSource])? = nil,

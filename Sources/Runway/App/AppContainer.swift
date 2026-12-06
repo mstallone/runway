@@ -59,6 +59,11 @@ final class AppContainer {
     /// `shouldSeedFirstRun` includes a resumable marker captured before `SettingsMigrator.migrate()`.
     /// See `AppDelegate`.
     init(shouldSeedFirstRun: Bool = false) async {
+        // Warm the bundled/cached pricing tables off-main while launch discovery runs so the first
+        // provider refresh doesn't block waiting to decode the catalogs serially.
+        Task.detached(priority: .utility) {
+            _ = await ModelPricingStore.shared.current()
+        }
         // Capture the user's login-shell environment off-main so provider keys exported in a shell
         // profile (e.g. OPENROUTER_API_KEY) resolve in a Finder/Dock-launched build, not only when
         // run from a terminal. Account assembly needs identity-relevant home overrides on a genuine

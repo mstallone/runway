@@ -72,6 +72,17 @@ enum CodexUsagePricing {
         return prepared.rates.costDollars(for: pricedTokens)
     }
 
+    /// Precomputes the adjusted Codex rates for a resolved model + tier so hot aggregation loops
+    /// avoid re-running `adjusted(...)` and `datedBaseModel(...)` on every event.
+    static func prepared(
+        rates: ModelRates, model: String, fastTier: Bool, ultrafastTier: Bool = false
+    ) -> Prepared {
+        Prepared(
+            rates: adjusted(rates, model: model, ultrafastTier: ultrafastTier),
+            fastTier: fastTier || ultrafastTier
+        )
+    }
+
     /// Lower-level entry point for the native scanner, which resolves its own rates so it can carry
     /// the per-event priority flag from the session log. Ultrafast is a separate tier with its own
     /// multiplier where OpenAI publishes one; other models bill it at their fast rate.
@@ -79,10 +90,7 @@ enum CodexUsagePricing {
         rates: ModelRates, tokens: TokenBreakdown, model: String, fastTier: Bool, ultrafastTier: Bool = false
     ) -> Double {
         cost(
-            prepared: Prepared(
-                rates: adjusted(rates, model: model, ultrafastTier: ultrafastTier),
-                fastTier: fastTier || ultrafastTier
-            ),
+            prepared: prepared(rates: rates, model: model, fastTier: fastTier, ultrafastTier: ultrafastTier),
             tokens: tokens
         )
     }

@@ -227,7 +227,11 @@ final class WidgetDataStore {
         if snapshotRebuildDeferrals == 0 {
             coalescedRebuildTask?.cancel()
             coalescedRebuildTask = nil
-            flushPendingSnapshotWork()
+            if pendingSnapshotRebuild {
+                pendingSnapshotRebuild = false
+                rebuildRenderedSnapshots()
+            }
+            await cache.persistPendingOffMain()
         }
         // Stamp the end of the pass so the footer countdown targets the next scheduled refresh
         // (this time + one refresh interval), mirroring the periodic loop that sleeps one interval
@@ -601,8 +605,10 @@ final class WidgetDataStore {
     /// Replaces the downloaded peer set. A duplicate device document resolves to the newest valid
     /// one, and this Mac's own downloaded copy is excluded in favor of current memory.
     func setPeerHistoryDocuments(_ documents: [UsageHistoryDocument], ownDeviceID: String) {
-        peerHistoryDocuments = UsageHistoryDocument.newestByDevice(documents)
+        let nextPeers = UsageHistoryDocument.newestByDevice(documents)
             .filter { $0.deviceID != ownDeviceID }
+        guard nextPeers != peerHistoryDocuments else { return }
+        peerHistoryDocuments = nextPeers
         rebuildRenderedSnapshots()
     }
 
@@ -692,13 +698,18 @@ final class WidgetDataStore {
             try? await Task.sleep(for: .milliseconds(150))
             guard let self, !Task.isCancelled else { return }
             self.coalescedRebuildTask = nil
-            self.flushPendingSnapshotWork()
+            // Mid-batch publish updates the UI only; disk persistence runs once off-main at batch
+            // end (or synchronously in `flushPendingSnapshotWork` on app termination).
+            if self.pendingSnapshotRebuild {
+                self.pendingSnapshotRebuild = false
+                self.rebuildRenderedSnapshots()
+            }
         }
     }
 
-    /// Publish pending refresh results now: one rendered rebuild plus one cache persist. Runs from
-    /// the mid-batch debounce, the batch end, and app termination — a quit mid-batch must not drop
-    /// completed providers' snapshots on the floor.
+    /// Synchronously publish pending UI state and flush deferred snapshot writes to disk. Called on
+    /// app termination so a quit mid-batch does not drop completed providers' snapshots. (Mid-batch
+    /// debounces update the UI only, and batch completion encodes off-main via `persistPendingOffMain`.)
     func flushPendingSnapshotWork() {
         if pendingSnapshotRebuild {
             pendingSnapshotRebuild = false

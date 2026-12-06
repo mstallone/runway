@@ -14,7 +14,7 @@ struct OpenCodeUsageScanner: Sendable {
     private let readFailureReporter: UsageLogReadFailureReporter
 
     init(
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteAccessing = SQLite3Accessor(),
         databasePaths: @escaping @Sendable () throws -> [String] = OpenCodeUsageScanner.defaultDatabasePaths,
         readFailureWarning: UsageLogReadFailureReporter.Warning? = nil
     ) {
