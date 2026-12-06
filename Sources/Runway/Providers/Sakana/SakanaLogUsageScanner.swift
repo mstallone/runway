@@ -44,10 +44,11 @@ enum SakanaFuguPricing {
     }
 
     private static func normalized(_ model: String) -> String {
-        model
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: #"\[1m\]$"#, with: "", options: .regularExpression)
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.hasSuffix("[1m]") {
+            return String(trimmed.dropLast(4))
+        }
+        return trimmed
     }
 }
 

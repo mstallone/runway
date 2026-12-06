@@ -54,7 +54,7 @@ struct OpenCodeAuthStore: Sendable {
         files: TextFileAccessing = LocalTextFileAccessor(),
         environment: EnvironmentReading = ProcessEnvironmentReader(),
         homeDirectory: @escaping @Sendable () -> URL = { FileManager.default.homeDirectoryForCurrentUser },
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor()
+        sqlite: SQLiteAccessing = SQLite3Accessor()
     ) {
         self.files = files
         self.environment = environment

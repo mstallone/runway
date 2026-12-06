@@ -74,6 +74,13 @@ enum JSONLScanning {
 ///
 /// An actor so the parse cache persists across the ~5-minute provider refreshes while staying off the
 /// main actor. Provider scanner instances share one actor per parser; `Item` is that parser's row.
+/// Result of a conditional incremental scan: `.unchanged` avoids copying cached items out of the
+/// actor when the caller's memo already matches the current revision and file digest.
+enum JSONLScanConditionalOutput<Item: Codable & Sendable>: Sendable {
+    case unchanged(revision: Int)
+    case updated(JSONLScanOutput<Item>)
+}
+
 actor IncrementalJSONLScanner<Item: Codable & Sendable> {
     private typealias CachedFile = JSONLScanCachedFile<Item>
 
@@ -166,12 +173,60 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         await items(from: files, since: since, cacheIdentity: cacheIdentity, strategy: .tail(tailParser))
     }
 
+    /// Tail-parsing scan that skips copying cached items when nothing changed relative to the
+    /// caller's `(matchingRevision, matchingDigest)`.
+    func outputIfChanged(
+        from files: [JSONLScanning.DiscoveredFile],
+        since: Date,
+        cacheIdentity: String = "default",
+        filesDigest: Int64,
+        matchingRevision: Int?,
+        matchingDigest: Int64?,
+        tailParser: JSONLTailParser<Item>
+    ) async -> JSONLScanConditionalOutput<Item>? {
+        await itemsConditional(
+            from: files,
+            since: since,
+            cacheIdentity: cacheIdentity,
+            filesDigest: filesDigest,
+            matchingRevision: matchingRevision,
+            matchingDigest: matchingDigest,
+            strategy: .tail(tailParser)
+        )
+    }
+
     private func items(
         from files: [JSONLScanning.DiscoveredFile],
         since: Date,
         cacheIdentity: String,
         strategy: JSONLParseStrategy<Item>
     ) async -> JSONLScanOutput<Item>? {
+        guard let result = await itemsConditional(
+            from: files,
+            since: since,
+            cacheIdentity: cacheIdentity,
+            filesDigest: 0,
+            matchingRevision: nil,
+            matchingDigest: nil,
+            strategy: strategy
+        ) else { return nil }
+        switch result {
+        case .updated(let output):
+            return output
+        case .unchanged:
+            return nil
+        }
+    }
+
+    private func itemsConditional(
+        from files: [JSONLScanning.DiscoveredFile],
+        since: Date,
+        cacheIdentity: String,
+        filesDigest: Int64,
+        matchingRevision: Int?,
+        matchingDigest: Int64?,
+        strategy: JSONLParseStrategy<Item>
+    ) async -> JSONLScanConditionalOutput<Item>? {
         precondition(!cacheIdentity.isEmpty)
         guard await acquire(cacheIdentity) else { return nil }
         defer { release(cacheIdentity) }
@@ -271,14 +326,29 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             scheduleWrite(identity: cacheIdentity)
         }
 
+        let currentRevision = revisions[cacheIdentity, default: 0]
+        if let matchingRevision, let matchingDigest,
+           matchingRevision == currentRevision,
+           matchingDigest == filesDigest
+        {
+            return Task.isCancelled ? nil : .unchanged(revision: currentRevision)
+        }
+
+        var totalCount = 0
+        for file in files {
+            if let cached = nextCache[file.path] {
+                totalCount += cached.items.count
+            }
+        }
         var items: [Item] = []
+        items.reserveCapacity(totalCount)
         for file in files {
             guard let cached = nextCache[file.path] else { continue }
             items.append(contentsOf: cached.items)
         }
         return Task.isCancelled
             ? nil
-            : JSONLScanOutput(items: items, revision: revisions[cacheIdentity, default: 0])
+            : .updated(JSONLScanOutput(items: items, revision: currentRevision))
     }
 
     /// Wait for the real debounced tasks rather than bypassing them. Tests configure a tiny debounce,

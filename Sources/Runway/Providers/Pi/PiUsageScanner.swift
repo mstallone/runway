@@ -2,8 +2,8 @@ import Foundation
 
 /// Scans pi session logs into per-day token/cost series for folding into underlying provider cards.
 /// Uses pi's carried `usage.cost.total` when positive, otherwise prices tokens through the caller's
-/// estimator or shared `ModelPricing`. Shared across consuming providers with incremental per-file
-/// caching by path, size, and mtime.
+/// estimator or shared `ModelPricing`. Shared across consuming providers with incremental tail
+/// caching by path, size, and mtime, plus deduplicated-entry and per-card aggregate memoization.
 actor PiUsageScanner {
     /// How a card prices a pi request that carries no cost of its own. Providers with their own
     /// request rules (Codex's long-context and priority tiers) supply their estimator; the rest use
@@ -15,10 +15,20 @@ actor PiUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Entry>
+    private var dedupCache: (cacheIdentity: String, revision: Int, filesDigest: Int64, entries: [Entry])?
+    private var aggregateMemoByCard: [String: (
+        cacheIdentity: String,
+        revision: Int,
+        filesDigest: Int64,
+        since: Date,
+        calendarKey: String,
+        pricing: ModelPricing,
+        scan: LogUsageScan
+    )] = [:]
 
     private static let sharedScanner = IncrementalJSONLScanner<Entry>(
         logTag: LogTag.plugin("pi"),
-        persistence: JSONLScanCachePersistence(namespace: "pi", schemaVersion: 1)
+        persistence: JSONLScanCachePersistence(namespace: "pi", schemaVersion: 2)
     )
 
     static func flushPersistentCacheWrites() async {
@@ -50,6 +60,11 @@ actor PiUsageScanner {
         var reportedTotalTokens: Int
     }
 
+    /// Stateless chunk-resumable parser so active append-only pi sessions parse only appended bytes.
+    static let tailParser = JSONLTailParser<Entry>(parseChunk: { chunk, _ in
+        (items: parseFile(chunk), state: nil)
+    })
+
     /// Scan the last `daysBack` days of pi logs for one card. Returns nil when pi's sessions directory
     /// has no log files at all, so a provider with no pi usage folds in nothing.
     func scan(
@@ -62,21 +77,65 @@ actor PiUsageScanner {
         let files = JSONLScanning.jsonlFiles(under: directory)
         guard !files.isEmpty else {
             _ = await scanner.items(
-                from: [], since: since, cacheIdentity: cacheIdentity, parse: Self.parseFile
+                from: [], since: since, cacheIdentity: cacheIdentity, tailParser: Self.tailParser
             )
+            dedupCache = nil
+            aggregateMemoByCard.removeAll()
             return nil
         }
 
-        guard let entries = await scanner.items(
+        let filesDigest = JSONLScanning.digest(of: files)
+        let matchingCache = dedupCache.flatMap {
+            $0.cacheIdentity == cacheIdentity ? $0 : nil
+        }
+        guard let result = await scanner.outputIfChanged(
             from: files,
             since: since,
             cacheIdentity: cacheIdentity,
-            parse: Self.parseFile
+            filesDigest: filesDigest,
+            matchingRevision: matchingCache?.revision,
+            matchingDigest: matchingCache?.filesDigest,
+            tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(
-            entries: Self.dedup(entries), cardID: cardID, since: since, pricing: pricing,
+
+        let revision: Int
+        let deduped: [Entry]
+        switch result {
+        case .unchanged(let rev):
+            revision = rev
+            deduped = matchingCache?.entries ?? []
+        case .updated(let output):
+            revision = output.revision
+            deduped = Self.dedup(output.items)
+            dedupCache = (cacheIdentity, revision, filesDigest, deduped)
+            aggregateMemoByCard.removeAll()
+        }
+
+        let calendarKey = DailyUsageAccumulator.calendarMemoKey
+        // Memoize aggregate scans using the default shared `ModelPricing`; callers supplying a
+        // custom `estimateCost` closure still skip file re-parsing and dedup via `dedupCache`.
+        if estimateCost == nil,
+           let memo = aggregateMemoByCard[cardID],
+           memo.cacheIdentity == cacheIdentity,
+           memo.revision == revision,
+           memo.filesDigest == filesDigest,
+           memo.since == since,
+           memo.calendarKey == calendarKey,
+           memo.pricing === pricing
+        {
+            return memo.scan
+        }
+
+        let scan = Self.aggregate(
+            entries: deduped, cardID: cardID, since: since, pricing: pricing,
             estimateCost: estimateCost
         )
+        if estimateCost == nil {
+            aggregateMemoByCard[cardID] = (
+                cacheIdentity, revision, filesDigest, since, calendarKey, pricing, scan
+            )
+        }
+        return scan
     }
 
     // MARK: - Parsing
@@ -87,7 +146,7 @@ actor PiUsageScanner {
         let marker = Data(#""usage":{"#.utf8)
         var entries: [Entry] = []
         for line in data.split(separator: UInt8(ascii: "\n")) {
-            guard line.range(of: marker) != nil, let entry = parseLine(Data(line)) else { continue }
+            guard line.range(of: marker) != nil, let entry = parseLine(line) else { continue }
             entries.append(entry)
         }
         return entries
@@ -155,7 +214,7 @@ actor PiUsageScanner {
         entries: [Entry], cardID: String, since: Date, pricing: ModelPricing,
         estimateCost: CostEstimator? = nil
     ) -> LogUsageScan {
-        let estimate = estimateCost ?? { pricing.estimatedCostDollars(model: $0, tokens: $1) }
+        var ratesByModel: [String: ModelRates?] = [:]
         var accumulator = DailyUsageAccumulator()
         var dayKeys = DailyUsageAccumulator.DayKeyCache()
         for entry in entries where entry.cardID == cardID && entry.timestamp >= since {
@@ -166,12 +225,30 @@ actor PiUsageScanner {
             let cost: Double
             if let carried = entry.carriedCost, carried > 0 {
                 cost = carried
-            } else if let model = trimmedModel, let estimated = estimate(model, entry.tokens) {
-                cost = estimated
-            } else {
-                if let model = trimmedModel, entry.reportedTotalTokens > 0 {
-                    accumulator.addUnknownModel(day: day, model: model)
+            } else if let model = trimmedModel {
+                let estimated: Double?
+                if let estimateCost {
+                    estimated = estimateCost(model, entry.tokens)
+                } else {
+                    let rates: ModelRates?
+                    if let cached = ratesByModel[model] {
+                        rates = cached
+                    } else {
+                        let resolved = pricing.resolve(model: model)
+                        ratesByModel[model] = resolved
+                        rates = resolved
+                    }
+                    estimated = rates?.costDollars(for: entry.tokens)
                 }
+                if let estimated {
+                    cost = estimated
+                } else {
+                    if entry.reportedTotalTokens > 0 {
+                        accumulator.addUnknownModel(day: day, model: model)
+                    }
+                    continue
+                }
+            } else {
                 continue
             }
             accumulator.add(day: day, tokens: entry.reportedTotalTokens, cost: cost, model: modelName)

@@ -95,18 +95,31 @@ actor ModelPricingStore {
 
     // MARK: - Initial load (bundled + disk cache)
 
+    private var cachedSupplement = PricingSupplement()
+    private var cachedLiteLLM = PricingCatalog()
+    private var cachedModelsDev = PricingCatalog()
+
     private func loadIfNeeded() {
         guard !loaded else { return }
         loaded = true
         sourceStates = readSourceStates()
-        rebuildPricing()
+        rebuildPricing(reloading: Set(SourceID.allCases))
     }
 
-    private func rebuildPricing() {
+    private func rebuildPricing(reloading sources: Set<SourceID>) {
+        if sources.contains(.supplement) {
+            cachedSupplement = loadSupplement()
+        }
+        if sources.contains(.litellm) {
+            cachedLiteLLM = loadCatalog(.litellm)
+        }
+        if sources.contains(.modelsDev) {
+            cachedModelsDev = loadCatalog(.modelsDev)
+        }
         pricing = ModelPricing(
-            supplement: loadSupplement(),
-            primary: loadCatalog(.litellm),
-            secondary: loadCatalog(.modelsDev)
+            supplement: cachedSupplement,
+            primary: cachedLiteLLM,
+            secondary: cachedModelsDev
         )
     }
 
@@ -228,14 +241,22 @@ actor ModelPricingStore {
 
     private func refreshDueSources() async {
         defer { refreshTask = nil }
-        var changed = false
-        for source in SourceID.allCases where isDue(source) {
-            if await fetch(source) {
-                changed = true
+        let dueSources = SourceID.allCases.filter(isDue)
+        guard !dueSources.isEmpty else { return }
+        let changedSources = await withTaskGroup(of: (SourceID, Bool).self) { group in
+            for source in dueSources {
+                group.addTask {
+                    (source, await self.fetch(source))
+                }
             }
+            var changed: Set<SourceID> = []
+            for await (source, didChange) in group where didChange {
+                changed.insert(source)
+            }
+            return changed
         }
-        if changed {
-            rebuildPricing()
+        if !changedSources.isEmpty {
+            rebuildPricing(reloading: changedSources)
             AppLog.info("pricing", "pricing refreshed (\(pricing.primary.entries.count) LiteLLM, \(pricing.secondary.entries.count) models.dev, \(pricing.supplement.pricing.count) supplement models)")
         }
         writeSourceStates()

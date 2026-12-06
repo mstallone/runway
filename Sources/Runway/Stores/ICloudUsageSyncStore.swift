@@ -1,4 +1,5 @@
 import Foundation
+import SystemConfiguration
 import Observation
 
 struct UsageHistoryLoadResult: Sendable {
@@ -130,7 +131,10 @@ final class ICloudUsageSyncStore {
         self.legacyIdentityRecoveryAvailable = identity.canRecoverLegacyIdentity
         self.deviceIDStore = deviceIDStore
         self.pendingOptOutDeletion = defaults.bool(forKey: Self.pendingOptOutKey)
-        self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        // `SCDynamicStoreCopyComputerName` reads the local SystemConfiguration store directly;
+        // `Host.current().localizedName` can trigger blocking DNS/mDNS lookups on the main thread.
+        self.deviceName = (SCDynamicStoreCopyComputerName(nil, nil) as String?)
+            ?? ProcessInfo.processInfo.hostName
         // On by default: a fresh install starts syncing; only a user's explicit choice is stored.
         self.enabled = (defaults.object(forKey: Self.enabledKey) as? Bool) ?? true
         dataStore.onLocalStateChanged = { [weak self] in self?.scheduleWrite() }

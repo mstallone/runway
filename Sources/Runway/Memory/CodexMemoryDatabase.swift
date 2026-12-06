@@ -16,7 +16,7 @@ struct CodexMemoryRow: Equatable, Sendable {
 struct CodexMemoryDatabase: Sendable {
     var sqlite: any SQLiteAccessing
 
-    init(sqlite: any SQLiteAccessing = SQLiteCLIAccessor()) {
+    init(sqlite: any SQLiteAccessing = SQLite3Accessor()) {
         self.sqlite = sqlite
     }
 

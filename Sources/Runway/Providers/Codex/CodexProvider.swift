@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @MainActor
 final class CodexProvider: ProviderRuntime {
@@ -296,11 +297,21 @@ final class CodexProvider: ProviderRuntime {
         async let native = logUsageScanner.scan(now: now(), pricing: pricing)
         async let pi: LogUsageScan? = {
             guard let piUsageCardID else { return nil }
+            let preparedCache = OSAllocatedUnfairLock<[String: CodexUsagePricing.Prepared?]>(initialState: [:])
             return await PiUsageScanner.shared.scan(
                 cardID: piUsageCardID,
                 now: now(),
                 pricing: pricing,
-                estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1) }
+                estimateCost: { model, tokens in
+                    let prepared: CodexUsagePricing.Prepared? = preparedCache.withLock { cache in
+                        if let cached = cache[model] { return cached }
+                        let resolved = CodexUsagePricing.prepare(pricing: pricing, model: model)
+                        cache[model] = resolved
+                        return resolved
+                    }
+                    guard let prepared else { return nil }
+                    return CodexUsagePricing.cost(prepared: prepared, tokens: tokens)
+                }
             )
         }()
         async let openCode: LogUsageScan? = {
