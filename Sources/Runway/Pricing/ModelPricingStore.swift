@@ -218,7 +218,13 @@ actor ModelPricingStore {
         } else {
             AppLog.error("pricing", "bundled \(resourceName).json missing")
         }
-        if let cached = readCache(source) {
+        let bundledDate = catalog.retrievedAt.flatMap(RunwayISO8601.date(from:))
+        let cacheIsOlderThanBundled: Bool = {
+            guard let bundledDate else { return false }
+            guard let fetchedAt = sourceStates[source]?.fetchedAt else { return true }
+            return bundledDate > fetchedAt
+        }()
+        if !cacheIsOlderThanBundled, let cached = readCache(source) {
             do {
                 catalog = catalog.merging(try PricingCatalogCodecs.catalogFromCompact(cached))
             } catch {

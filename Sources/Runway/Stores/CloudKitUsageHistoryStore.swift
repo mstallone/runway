@@ -53,7 +53,11 @@ actor CloudKitUsageHistoryStore: UsageCloudStoring {
                 moreComing: Bool
             )
             do {
-                changes = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
+                changes = try await database.recordZoneChanges(
+                    inZoneWith: zoneID,
+                    since: token,
+                    desiredKeys: [Self.historyKey]
+                )
             } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
                 // No device has written yet (or the user erased Runway's iCloud data): nothing to
                 // merge, and the next write must recreate the zone rather than assume it exists.

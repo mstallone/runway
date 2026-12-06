@@ -309,38 +309,31 @@ struct ClaudeAuthStore: Sendable {
         )
     }
 
-    /// Whether this scoped card has a credential refresh can actually start with. Standard detection
-    /// uses the same loaders and usability filters as refresh, with all Keychain interaction forbidden.
+    /// Whether this scoped card has a credential refresh can actually start with. Both standard and
+    /// config-dir scopes run through the same loaders and usability filters as refresh, with all
+    /// Keychain interaction forbidden.
     func hasCredentialFootprint() -> Bool {
-        switch scope {
-        case .standard:
-            let load = loadCredentialSet(includeProfileTier: false)
-            switch load.keychainAccessStatus {
-            case .connectRequired, .permissionDenied:
-                // A protected Claude Code item exists (loaded or not, approved or not). It is a real
-                // footprint even though only an explicit manual refresh may read it.
-                return true
-            case .unavailable:
-                // Item existence is unknown, so do not enable from a lower-priority source that refresh
-                // would refuse to use.
-                return false
-            case .resolved:
-                break
-            }
-            if load.candidates.contains(where: \.hasUsableAccessToken) {
-                return true
-            }
-            switch load.desktopStatus {
-            case .available, .connectRequired, .permissionRequired, .stale:
-                return true
-            case .notChecked, .notFound, .invalid:
-                return false
-            }
-        case .configDir:
-            if files.exists(credentialsPath()) { return true }
-            return keychainServiceCandidates().contains {
-                keychain.genericPasswordExists(service: $0) == true
-            }
+        let load = loadCredentialSet(includeProfileTier: false)
+        switch load.keychainAccessStatus {
+        case .connectRequired, .permissionDenied:
+            // A protected Claude Code item exists (loaded or not, approved or not). It is a real
+            // footprint even though only an explicit manual refresh may read it.
+            return true
+        case .unavailable:
+            // Item existence is unknown, so do not enable from a lower-priority source that refresh
+            // would refuse to use.
+            return false
+        case .resolved:
+            break
+        }
+        if load.candidates.contains(where: \.hasUsableAccessToken) {
+            return true
+        }
+        switch load.desktopStatus {
+        case .available, .connectRequired, .permissionRequired, .stale:
+            return true
+        case .notChecked, .notFound, .invalid:
+            return false
         }
     }
 

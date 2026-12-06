@@ -61,11 +61,38 @@ struct PricingSupplement: Sendable {
         return best?.multiplier
     }
 
-    /// `base` occurs in `part` with nothing after it, or followed by a `-` separator.
+    /// `base` occurs at a `-` / start boundary in `part`, followed only by nothing, a dated
+    /// snapshot (`-YYYYMMDD` or `-YYYY-MM-DD`), or a revision alias (`-v1`, `-latest`, `-preview`).
+    /// Never matches sibling variants like `gpt-5-mini` or newer minor versions like `gpt-5.7`.
     private static func matchesModelSuffix(part: String, base: String) -> Bool {
         guard let range = part.range(of: base, options: .backwards) else { return false }
+        if range.lowerBound > part.startIndex, part[part.index(before: range.lowerBound)] != "-" {
+            return false
+        }
         let suffix = part[range.upperBound...]
-        return suffix.isEmpty || suffix.hasPrefix("-")
+        if suffix.isEmpty { return true }
+        guard suffix.first == "-" else { return false }
+        let tail = suffix.dropFirst()
+        if tail == "latest" || tail == "preview" {
+            return true
+        }
+        if tail.first == "v", tail.count >= 2, tail.dropFirst().allSatisfy(\.isASCIIWholeDigit) {
+            return true
+        }
+        if tail.count == 8, tail.allSatisfy(\.isASCIIWholeDigit) {
+            return true
+        }
+        let segments = tail.split(separator: "-", omittingEmptySubsequences: false)
+        return segments.count == 3
+            && segments[0].count == 4 && segments[0].allSatisfy(\.isASCIIWholeDigit)
+            && segments[1].count == 2 && segments[1].allSatisfy(\.isASCIIWholeDigit)
+            && segments[2].count == 2 && segments[2].allSatisfy(\.isASCIIWholeDigit)
+    }
+}
+
+private extension Character {
+    var isASCIIWholeDigit: Bool {
+        asciiValue.map { (48...57).contains($0) } ?? false
     }
 }
 

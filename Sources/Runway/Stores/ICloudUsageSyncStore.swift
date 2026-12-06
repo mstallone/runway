@@ -176,20 +176,23 @@ final class ICloudUsageSyncStore {
     private func startPendingOptOutRetries() {
         optOutRetryTask?.cancel()
         optOutRetryTask = Task { [weak self] in
-            guard let self else { return }
-            await retryPendingOptOutDeletion()
+            await self?.retryPendingOptOutDeletion()
             // Backs off, then keeps trying at the final interval for as long as the opt-out is
             // still pending. Exhausting the list would strand the record for the rest of a session
             // in this always-running app if identity storage or iCloud only came back later. The loop
             // ends when the flag clears, which is how a completed deletion stops it — a retry must
             // never cancel the task it is itself running inside.
             var index = 0
-            while !enabled, pendingOptOutDeletion, !optOutRetryDelays.isEmpty {
-                let delay = optOutRetryDelays[min(index, optOutRetryDelays.count - 1)]
+            while let delay: Duration = {
+                guard let self, !self.enabled, self.pendingOptOutDeletion, !self.optOutRetryDelays.isEmpty else {
+                    return nil
+                }
+                return self.optOutRetryDelays[min(index, self.optOutRetryDelays.count - 1)]
+            }() {
                 index += 1
                 try? await Task.sleep(for: delay)
-                guard !Task.isCancelled, !enabled, pendingOptOutDeletion else { return }
-                await retryPendingOptOutDeletion()
+                guard !Task.isCancelled, let self, !self.enabled, self.pendingOptOutDeletion else { return }
+                await self.retryPendingOptOutDeletion()
             }
         }
     }

@@ -129,8 +129,9 @@ struct SakanaSafeStorageKeyReader: SakanaSafeStorageKeyReading {
                 let metadataStatus = copyMatching(metadataQuery as CFDictionary, nil)
                 switch metadataStatus {
                 case errSecSuccess:
-                    // Key exists and was left unread; report a neutral deferral rather than a denial.
-                    coordinator.recordFailureCategory(ticket, category: .manualReadDeferred)
+                    // Key exists and was left unread due to quiet-window contention; do not trip
+                    // the circuit breaker so the next cycle retries.
+                    coordinator.recordContention(ticket)
                     throw SakanaBrowserCredentialError.manualReadDeferred
                 case errSecItemNotFound:
                     return metadataStatus

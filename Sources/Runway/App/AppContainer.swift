@@ -193,7 +193,7 @@ final class AppContainer {
         self.codexResetClaims = CodexResetClaimRouter(servicesByProviderID: codexResetServices)
 
         self.transparency = PopoverTransparencyStore()
-        self.privacy = MenuBarPrivacyStore()
+        self.privacy = MenuBarPrivacyStore(userPresence: userPresence)
         self.localAPI = LocalUsageServer(state: { [layout, enablement, dataStore, accounts] in
             LocalUsageAPI.State(
                 enabledOrderedIDs: layout.orderedProviderIDs().filter { enablement.isEnabled($0) },

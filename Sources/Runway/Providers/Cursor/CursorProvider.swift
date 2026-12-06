@@ -221,7 +221,8 @@ final class CursorProvider: ProviderRuntime {
                     unavailableMessage: "Cursor request-based usage data unavailable. Try again later."
                 )
                 await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
-                return snapshot(mapped)
+                let history = await appendSpendLines(to: &mapped.lines, accessToken: accessToken)
+                return snapshot(mapped, usageHistory: history)
             } catch {
                 AppLog.warn(LogTag.plugin("cursor"), "optional request-based usage fallback failed")
             }
@@ -351,7 +352,7 @@ final class CursorProvider: ProviderRuntime {
         let calendar = Calendar.current
         let end = now()
         let startOfToday = calendar.startOfDay(for: end)
-        let start = calendar.date(byAdding: .day, value: -29, to: startOfToday) ?? startOfToday
+        let start = calendar.date(byAdding: .day, value: -30, to: startOfToday) ?? startOfToday
 
         let response: HTTPResponse?
         do {

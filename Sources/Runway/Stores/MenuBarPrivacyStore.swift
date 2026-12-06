@@ -38,16 +38,19 @@ final class MenuBarPrivacyStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let probe: @MainActor () -> Bool
     @ObservationIgnored private let installChangeNotifications: @MainActor (@escaping @Sendable () -> Void) -> Void
+    @ObservationIgnored private let userPresence: UserPresenceMonitor?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
 
     /// The probe and notification installer default to the real window-server signal
     /// (`ScreenCaptureProbe`) and are injectable so tests can pin the capture state deterministically.
     init(
         defaults: UserDefaults = .standard,
+        userPresence: UserPresenceMonitor? = nil,
         probe: @escaping @MainActor () -> Bool = ScreenCaptureProbe.isScreenCaptured,
         installChangeNotifications: @escaping @MainActor (@escaping @Sendable () -> Void) -> Void = ScreenCaptureProbe.installChangeNotifications
     ) {
         self.defaults = defaults
+        self.userPresence = userPresence
         self.probe = probe
         self.installChangeNotifications = installChangeNotifications
         self.hideUsageWhileScreenSharing = defaults.bool(forKey: Self.key)
@@ -81,6 +84,11 @@ final class MenuBarPrivacyStore {
         refreshCaptureState()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
+                if let presence = self?.userPresence {
+                    await presence.waitUntilActive()
+                    guard !Task.isCancelled else { return }
+                    self?.refreshCaptureState()
+                }
                 try? await Task.sleep(for: Self.pollInterval, tolerance: .seconds(1))
                 guard !Task.isCancelled else { return }
                 self?.refreshCaptureState()

@@ -255,4 +255,37 @@ final class MuseProviderTests: XCTestCase {
         XCTAssertNotNil(snapshot.line(label: "Today"))
         XCTAssertTrue(http.requests.isEmpty)
     }
+
+    func testCancellationDoesNotLockOutSubscriptionForMinimumInterval() async {
+        final class Counter: @unchecked Sendable { var calls = 0 }
+        let counter = Counter()
+        let http = museHTTP { _ in
+            counter.calls += 1
+            if counter.calls == 1 {
+                throw CancellationError()
+            }
+            return museResponse()
+        }
+        let provider = makeMuseProvider(http: http)
+        _ = await provider.refresh()
+        let recovered = await provider.refresh()
+        XCTAssertEqual(museUsed(recovered), 12)
+        XCTAssertGreaterThanOrEqual(counter.calls, 2)
+    }
+
+    func testTransientRejectionRecoversAfterMinimumIntervalWhenNoLastGood() async {
+        let clock = MuseTestClock()
+        final class Counter: @unchecked Sendable { var calls = 0 }
+        let counter = Counter()
+        let http = museHTTP { _ in
+            counter.calls += 1
+            return counter.calls == 1 ? museResponse("", status: 403) : museResponse()
+        }
+        let provider = makeMuseProvider(http: http, now: { clock.now })
+        let failed = await provider.refresh()
+        XCTAssertNil(museUsed(failed))
+        clock.now = clock.now.addingTimeInterval(MuseProvider.minimumRefreshInterval + 1)
+        let recovered = await provider.refresh()
+        XCTAssertEqual(museUsed(recovered), 12)
+    }
 }

@@ -167,4 +167,29 @@ final class PiUsageScannerTests: XCTestCase {
     func testMergedReturnsNilWhenAllNil() {
         XCTAssertNil(DailyUsageAccumulator.merged([nil, nil]))
     }
+
+    func testParseFileAcceptsWhitespaceBeforeUsageObjectAndFallsBackToTokenSum() throws {
+        let spaced = """
+        {"type":"message","id":"m1","timestamp":"2026-07-13T10:00:00Z","message":{"role":"assistant","provider":"anthropic","model":"claude-sonnet-4","usage": {"input":100,"output":50,"cacheRead":25,"cacheWrite":0}}}
+        """
+        let entries = PiUsageScanner.parseFile(Data(spaced.utf8))
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].reportedTotalTokens, 175)
+    }
+
+    func testScanReturnsNilWhenNoEntriesMatchRequestedCard() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("pi-empty-card-\(UUID().uuidString)")
+        let sessions = tmp.appendingPathComponent(".pi/agent/sessions/proj", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try line(provider: "openai-codex").write(to: sessions.appendingPathComponent("s.jsonl"))
+
+        let scanner = PiUsageScanner(
+            homeDirectory: { tmp },
+            incrementalScanner: IncrementalJSONLScanner<PiUsageScanner.Entry>(logTag: "test.pi")
+        )
+        let now = RunwayISO8601.date(from: "2026-07-13T12:00:00Z") ?? Date()
+        let result = await scanner.scan(cardID: "claude@work", now: now, pricing: .empty)
+        XCTAssertNil(result)
+    }
 }

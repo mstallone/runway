@@ -273,7 +273,7 @@ struct CopilotEnterpriseDiscovery: Sendable {
             return nil
         }
 
-        if response.isGitHubRateLimited {
+        if response.isGitHubRateLimited || response.hasGitHubRateLimitHeaders {
             AppLog.warn(LogTag.plugin("copilot"), "enterprise discovery was rate limited")
             return .temporarilyUnavailable
         }
