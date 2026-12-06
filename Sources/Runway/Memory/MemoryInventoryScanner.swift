@@ -582,14 +582,16 @@ struct MemoryInventoryScanner: Sendable {
     // MARK: - Filesystem defaults
 
     private static func filesystemSubdirectories(of url: URL, diagnostics: ListingDiagnostics) -> [URL] {
-        directoryContents(of: url, keys: [.isDirectoryKey], diagnostics: diagnostics).filter {
-            (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        directoryContents(of: url, keys: [], diagnostics: diagnostics).filter { candidate in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir) && isDir.boolValue
         }
     }
 
     private static func filesystemFiles(of url: URL, diagnostics: ListingDiagnostics) -> [URL] {
-        directoryContents(of: url, keys: [.isRegularFileKey], diagnostics: diagnostics).filter {
-            (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        directoryContents(of: url, keys: [], diagnostics: diagnostics).filter { candidate in
+            let resolved = candidate.resolvingSymlinksInPath()
+            return (try? resolved.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
         }
     }
 

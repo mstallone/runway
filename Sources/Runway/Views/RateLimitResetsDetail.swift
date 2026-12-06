@@ -21,17 +21,19 @@ struct RateLimitResetsDetail: View {
 
     private let density = DensitySetting.compact
 
-    /// Which credits this popover has already claimed (keyed by expiry instant, which is unique per
-    /// credit), so a claimed node drops out of the timeline immediately without waiting for a refresh.
-    @State private var claimedExpiries: Set<Date> = []
-    /// The node currently in its inline confirm step, or being claimed, keyed by expiry instant.
-    @State private var confirmingExpiry: Date?
-    @State private var claimingExpiry: Date?
+    /// Max remaining occurrences per claimed expiry date, set at claim time to `currentCount - 1`,
+    /// so claiming one credit never hides twin credits that share the same expiry timestamp.
+    @State private var claimedDateCaps: [Date: Int] = [:]
+    /// Total credits claimed in this popover session (for the count-only fallback subtraction).
+    @State private var claimedCount = 0
+    /// The node currently in its inline confirm step, or being claimed, keyed by unique `Entry.Key`.
+    @State private var confirmingKey: Entry.Key?
+    @State private var claimingKey: Entry.Key?
     /// The node the cursor is currently over (drives the "Use" reveal).
-    @State private var hoveredExpiry: Date?
+    @State private var hoveredKey: Entry.Key?
     /// Per-credit idempotency keys, minted the first time a credit enters confirm and reused for every
-    /// retry of that credit — the CLI's double-spend protection, copied exactly.
-    @State private var redeemRequestIDs: [Date: String] = [:]
+    /// retry of that credit — cleared once a credit resolves so twin expiries get fresh keys.
+    @State private var redeemRequestIDs: [Entry.Key: String] = [:]
     /// The result banner shown above the timeline after a claim resolves.
     @State private var banner: Banner?
     /// Set after a successful reset or `nothing_to_reset` server verdict in this popover session;
@@ -42,14 +44,34 @@ struct RateLimitResetsDetail: View {
 
     /// A claim in flight or awaiting confirmation — freezes the other nodes so only one claim happens at
     /// a time and the focus stays on the active node.
-    private var claimInProgress: Bool { confirmingExpiry != nil || claimingExpiry != nil }
+    private var claimInProgress: Bool { confirmingKey != nil || claimingKey != nil }
 
-    /// The credits still shown: the supplied expiries minus any claimed this session.
+    /// The credits still shown: the supplied expiries capped per claimed date so twin expiries survive.
     private var visibleExpiries: [Date] {
-        expiries.filter { !claimedExpiries.contains($0) }
+        Self.filteredExpiries(expiries, caps: claimedDateCaps)
+    }
+
+    static func filteredExpiries(_ expiries: [Date], caps: [Date: Int]) -> [Date] {
+        guard !caps.isEmpty else { return expiries }
+        var keptByDate: [Date: Int] = [:]
+        return expiries.filter { date in
+            guard let cap = caps[date] else { return true }
+            let kept = keptByDate[date, default: 0]
+            guard kept < cap else { return false }
+            keptByDate[date] = kept + 1
+            return true
+        }
     }
 
     var body: some View {
+        let visible = visibleExpiries
+        let resolvedContent = Self.content(count: max(0, count - claimedCount), expiries: visible)
+        let visibleKeys: Set<Entry.Key> = {
+            if case .timeline(let entries) = resolvedContent {
+                return Set(entries.map(\.key))
+            }
+            return []
+        }()
         VStack(alignment: .leading, spacing: 8) {
             if let banner {
                 bannerView(banner)
@@ -61,13 +83,13 @@ struct RateLimitResetsDetail: View {
             // hands off to the banner instead of blinking out. While that detached row shows, only a
             // surviving timeline renders under it — the empty/unknown states are suppressed, because
             // "You have no rate limit resets" under a still-running spinner reads as a contradiction.
-            if let claimingExpiry, !visibleExpiries.contains(claimingExpiry) {
+            if let claimingKey, !visibleKeys.contains(claimingKey) {
                 claimingRow().transition(.opacity)
-                if case .timeline(let entries) = Self.content(count: count - claimedExpiries.count, expiries: visibleExpiries) {
+                if case .timeline(let entries) = resolvedContent {
                     timeline(entries)
                 }
             } else {
-                switch Self.content(count: count - claimedExpiries.count, expiries: visibleExpiries) {
+                switch resolvedContent {
                 case .timeline(let entries): timeline(entries)
                 case .unknownExpiries(let count): unknownExpiriesState(count)
                 case .empty: emptyState
@@ -91,8 +113,12 @@ struct RateLimitResetsDetail: View {
         // (and release the pin) rather than stranding a pinned popover whose active node no longer
         // exists. An in-flight claim is left alone: its outcome handler owns the state.
         .onChange(of: expiries) { _, newValue in
-            if let confirming = confirmingExpiry, !newValue.contains(confirming) {
-                cancelConfirm()
+            if let confirming = confirmingKey {
+                let remaining = Self.filteredExpiries(newValue, caps: claimedDateCaps)
+                let matchingCount = remaining.filter { $0 == confirming.date }.count
+                if confirming.ordinal >= matchingCount {
+                    cancelConfirm()
+                }
             }
         }
     }
@@ -161,7 +187,7 @@ struct RateLimitResetsDetail: View {
     /// connector through it. A single-line node centers the dot on its one line; the confirm card aligns
     /// it with the card's first line ("Use this reset?") rather than the card's middle.
     private func dotCenterY(for entry: Entry) -> CGFloat {
-        confirmingExpiry == entry.date ? confirmCardPadding + 9 : nodeHeight / 2
+        confirmingKey == entry.key ? confirmCardPadding + 9 : nodeHeight / 2
     }
 
     /// Two-segment hairline rail (fixed top to `dotCenterY`, flexible bottom to row bottom) with the
@@ -200,12 +226,12 @@ struct RateLimitResetsDetail: View {
     /// when it's the active node, the inline confirm or in-flight treatment.
     @ViewBuilder
     private func node(_ entry: Entry) -> some View {
-        if confirmingExpiry == entry.date {
+        if confirmingKey == entry.key {
             confirmRow(entry)
                 // Grow out of / collapse back into the one-line node it replaces: anchored at the top so
                 // the first line (which the rail dot aligns to) stays put while the card unfolds below it.
                 .transition(.scaleOrInstant(scale: 0.95, anchor: .top))
-        } else if claimingExpiry == entry.date {
+        } else if claimingKey == entry.key {
             claimingRow()
                 .transition(.opacity)
         } else {
@@ -236,11 +262,15 @@ struct RateLimitResetsDetail: View {
         .frame(height: nodeHeight)
         .contentShape(Rectangle())
         .onHover { inside in
-            if inside { hoveredExpiry = entry.date }
-            else if hoveredExpiry == entry.date { hoveredExpiry = nil }
+            if inside { hoveredKey = entry.key }
+            else if hoveredKey == entry.key { hoveredKey = nil }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(entry.accessibilityLabel)
+        .accessibilityAction(named: Text("Use")) {
+            guard claim != nil, !claimInProgress, !nothingToReset else { return }
+            beginConfirm(entry.key)
+        }
     }
 
     /// The trailing control on a resting node: the "Use" button when the row is claimable and hovered,
@@ -249,10 +279,10 @@ struct RateLimitResetsDetail: View {
     @ViewBuilder
     private func trailing(_ entry: Entry) -> some View {
         // A quick crossfade between the countdown and the Use button (both transitions are opacity-only;
-        // the animation rides `hoveredExpiry`), so the reveal reads as a fade, not a pop.
+        // the animation rides `hoveredKey`), so the reveal reads as a fade, not a pop.
         Group {
-            if claim != nil, hoveredExpiry == entry.date, !claimInProgress {
-                Button("Use") { beginConfirm(entry.date) }
+            if claim != nil, hoveredKey == entry.key, !claimInProgress {
+                Button("Use") { beginConfirm(entry.key) }
                     .controlSize(.small)
                     .disabled(nothingToReset)
                     .hoverTooltip(nothingToReset ? "Nothing to reset right now" : nil)
@@ -266,7 +296,7 @@ struct RateLimitResetsDetail: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: hoveredExpiry)
+        .animation(.easeOut(duration: 0.12), value: hoveredKey)
     }
 
     /// The active node's inline confirm: a short scope-aware question and Reset / Cancel. The numbered
@@ -282,7 +312,7 @@ struct RateLimitResetsDetail: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { runClaim(entry.date) } label: {
+                Button { runClaim(entry.key) } label: {
                     Text("Reset").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -340,55 +370,65 @@ struct RateLimitResetsDetail: View {
     /// removal), so the rail, the rows, and the popover height all move together.
     private static var flowAnimation: Animation { Motion.snappy }
 
-    private func beginConfirm(_ date: Date) {
-        if redeemRequestIDs[date] == nil {
-            redeemRequestIDs[date] = UUID().uuidString
+    private func beginConfirm(_ key: Entry.Key) {
+        if redeemRequestIDs[key] == nil {
+            redeemRequestIDs[key] = UUID().uuidString
         }
         withAnimation(Self.flowAnimation) {
             banner = nil
-            hoveredExpiry = nil
-            confirmingExpiry = date
+            hoveredKey = nil
+            confirmingKey = key
         }
         onPinChange?(true)
     }
 
     private func cancelConfirm() {
         withAnimation(Self.flowAnimation) {
-            confirmingExpiry = nil
+            confirmingKey = nil
         }
         onPinChange?(false)
     }
 
-    private func runClaim(_ date: Date) {
+    private func runClaim(_ key: Entry.Key) {
         guard let claim else { return }
         // Reuse the key minted at confirm time; minting here as a fallback covers only a state loss
         // between confirm and click (popover teardown re-runs confirm first).
-        let redeemRequestID = redeemRequestIDs[date] ?? UUID().uuidString
+        let redeemRequestID = redeemRequestIDs[key] ?? UUID().uuidString
         withAnimation(Self.flowAnimation) {
-            confirmingExpiry = nil
-            claimingExpiry = date
+            confirmingKey = nil
+            claimingKey = key
         }
         Task {
-            let outcome = await claim(date, redeemRequestID)
+            let outcome = await claim(key.date, redeemRequestID)
             withAnimation(Self.flowAnimation) {
-                claimingExpiry = nil
-                apply(outcome, for: date)
+                claimingKey = nil
+                apply(outcome, for: key)
             }
             onPinChange?(false)
         }
     }
 
-    private func apply(_ outcome: ResetClaimOutcome, for date: Date) {
+    private func recordClaimedOccurrence(for key: Entry.Key) {
+        // `runClaim`'s Task captures the pre-claim `expiries` value on this struct, so even when the
+        // claim service refreshes the parent store before returning, `visibleExpiries` here still
+        // reflects the pre-claim count for `key.date` and capping to `count - 1` removes one twin.
+        let currentVisibleForDate = visibleExpiries.filter { $0 == key.date }.count
+        claimedDateCaps[key.date] = max(0, currentVisibleForDate - 1)
+        claimedCount += 1
+        redeemRequestIDs.removeValue(forKey: key)
+    }
+
+    private func apply(_ outcome: ResetClaimOutcome, for key: Entry.Key) {
         switch outcome {
         case .success:
-            claimedExpiries.insert(date)
+            recordClaimedOccurrence(for: key)
             nothingToReset = true
             banner = .init(text: "Usage limits reset.", icon: "checkmark.circle.fill", tint: .green)
         case .nothingToReset:
             nothingToReset = true
             banner = .init(text: "Your usage doesn't need a reset yet.", icon: "info.circle.fill", tint: .accentColor)
         case .noCredit:
-            claimedExpiries.insert(date)
+            recordClaimedOccurrence(for: key)
             banner = .init(text: "That reset isn't available.", icon: "exclamationmark.triangle.fill", tint: .orange)
         case .failed:
             banner = .init(text: "Couldn't reset usage. Please try again.", icon: "xmark.circle.fill", tint: .red)

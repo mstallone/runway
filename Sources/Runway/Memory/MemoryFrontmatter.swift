@@ -97,7 +97,7 @@ struct MemoryFrontmatter: Equatable, Sendable {
     private static func nextLine(in text: Substring, from cursor: inout Substring.Index) -> Substring? {
         guard cursor < text.endIndex else { return nil }
         let lineStart = cursor
-        if let newline = text[cursor...].firstIndex(of: "\n") {
+        if let newline = text[cursor...].firstIndex(where: \.isNewline) {
             cursor = text.index(after: newline)
             return text[lineStart..<newline]
         }

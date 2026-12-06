@@ -100,6 +100,7 @@ struct MemoryEditorView: View {
     /// cannot type into an empty buffer that a slow read is about to replace — and cannot save that
     /// fragment over the full file.
     @State private var isLoadingContent = false
+    @State private var isSaving = false
     @State private var loadError: String?
     /// Disk newer + dirty: the Reload / Overwrite banner is up.
     @State private var hasConflict = false
@@ -220,10 +221,9 @@ struct MemoryEditorView: View {
                     .scrollContentBackground(.hidden)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    // No typing until the initial read lands: keystrokes made into the still-empty
-                    // buffer would be replaced by the arriving disk content (or saved over the full
-                    // file as a fragment).
-                    .disabled(isLoadingContent)
+                    // No typing until the initial read succeeds: keystrokes made into an empty or
+                    // failed-read buffer would overwrite the unreadable file on disk.
+                    .disabled(isLoadingContent || loadError != nil)
                     .opacity(isLoadingContent ? 0 : 1)
             } else {
                 // Read-only rendering for database rows: the composed raw-memory-above-rollout-
@@ -288,7 +288,7 @@ struct MemoryEditorView: View {
                 }
                 .glassButtonStyle(prominent: true)
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(!isDirty)
+                .disabled(!isDirty || isSaving || loadError != nil)
             }
         }
     }
@@ -321,6 +321,7 @@ struct MemoryEditorView: View {
                     }
                 }
             }
+            .disabled(isSaving)
         }
         .controlSize(.small)
         .padding(10)
@@ -434,14 +435,20 @@ struct MemoryEditorView: View {
     /// instead of returning: a caller that chose Save must never be told it succeeded when nothing
     /// was written.
     private func performSave(bypassingConflictCheck: Bool) async throws {
-        guard let document, document.isEditable, !isLoadingContent else {
+        guard let document, document.isEditable, !isLoadingContent, loadError == nil, !isSaving else {
             AppLog.error(.memory, "save rejected: no savable document behind the editor buffer")
             throw MemoryEditorError.noSavableDocument
         }
+        let generation = loadGeneration
+        isSaving = true
+        defer { isSaving = false }
         if !bypassingConflictCheck, let loaded = loadedModificationDate {
             // Compared as optionals: a deleted file stats nil, which is just as much a conflict
             // as a rewrite — recreating it silently would bury the agent's deletion.
             let current = await store.currentModificationDate(of: document)
+            guard loadGeneration == generation, loadedDocumentID == document.id else {
+                throw MemoryEditorError.noSavableDocument
+            }
             if current != loaded {
                 hasConflict = true
                 throw MemoryEditorError.conflictDetected
@@ -451,8 +458,10 @@ struct MemoryEditorView: View {
         // typed while the write is in flight stay dirty instead of being silently marked saved.
         let submitted = text
         try await store.save(document, text: submitted)
+        guard loadGeneration == generation, loadedDocumentID == document.id else { return }
         savedText = submitted
         loadedModificationDate = await store.currentModificationDate(of: document)
+        guard loadGeneration == generation, loadedDocumentID == document.id else { return }
         hasConflict = false
         syncDirtyFlag()
     }
@@ -478,9 +487,10 @@ struct MemoryEditorView: View {
     /// The `windowDidBecomeKey` re-stat: disk newer + clean reloads silently, disk newer + dirty
     /// raises the banner. Database rows have no file to stat.
     private func recheckExternalChange() async {
-        guard let document, case .file = document.location else { return }
+        guard !isLoadingContent, !isSaving, let document, case .file = document.location else { return }
+        let generation = loadGeneration
         let current = await store.currentModificationDate(of: document)
-        guard current != loadedModificationDate else { return }
+        guard loadGeneration == generation, loadedDocumentID == document.id, current != loadedModificationDate else { return }
         if isDirty {
             hasConflict = true
         } else {

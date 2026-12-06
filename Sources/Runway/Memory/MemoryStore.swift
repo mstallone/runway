@@ -436,8 +436,9 @@ final class MemoryStore {
     }
 
     /// Create the harness's top-level instruction file (empty) for a `.missingFile` source, so the
-    /// editor can go straight from "no file yet" to editing it.
-    func createInstructionFile(for source: MemorySource) async throws {
+    /// editor can go straight from "no file yet" to editing it. Returns the created file path.
+    @discardableResult
+    func createInstructionFile(for source: MemorySource) async throws -> String {
         guard let path = Self.instructionsPath(for: source) else {
             AppLog.error(.memory, "create instructions rejected: unknown harness for source \(source.id)")
             throw MemoryStoreError.unknownInstructionsPath
@@ -455,6 +456,7 @@ final class MemoryStore {
             throw error
         }
         await reload()
+        return path
     }
 
     /// Where each harness expects its top-level instruction or memory file, keyed off the stable

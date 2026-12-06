@@ -33,6 +33,11 @@ struct CustomizeProviderDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .animation(Motion.spring, value: layout.expandedMetricIDs)
+            .onChange(of: reorderLift == nil) { _, cleared in
+                if cleared {
+                    activeMetricID = nil
+                }
+            }
         } else {
             // Unknown provider — L1 only lists known providers, so this is unreachable in practice.
             EmptyView()
@@ -209,6 +214,7 @@ private struct CardNameSection: View {
                 .cardSurface()
         }
         .onAppear { syncFromStore() }
+        .onDisappear { commit() }
         .onChange(of: resolvedName) {
             if !isFocused { syncFromStore() }
         }

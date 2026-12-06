@@ -60,8 +60,17 @@ struct ShortcutRecorderField: View {
             currentShortcut = KeyboardShortcuts.getShortcut(for: name)
         }
         .background(HostWindowReader(window: $hostWindow))
-        // Covers the window closing (or the pane switching away) mid-recording.
+        // Covers the window closing (or the pane switching away) mid-recording, as well as the
+        // window resigning key or the app losing focus so the global hotkey never stays disabled.
         .onDisappear {
+            stopRecording()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let hostWindow, (note.object as? NSWindow) === hostWindow {
+                stopRecording()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             stopRecording()
         }
     }
