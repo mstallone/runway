@@ -28,10 +28,11 @@ final class PopoverBackdropView: NSView {
 
         vibrancy.material = .popover
         vibrancy.blendingMode = .behindWindow
-        vibrancy.state = .active
+        vibrancy.state = .inactive
         vibrancy.maskImage = Self.roundedMaskImage(cornerRadius: cornerRadius)
         vibrancy.wantsLayer = true
         vibrancy.alphaValue = 0                      // starts hidden; opaque tray is the default look
+        vibrancy.isHidden = true                     // keep behind-window blur inactive while opaque
         vibrancy.translatesAutoresizingMaskIntoConstraints = false
 
         // The opaque box sits above the vibrancy view so the default look fully covers it; only one is
@@ -62,13 +63,27 @@ final class PopoverBackdropView: NSView {
         currentMode = mode
         let opaqueAlpha: CGFloat = mode == .opaque ? 1 : 0
         let vibrancyAlpha: CGFloat = mode == .opaque ? 0 : 1
+        if mode == .translucent {
+            vibrancy.state = .active
+            vibrancy.isHidden = false
+        }
         if animated {
             opaqueBox.animator().alphaValue = opaqueAlpha
             vibrancy.animator().alphaValue = vibrancyAlpha
         } else {
             opaqueBox.alphaValue = opaqueAlpha
             vibrancy.alphaValue = vibrancyAlpha
+            finishTransition()
         }
+    }
+
+    /// Disables behind-window vibrancy once a crossfade settles on `.opaque` so the window server
+    /// stops sampling the desktop behind the solid tray. Call from the animation group's completion
+    /// handler after an animated `setMode(_:animated:)`.
+    func finishTransition() {
+        guard currentMode == .opaque else { return }
+        vibrancy.isHidden = true
+        vibrancy.state = .inactive
     }
 
     /// A stretchable rounded-rectangle mask: a small rounded square whose cap insets equal the corner

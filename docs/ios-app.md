@@ -26,8 +26,9 @@ The app decodes the versioned payloads the Mac writes (`runway.history.v2`, `run
 Open `ios/RunwayMobile.xcodeproj` in Xcode and run, or:
 
 ```bash
-xcodebuild -project ios/RunwayMobile.xcodeproj -target RunwayMobile \
-  -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project ios/RunwayMobile.xcodeproj -scheme RunwayMobile \
+  -configuration Debug -destination "generic/platform=iOS Simulator" \
+  CODE_SIGNING_ALLOWED=NO build
 ```
 
 That unsigned simulator build is for compile verification only. A launch aborts at CloudKit setup because it carries no iCloud entitlements. Run the app from Xcode instead, which signs simulator and device builds.

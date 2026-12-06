@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import Runway
 
@@ -14,47 +15,33 @@ final class CredentialSystemClientIntegrityTests: XCTestCase {
         XCTAssertThrowsError(try LocalTextFileAccessor().readTextIfPresent(directory.path))
     }
 
-    func testSQLiteQueryDoesNotLaunchForMissingDatabase() throws {
-        let runner = CredentialCountingProcessRunner()
+    func testSQLiteQueryDoesNotCreateMissingDatabase() throws {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("RunwayTests.missing.\(UUID().uuidString).sqlite")
 
         XCTAssertNil(
-            try SQLiteCLIAccessor(processRunner: runner)
+            try SQLite3Accessor()
                 .queryValue(path: path.path, sql: "SELECT value FROM ItemTable LIMIT 1")
         )
-        XCTAssertEqual(runner.callCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
     }
 
     func testSQLiteQueryOpensExistingDatabaseReadOnly() throws {
         let database = FileManager.default.temporaryDirectory
             .appendingPathComponent("RunwayTests.existing.\(UUID().uuidString).sqlite")
-        try Data().write(to: database)
         defer { try? FileManager.default.removeItem(at: database) }
-        let runner = CredentialCountingProcessRunner()
 
-        XCTAssertNil(
-            try SQLiteCLIAccessor(processRunner: runner)
-                .queryValue(path: database.path, sql: "SELECT value FROM ItemTable LIMIT 1")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE ItemTable (value TEXT); INSERT INTO ItemTable VALUES ('ok');", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        XCTAssertEqual(
+            try SQLite3Accessor().queryValue(path: database.path, sql: "SELECT value FROM ItemTable LIMIT 1"),
+            "ok"
         )
-        XCTAssertEqual(runner.callCount, 1)
-        XCTAssertTrue(runner.lastArguments.contains("-readonly"))
-    }
-}
-
-private final class CredentialCountingProcessRunner: ProcessRunning, @unchecked Sendable {
-    private(set) var callCount = 0
-    private(set) var lastArguments: [String] = []
-
-    func run(
-        executable: String,
-        arguments: [String],
-        environment: [String: String],
-        timeout: TimeInterval
-    ) throws -> ProcessResult {
-        callCount += 1
-        lastArguments = arguments
-        return ProcessResult(exitCode: 0, stdout: "", stderr: "")
+        XCTAssertThrowsError(
+            try SQLite3Accessor().queryValue(path: database.path, sql: "INSERT INTO ItemTable VALUES ('nope')")
+        )
     }
 }

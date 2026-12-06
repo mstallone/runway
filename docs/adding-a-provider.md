@@ -26,7 +26,8 @@ A snapshot whose `warningAction` is `.wait` changes cache freshness: it counts a
 
 - **`.progress`**: a bounded meter with `used`, `limit`, and a `format`:
   - `.percent` for quota-style limits (session, weekly),
-  - `.dollars` for a capped dollar amount,
+  - `.dollars` for a capped USD amount,
+  - `.currency(code:)` for a capped amount in an ISO 4217 currency (for example `"EUR"` or `"JPY"`),
   - `.count(suffix:)` for a capped count (requests per cycle).
   - Add `resetsAt` when the window resets at a known time, and `periodDurationMs` for the cycle length.
 - **`.values`**: an unbounded row with one or more raw numbers. Each is a `MetricValue`: a number, its kind, and an optional unit label like `"tokens"`. Use it for any limitless numeric row. A spend day carries dollars and tokens; Codex credits carry dollars and a count. The widget picks what to show (cost, tokens, or both) through its descriptor, and formatting happens at the display edge, so the menu bar never re-parses a string.
@@ -41,7 +42,7 @@ Set the snapshot's `plan` when the provider exposes a plan name. On failure, ret
 1. **Check first.** Look at open issues and `docs/providers/` to see if the provider is already requested or in progress.
 2. **Create the module.** Add `Sources/Runway/Providers/<Name>/` with the auth store, usage client, and mapper. Implement both `refresh()` and `hasLocalCredentials()` (there is no default). The probe must stay local-only and reuse the same auth-store loaders and usability filters that `refresh()` uses. Do not write a second credential-reading path. Reuse the helpers in `Support/` (`ProviderParse` for JSON, number, and percent parsing, `RunwayISO8601` for timestamps).
 3. **Declare its widgets.** Expose the provider's metrics as `WidgetDescriptor`s using the factories in `WidgetDescriptor+Factories.swift` (`percent`, `boundedDollars`, `boundedCount`, `spendTiles`, `dollarBalance`, `combined`, `values`, `badge`, and so on).
-4. **Register it.** Add the provider to the list in `AppContainer`.
+4. **Register it.** Add the provider to the list in `ProviderCatalog.make`.
 5. **Test it.** Add tests under `Tests/RunwayTests/`, including a mapper test that feeds a sample API response and checks the resulting metric lines.
 6. **Document it.** Add a page under `docs/providers/` covering what it tracks, where its credentials come from, the endpoints it calls, and what its error states mean.
 7. **Run it.** Build and launch with `./script/build_and_run.sh` and confirm the provider shows up.

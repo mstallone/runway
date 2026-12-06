@@ -88,8 +88,9 @@ enum AppLog {
 
     /// Re-read the persisted level into the cache. Invoked from the Settings picker `.onChange` so a
     /// level change applies live with no restart.
-    static func reloadLevel() {
-        apply(LogLevelSetting.current.severity)
+    static func reloadLevel(from defaults: UserDefaults = .standard) {
+        let level = defaults.enumValue(forKey: LogLevelSetting.key, default: LogLevelSetting.fallback)
+        apply(level.severity)
     }
 
     /// Apply a level directly, bypassing `UserDefaults`. The seam tests use to exercise the gate
@@ -159,9 +160,13 @@ enum AppLog {
     }
 }
 
-/// The one-shot CLI target's seam to `AppLog.flushFileSink()` — `AppLog` itself is internal to
-/// this module, and the CLI must drain queued file-log appends on every termination path.
+/// The one-shot CLI target's seam to `AppLog` — `AppLog` itself is internal to this module, and
+/// the CLI reads the app's persisted log level and drains queued file-log appends before exiting.
 public enum RunwayLogging {
+    public static func applyLevel(from defaults: UserDefaults) {
+        AppLog.reloadLevel(from: defaults)
+    }
+
     public static func flushFileSink() {
         AppLog.flushFileSink()
     }

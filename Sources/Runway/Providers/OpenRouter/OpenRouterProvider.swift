@@ -56,8 +56,11 @@ final class OpenRouterProvider: ProviderRuntime {
         // Both endpoints are fetched independently and mapped from whatever succeeds. `/credits` carries
         // the balance and `/key` the tier + period spend; OpenRouter gates some endpoints to specific key
         // types, so one returning 403 must not blank out the data the other returned.
-        let credits = await load { try await usageClient.fetchCredits(apiKey: auth.apiKey) }
-        let key = await load { try await usageClient.fetchKey(apiKey: auth.apiKey) }
+        async let creditsResponse = fetchEndpoint { try await usageClient.fetchCredits(apiKey: auth.apiKey) }
+        async let keyResponse = fetchEndpoint { try await usageClient.fetchKey(apiKey: auth.apiKey) }
+        let (rawCredits, rawKey) = await (creditsResponse, keyResponse)
+        let credits = classify(rawCredits)
+        let key = classify(rawKey)
 
         var lines: [MetricLine] = []
         var plan: String?
@@ -129,11 +132,22 @@ final class OpenRouterProvider: ProviderRuntime {
         return .failure(.invalidResponse)
     }
 
-    /// Run one endpoint call and classify the outcome: a parsed data object on 2xx, an auth failure on
-    /// 401/403, or a typed failure for any other non-2xx, transport error, or unparsable body.
-    private func load(_ call: () async throws -> HTTPResponse) async -> EndpointResult {
+    /// Run one endpoint call and return the `Sendable` raw HTTP response or `.connectionFailed`.
+    private func fetchEndpoint(_ call: () async throws -> HTTPResponse) async -> Result<HTTPResponse, OpenRouterUsageError> {
         do {
-            let response = try await call()
+            return .success(try await call())
+        } catch {
+            return .failure(.connectionFailed)
+        }
+    }
+
+    /// Classify a raw endpoint response: a parsed data object on 2xx, an auth failure on 401/403, or
+    /// a typed failure for any other non-2xx, transport error, or unparsable body.
+    private func classify(_ result: Result<HTTPResponse, OpenRouterUsageError>) -> EndpointResult {
+        switch result {
+        case .failure(let error):
+            return .failed(error)
+        case .success(let response):
             if ProviderAuthRetry.isAuthFailure(response) { return .authFailure }
             guard (200..<300).contains(response.statusCode) else {
                 return .failed(.requestFailed(response.statusCode))
@@ -142,8 +156,6 @@ final class OpenRouterProvider: ProviderRuntime {
                 return .failed(.invalidResponse)
             }
             return .success(data)
-        } catch {
-            return .failed(.connectionFailed)
         }
     }
 }

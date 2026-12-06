@@ -1,4 +1,5 @@
 import Darwin
+import SQLite3
 import XCTest
 @testable import Runway
 
@@ -155,57 +156,55 @@ final class MemorySystemClientsTests: XCTestCase {
 
     // MARK: - queryJSONRows
 
-    func testQueryJSONRowsDoesNotLaunchForMissingDatabase() throws {
-        let runner = MemoryRecordingProcessRunner()
+    func testQueryJSONRowsDoesNotCreateMissingDatabase() throws {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("RunwayTests.missing.\(UUID().uuidString).sqlite")
 
         XCTAssertNil(
-            try SQLiteCLIAccessor(processRunner: runner)
+            try SQLite3Accessor()
                 .queryJSONRows(path: path.path, sql: "SELECT thread_id FROM stage1_outputs")
         )
-        XCTAssertEqual(runner.callCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
     }
 
     func testQueryJSONRowsOpensExistingDatabaseReadOnlyAsJSON() throws {
-        let database = try makeEmptyDatabase()
+        let database = try makeSQLiteDatabase(
+            setupSQL: "CREATE TABLE stage1_outputs (thread_id TEXT); INSERT INTO stage1_outputs VALUES ('t1');"
+        )
         defer { try? FileManager.default.removeItem(at: database) }
-        let runner = MemoryRecordingProcessRunner()
-        runner.result = ProcessResult(exitCode: 0, stdout: "[{\"thread_id\":\"t1\"}]\n", stderr: "")
 
-        let rows = try SQLiteCLIAccessor(processRunner: runner)
+        let rows = try SQLite3Accessor()
             .queryJSONRows(path: database.path, sql: "SELECT thread_id FROM stage1_outputs")
 
         XCTAssertEqual(rows, "[{\"thread_id\":\"t1\"}]")
-        XCTAssertEqual(runner.callCount, 1)
-        XCTAssertTrue(runner.lastArguments.contains("-readonly"))
-        XCTAssertTrue(runner.lastArguments.contains("-json"))
-        XCTAssertEqual(runner.lastArguments.suffix(2).first, database.path)
+        XCTAssertThrowsError(
+            try SQLite3Accessor()
+                .queryJSONRows(path: database.path, sql: "INSERT INTO stage1_outputs VALUES ('t2')")
+        )
     }
 
     func testQueryJSONRowsReturnsNilForEmptyOutput() throws {
-        let database = try makeEmptyDatabase()
+        let database = try makeSQLiteDatabase(setupSQL: "CREATE TABLE stage1_outputs (thread_id TEXT);")
         defer { try? FileManager.default.removeItem(at: database) }
-        let runner = MemoryRecordingProcessRunner()
 
         XCTAssertNil(
-            try SQLiteCLIAccessor(processRunner: runner)
+            try SQLite3Accessor()
                 .queryJSONRows(path: database.path, sql: "SELECT thread_id FROM stage1_outputs")
         )
     }
 
     func testQueryJSONRowsThrowsOnQueryFailure() throws {
-        let database = try makeEmptyDatabase()
+        let database = try makeSQLiteDatabase(setupSQL: "CREATE TABLE other (id INT);")
         defer { try? FileManager.default.removeItem(at: database) }
-        let runner = MemoryRecordingProcessRunner()
-        runner.result = ProcessResult(exitCode: 1, stdout: "", stderr: "no such table")
 
         XCTAssertThrowsError(
-            try SQLiteCLIAccessor(processRunner: runner)
+            try SQLite3Accessor()
                 .queryJSONRows(path: database.path, sql: "SELECT thread_id FROM stage1_outputs")
         ) { error in
-            XCTAssertEqual(error as? SQLiteError, .queryFailed("no such table"))
+            guard case SQLiteError.queryFailed(let message) = error else {
+                return XCTFail("Expected SQLiteError.queryFailed, got \(error)")
+            }
+            XCTAssertTrue(message.contains("no such table"), "Unexpected message: \(message)")
         }
     }
 
@@ -218,10 +217,13 @@ final class MemorySystemClientsTests: XCTestCase {
         return directory
     }
 
-    private func makeEmptyDatabase() throws -> URL {
+    private func makeSQLiteDatabase(setupSQL: String) throws -> URL {
         let database = FileManager.default.temporaryDirectory
             .appendingPathComponent("RunwayTests.existing.\(UUID().uuidString).sqlite")
-        try Data().write(to: database)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, setupSQL, nil, nil, nil), SQLITE_OK)
         return database
     }
 
@@ -229,22 +231,5 @@ final class MemorySystemClientsTests: XCTestCase {
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
         return permissions.intValue & 0o777
-    }
-}
-
-private final class MemoryRecordingProcessRunner: ProcessRunning, @unchecked Sendable {
-    var result = ProcessResult(exitCode: 0, stdout: "", stderr: "")
-    private(set) var callCount = 0
-    private(set) var lastArguments: [String] = []
-
-    func run(
-        executable: String,
-        arguments: [String],
-        environment: [String: String],
-        timeout: TimeInterval
-    ) throws -> ProcessResult {
-        callCount += 1
-        lastArguments = arguments
-        return result
     }
 }
