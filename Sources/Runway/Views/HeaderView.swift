@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Dashboard footer's trailing gear menu button (Customize, Settings, Memory, Share Screenshot,
-/// Updates, About, Quit). Uses `.buttonStyle(.plain)` with `interactiveGlass(in: Circle())` on the
-/// container so custom chrome owns the circle. Shortcuts (`⌘,`, `⌘M`, `⏎`) are handled globally by
-/// `PopoverKeyReader` when the menu is closed and by the menu items while open; `⌘Q` is menu-only.
+/// Updates, About, Quit). Built lazily via `NativeMenuButton` so opening the popover or refreshing
+/// snapshots never evaluates the Share Screenshot submenu while the menu is closed. Shortcuts
+/// (`⌘,`, `⌘M`, `⌘Q`, `⏎`) are handled by `PopoverKeyReader` when the menu is closed and by the
+/// menu items while open.
 struct HeaderView: View {
     @Environment(AppContainer.self) private var container
     @Environment(LayoutStore.self) private var layout
@@ -45,86 +46,87 @@ struct HeaderView: View {
             .onDisappear { isHovered = false }
     }
 
-    /// The options pull-down: a bare gear glyph. `.menuStyle(.button)` + `.buttonStyle(.plain)` strip
-    /// the menu chrome so `interactiveGlass` owns the surface; `.menuIndicator(.hidden)` drops the
-    /// built-in arrow — the gear alone is the affordance.
+    /// Lazy native pull-down: the `NSMenu` and its Share Screenshot submenu are constructed only on
+    /// click/activation, avoiding eager `dashboardGroups` recomputation on every dashboard render.
     private var optionsButton: some View {
-        Menu {
-            menuItems
+        NativeMenuButton(accessibilityLabel: "Options") {
+            makeMenuItems()
         } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: Self.controlHeight, height: Self.controlHeight)
                 .contentShape(Circle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("Options")
     }
 
-    /// Options menu items. Key equivalents display shortcuts and fire while the menu is open;
-    /// `PopoverKeyReader` handles and consumes them when closed so they do not double-fire.
-    @ViewBuilder
-    private var menuItems: some View {
-        Button { withAnimation(Motion.modeSwitch) { layout.screen = .customize } } label: {
-            Label("Customize", systemImage: "slider.horizontal.3")
+    private func makeMenuItems() -> [NSMenuItem] {
+        let customize = ClosureMenuItem(
+            title: "Customize",
+            systemSymbol: "slider.horizontal.3",
+            keyEquivalent: "\r",
+            keyEquivalentModifierMask: []
+        ) {
+            withAnimation(Motion.modeSwitch) { layout.screen = .customize }
         }
-        .keyboardShortcut(.return, modifiers: [])
-
-        Button { SettingsWindowLink.open() } label: {
-            Label("Settings", systemImage: "gearshape")
+        let settings = ClosureMenuItem(title: "Settings", systemSymbol: "gearshape", keyEquivalent: ",") {
+            SettingsWindowLink.open()
         }
-        .keyboardShortcut(",")
-
-        Button { MemoryWindowLink.open() } label: {
-            Label("Memory", systemImage: "brain")
+        let memory = ClosureMenuItem(title: "Memory", systemSymbol: "brain", keyEquivalent: "m") {
+            MemoryWindowLink.open()
         }
-        .keyboardShortcut("m")
-
-        Divider()
-
-        shareScreenshotMenu
-
-        Button { updater.checkForUpdates() } label: {
-            Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
+        let updates = ClosureMenuItem(title: "Check for Updates…", systemSymbol: "arrow.triangle.2.circlepath") {
+            updater.checkForUpdates()
         }
-        .disabled(!updater.canCheckForUpdates)
+        updates.isEnabled = updater.canCheckForUpdates
 
-        Divider()
-
-        Link(destination: URL(string: "https://github.com/mstallone/runway/issues/new/choose")!) {
-            Label("Report an Issue…", systemImage: "ladybug")
-        }
-
-        Button { AboutPanel.present() } label: {
-            Label("About Runway", systemImage: "info.circle")
-        }
-        Button(role: .destructive) { NSApplication.shared.terminate(nil) } label: {
-            Label("Quit Runway", systemImage: "power")
-        }
-        .keyboardShortcut("q") // ⌘Q — unowned elsewhere, so safe to register on the item.
-    }
-
-    /// Share Screenshot submenu listing each visible dashboard provider.
-    @ViewBuilder
-    private var shareScreenshotMenu: some View {
-        let groups = layout.dashboardGroups(dataStore: dataStore)
-        Menu {
-            if groups.isEmpty {
-                // No provider is showing anything to screenshot — grey the item out instead of offering
-                // an empty submenu.
-                Button("No Enabled Providers") {}
-                    .disabled(true)
-            } else {
-                ForEach(groups) { group in
-                    Button(container.displayName(for: group.provider)) { shareCard(group) }
-                }
+        let reportIssue = ClosureMenuItem(title: "Report an Issue…", systemSymbol: "ladybug") {
+            if let url = URL(string: "https://github.com/mstallone/runway/issues/new/choose") {
+                NSWorkspace.shared.open(url)
             }
-        } label: {
-            Label("Share Screenshot", systemImage: "square.and.arrow.up")
         }
+        let about = ClosureMenuItem(title: "About Runway", systemSymbol: "info.circle") {
+            AboutPanel.present()
+        }
+        let quit = ClosureMenuItem(title: "Quit Runway", systemSymbol: "power", keyEquivalent: "q") {
+            NSApplication.shared.terminate(nil)
+        }
+
+        return [
+            customize,
+            settings,
+            memory,
+            .separator(),
+            makeShareScreenshotMenuItem(),
+            updates,
+            .separator(),
+            reportIssue,
+            about,
+            quit,
+        ]
+    }
+
+    /// Share Screenshot submenu listing each visible dashboard provider, evaluated only on menu open.
+    private func makeShareScreenshotMenuItem() -> NSMenuItem {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let groups = layout.dashboardGroups(dataStore: dataStore)
+        if groups.isEmpty {
+            let empty = NSMenuItem(title: "No Enabled Providers", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            submenu.addItem(empty)
+        } else {
+            for group in groups {
+                let item = ClosureMenuItem(title: container.displayName(for: group.provider)) {
+                    shareCard(group)
+                }
+                submenu.addItem(item)
+            }
+        }
+        let parent = NSMenuItem(title: "Share Screenshot", action: nil, keyEquivalent: "")
+        parent.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+        parent.submenu = submenu
+        return parent
     }
 
     /// Renders the provider's share card using the popover's `colorScheme` and copies it to the clipboard.

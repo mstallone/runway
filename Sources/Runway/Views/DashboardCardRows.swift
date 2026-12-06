@@ -56,7 +56,7 @@ struct ResolvedCard: Identifiable {
 
     /// How many limits the card's grid holds — what the provider's shared column count is taken from.
     var limitGridSize: Int {
-        MeterTileLayout.limitGridSize(MeterTileLayout.segments(alwaysRows, data: \.data))
+        MeterTileLayout.limitGridSize(alwaysRows, data: \.data)
     }
 
     /// What the card draws, top to bottom. One stable list, so a row dragged across the caret

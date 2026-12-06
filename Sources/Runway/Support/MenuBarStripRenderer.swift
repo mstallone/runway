@@ -73,22 +73,22 @@ enum MenuBarStripRenderer {
         )
     }
 
-    /// Measures each segment using the exact view shared by the flattened strip, then partitions the
-    /// final trimmed image at the midpoint of each 11-point inter-segment gap. Scaling the natural
-    /// widths back onto the trimmed image absorbs the small transparent edge crop without changing the
-    /// strip renderer or leaving dead hover gaps between adjacent accounts.
-    private static func textToolTipRegions(
+    /// Cached fonts matching `MenuBarTextSegment`'s single-metric (12pt bold) and stacked (9pt
+    /// semibold) monospaced-digit typography so tooltip regions can be measured without spawning
+    /// per-segment `ImageRenderer`s.
+    private static let singleMetricFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+    private static let stackedMetricFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
+
+    /// Estimates each segment's natural width directly from the glyph box and text metrics (matching
+    /// `MenuBarTextSegment`), then partitions the trimmed image at the midpoint of each inter-segment
+    /// gap. Scaling the natural widths onto `imageSize.width` absorbs the edge trim without spawning
+    /// N extra `ImageRenderer` rasterizations per strip render.
+    static func textToolTipRegions(
         for content: MenuBarContent,
         imageSize: NSSize
     ) -> [MenuBarToolTipRegion] {
         guard !content.groups.isEmpty, imageSize.width > 0 else { return [] }
-        let widths = content.groups.compactMap { group -> CGFloat? in
-            let renderer = ImageRenderer(content: MenuBarTextSegment(group: group))
-            renderer.scale = 2
-            return renderer.cgImage.map { CGFloat($0.width) / renderer.scale }
-        }
-        guard widths.count == content.groups.count else { return [] }
-
+        let widths = content.groups.map(estimatedSegmentWidth(for:))
         let spacing = MenuBarTextStrip.segmentSpacing
         let naturalWidth = widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
         guard naturalWidth > 0 else { return [] }
@@ -109,6 +109,27 @@ enum MenuBarStripRenderer {
                 rect: CGRect(x: minX, y: 0, width: max(0, maxX - minX), height: imageSize.height)
             )
         }
+    }
+
+    /// Analytical width matching `MenuBarTextSegment`: glyph box + optional 4pt gap + metric text.
+    private static func estimatedSegmentWidth(for group: MenuBarContent.Group) -> CGFloat {
+        let glyphWidth: CGFloat = ProviderMarks.mark(for: group.icon.providerID) != nil
+            ? MenuBarTextSegment.glyphSide
+            : MenuBarTextSegment.glyphSide - 1
+        guard !group.metrics.isEmpty else { return glyphWidth }
+        let textWidth: CGFloat
+        if group.metrics.count <= 1 {
+            let value = group.metrics.first?.value ?? ""
+            textWidth = (value as NSString).size(withAttributes: [.font: singleMetricFont]).width
+        } else {
+            var widest: CGFloat = 0
+            for metric in group.metrics {
+                let width = (metric.value as NSString).size(withAttributes: [.font: stackedMetricFont]).width
+                if width > widest { widest = width }
+            }
+            textWidth = widest
+        }
+        return glyphWidth + MenuBarTextSegment.glyphToMetricsSpacing + textWidth
     }
 
     /// Crops fully transparent margins off a rendered strip, or `nil` when the image has no visible
@@ -237,8 +258,10 @@ private struct MenuBarTextStrip: View {
 private struct MenuBarTextSegment: View {
     let group: MenuBarContent.Group
 
+    static let glyphToMetricsSpacing: CGFloat = 4
+
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Self.glyphToMetricsSpacing) {
             glyph(group.icon)
                 .opacity(group.isDimmed ? 0.4 : 1)
             if !group.metrics.isEmpty { metricsView(group.metrics) }
@@ -269,7 +292,7 @@ private struct MenuBarTextSegment: View {
     /// scale as the dual-line metric block beside it (the single number is shorter), instead of
     /// floating small in the middle. `ProviderIconShape` already normalizes every mark to its true
     /// bounding box, so a near-zero `inset` here makes each provider fill this box uniformly.
-    private static let glyphSide: CGFloat = 16
+    static let glyphSide: CGFloat = 16
 
     @ViewBuilder
     private func glyph(_ icon: IconSource) -> some View {

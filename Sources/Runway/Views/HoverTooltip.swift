@@ -97,18 +97,35 @@ final class TooltipAnchor {
 /// `.background`) to the anchor. Hit-test transparent so it can never swallow the hover or clicks.
 private struct TooltipAnchorView: NSViewRepresentable {
     let anchor: TooltipAnchor
+    let onAttach: @MainActor () -> Void
 
     private final class PassthroughView: NSView {
+        var anchor: TooltipAnchor?
+        var onAttach: (@MainActor () -> Void)?
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            anchor?.view = self
+            onAttach?()
+        }
     }
 
     func makeNSView(context: Context) -> NSView {
         let view = PassthroughView()
+        view.anchor = anchor
+        view.onAttach = onAttach
         anchor.view = view
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        if let view = nsView as? PassthroughView {
+            view.anchor = anchor
+            view.onAttach = onAttach
+        }
         anchor.view = nsView
     }
 }
@@ -144,7 +161,13 @@ private struct HoverTooltipModifier: ViewModifier {
             // Descendants nest one level deeper, so a child target outranks this one when a hover sits
             // inside both.
             .environment(\.tooltipDepth, depth + 1)
-            .background { TooltipAnchorView(anchor: anchor) }
+            // Mount the invisible AppKit anchor only when this view actually carries tooltip content,
+            // keeping rows without tooltips free of extra NSView representables during layoutSubtree.
+            .background {
+                if content != nil {
+                    TooltipAnchorView(anchor: anchor, onAttach: syncPresenter)
+                }
+            }
             .accessibilityHint(content?.accessibilityHint ?? "")
             // Continuous (not plain `onHover`) so the presenter always has the live hover state; it
             // reads the cursor itself at show time, so the reported location is unused here.
@@ -177,7 +200,8 @@ private struct HoverTooltipModifier: ViewModifier {
     /// Reflect the current hover state into the presenter: show this target's text while hovered, drop
     /// it when there's no text. A no-op when not hovered (so a text change off-hover does nothing).
     private func syncPresenter() {
-        guard isHovering, hoverGeneration == TooltipPresenter.shared.dismissGeneration else {
+        guard isHovering else { return }
+        guard hoverGeneration == TooltipPresenter.shared.dismissGeneration else {
             isHovering = false
             return
         }

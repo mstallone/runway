@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Local `keyDown` monitor for popover navigation (Esc, Return, ⌘,, ⌘M, ⌘Z), used instead of
+/// Local `keyDown` monitor for popover navigation (Esc, Return, ⌘,, ⌘M, ⌘Q, ⌘Z), used instead of
 /// SwiftUI `.keyboardShortcut` so shortcuts work reliably in the non-activating panel.
 struct PopoverKeyReader: NSViewRepresentable {
     /// Called on Esc before the `NSText` focus guard so in-panel modals cancel even while a text
@@ -15,6 +15,8 @@ struct PopoverKeyReader: NSViewRepresentable {
     var onSettings: @MainActor () -> Bool = { false }
     /// Called on ⌘M to open Memory Explorer (mirrors `onSettings`).
     var onMemory: @MainActor () -> Bool = { false }
+    /// Called on ⌘Q to quit Runway (mirrors `onSettings` while the lazy gear menu is closed).
+    var onQuit: @MainActor () -> Bool = { false }
     /// Called on plain ⌘Z when no text field is editing; return `true` to avoid an AppKit beep.
     var onUndo: @MainActor () -> Bool = { false }
 
@@ -25,6 +27,7 @@ struct PopoverKeyReader: NSViewRepresentable {
         view.onReturn = onReturn
         view.onSettings = onSettings
         view.onMemory = onMemory
+        view.onQuit = onQuit
         view.onUndo = onUndo
         return view
     }
@@ -36,6 +39,7 @@ struct PopoverKeyReader: NSViewRepresentable {
         view.onReturn = onReturn
         view.onSettings = onSettings
         view.onMemory = onMemory
+        view.onQuit = onQuit
         view.onUndo = onUndo
     }
 
@@ -54,12 +58,18 @@ struct PopoverKeyReader: NSViewRepresentable {
         action == .escape && !hasMarkedText
     }
 
+    /// Whether a command shortcut should fire even while an `NSText` field inside the popover holds
+    /// focus: `⌘Q` quits the app unless the shortcut recorder is actively capturing a combo.
+    nonisolated static func shouldBypassTextFocus(action: Action, isRecordingShortcut: Bool) -> Bool {
+        action == .quit && !isRecordingShortcut
+    }
+
     enum Action: Equatable {
-        case escape, `return`, settings, memory, undo
+        case escape, `return`, settings, memory, quit, undo
 
         /// Esc and Return sit on the same key in every layout, so they match by key code.
-        /// ⌘,, ⌘M, and ⌘Z match the character typed with ⌘ held, so they follow QWERTZ, AZERTY,
-        /// Dvorak, and Dvorak – QWERTY ⌘ layouts.
+        /// ⌘,, ⌘M, ⌘Q, and ⌘Z match the character typed with ⌘ held, so they follow QWERTZ,
+        /// AZERTY, Dvorak, and Dvorak – QWERTY ⌘ layouts.
         init?(_ event: NSEvent) {
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             switch (event.keyCode, modifiers, event.characters?.lowercased()) {
@@ -67,6 +77,7 @@ struct PopoverKeyReader: NSViewRepresentable {
             case (36, [], _): self = .return
             case (_, [.command], ","): self = .settings
             case (_, [.command], "m"): self = .memory
+            case (_, [.command], "q"): self = .quit
             case (_, [.command], "z"): self = .undo
             default: return nil
             }
@@ -79,6 +90,7 @@ struct PopoverKeyReader: NSViewRepresentable {
         var onReturn: (@MainActor () -> Bool)?
         var onSettings: (@MainActor () -> Bool)?
         var onMemory: (@MainActor () -> Bool)?
+        var onQuit: (@MainActor () -> Bool)?
         var onUndo: (@MainActor () -> Bool)?
         private var monitor: Any?
 
@@ -110,6 +122,14 @@ struct PopoverKeyReader: NSViewRepresentable {
                        self.onModalEscape?() == true {
                         return true
                     }
+                    // ⌘Q quits even while a popover text field (e.g. Rename Card) holds focus,
+                    // matching the former SwiftUI Menu `.keyboardShortcut("q")` behavior.
+                    if PopoverKeyReader.shouldBypassTextFocus(
+                        action: action,
+                        isRecordingShortcut: ShortcutRecorderField.isRecordingActive
+                    ) {
+                        return self.onQuit?() ?? false
+                    }
                     // A text control is editing, or the Settings shortcut recorder is capturing a
                     // combo: the key belongs to it (insert / cancel / record), not to popover nav.
                     if window.firstResponder is NSText || ShortcutRecorderField.isRecordingActive {
@@ -120,6 +140,8 @@ struct PopoverKeyReader: NSViewRepresentable {
                         return self.onSettings?() ?? false
                     case .memory:
                         return self.onMemory?() ?? false
+                    case .quit:
+                        return self.onQuit?() ?? false
                     case .undo:
                         return self.onUndo?() ?? false
                     case .return:

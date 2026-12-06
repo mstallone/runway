@@ -92,4 +92,23 @@ enum MeterTileLayout {
             if case .grid(let grid) = segment { grid.tiles.count } else { 0 }
         }.max() ?? 0
     }
+
+    /// Direct single-pass equivalent of `limitGridSize(segments(items, data:))` without allocating
+    /// intermediate segment or grid arrays.
+    static func limitGridSize<Item>(_ items: [Item], data: (Item) -> WidgetData) -> Int {
+        let hasData = items.contains { data($0).hasData }
+        var maxRun = 0
+        var run = 0
+        for item in items {
+            let itemData = data(item)
+            if hasData && itemData.isLimitTile && !itemData.hasData { continue }
+            if itemData.isLimitTile {
+                run += 1
+                if run > maxRun { maxRun = run }
+            } else {
+                run = 0
+            }
+        }
+        return maxRun
+    }
 }

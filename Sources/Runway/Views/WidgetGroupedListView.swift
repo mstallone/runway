@@ -105,7 +105,7 @@ struct WidgetGroupedListView: View {
             staleness: dataStore.stalenessHint(for: group.provider.id),
             onWarningRefresh: canRefreshNotice ? { refreshProvider(group.provider.id) } : nil,
             accountTitle: accountTitle,
-            isUnavailable: AccountAvailability.isExhausted(card.alwaysRows + card.expandedRows),
+            isUnavailable: AccountAvailability.isExhausted(card),
             isExpanded: card.hasExpandedContent ? card.isExpanded : nil,
             onToggleExpand: accountTitle == nil ? toggleExpand : nil
         )

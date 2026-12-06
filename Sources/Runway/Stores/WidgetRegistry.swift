@@ -11,6 +11,9 @@ struct WidgetRegistry: Sendable {
     private let descriptorsByProvider: [String: [WidgetDescriptor]]
     let limitDescriptorsByProvider: [String: [WidgetDescriptor]]
     let historyDescriptorsByProvider: [String: UsageHistoryDescriptor]
+    /// Providers with at least one local spend tile (`WidgetDescriptor.isSpendTile`), precomputed
+    /// once so dashboard renders and `TotalSpendCard` don't scan all descriptors on every access.
+    let spendCapableProviderIDs: Set<String>
 
     init(providers: [Provider], descriptors: [WidgetDescriptor]) {
         self.providers = providers
@@ -34,6 +37,7 @@ struct WidgetRegistry: Sendable {
         self.historyDescriptorsByProvider = byProvider.compactMapValues { list in
             list.compactMap(\.historyResource).first
         }
+        self.spendCapableProviderIDs = Set(descriptors.lazy.filter(\.isSpendTile).map(\.providerID))
     }
 
     func descriptor(id: String) -> WidgetDescriptor? { descriptorsByID[id] }

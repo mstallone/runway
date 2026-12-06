@@ -1,15 +1,74 @@
 import AppKit
 import SwiftUI
 
-/// Cross-provider Total Spend dashboard section backed by `TotalSpendAggregator`. Renders in the
-/// Settings-selected `TotalSpendLayout` style (Table, Bar, or Pie) with a header metric menu
-/// (Cost / Cost/MTok / Tokens) and expandable multi-account provider rows. In Bar and Pie styles,
-/// clicking the selected period tile collapses the breakdown via `JoinedTabShape`.
+/// Cross-provider Total Spend dashboard section backed by `TotalSpendAggregator`. Splits data
+/// aggregation (here) from interactive UI state (`TotalSpendCardBody`) so switching periods,
+/// metrics, layouts, collapsing, or expanding provider rows never re-aggregates `dataStore.snapshots`.
 struct TotalSpendCard: View {
     @Environment(LayoutStore.self) private var layout
     @Environment(WidgetDataStore.self) private var dataStore
     @Environment(AppContainer.self) private var container
     @Environment(\.colorScheme) private var colorScheme
+
+    /// Everything the three period aggregations share, built once when snapshots or providers change.
+    private struct AggregationInputs {
+        var providers: [Provider]
+        var snapshots: [String: ProviderSnapshot]
+        var titles: [String: String]
+        var localProviderNames: [String]
+    }
+
+    private var aggregationInputs: AggregationInputs {
+        let localProviders = layout.spendCapableProviders
+        let localProviderNames = localProviders.map { container.displayName(for: $0) }
+        // Accounts that live only on other Macs (synced, no card here) count toward the total and
+        // join their provider's line as one more account ("claude@ab12cd34") — the number should
+        // be the whole truth even when a login isn't set up on this machine.
+        var aggregatedProviders = localProviders
+        var aggregatedSnapshots = dataStore.snapshots
+        for entry in dataStore.remoteOnlySpend {
+            aggregatedProviders.append(entry.provider)
+            aggregatedSnapshots[entry.provider.id] = entry.snapshot
+        }
+        // Resolve titles once with registry access so the legend and share export reflect live renames.
+        let titles = Dictionary(
+            aggregatedProviders.map { ($0.id, container.displayName(for: $0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return AggregationInputs(
+            providers: aggregatedProviders,
+            snapshots: aggregatedSnapshots,
+            titles: titles,
+            localProviderNames: localProviderNames
+        )
+    }
+
+    var body: some View {
+        let inputs = aggregationInputs
+        let totals = TotalSpendPeriod.allCases.map { period in
+            TotalSpendAggregator.total(
+                for: period,
+                providers: inputs.providers,
+                snapshots: inputs.snapshots,
+                title: { inputs.titles[$0.id] ?? $0.displayName }
+            )
+        }
+        TotalSpendCardBody(
+            totals: totals,
+            localProviderNames: inputs.localProviderNames,
+            layout: layout,
+            colorScheme: colorScheme
+        )
+    }
+}
+
+/// Interactive body of `TotalSpendCard`, isolated from `WidgetDataStore` observation so period,
+/// metric, layout, collapse, expand, and geometry probe changes never trigger re-aggregation.
+private struct TotalSpendCardBody: View {
+    let totals: [TotalSpend]
+    let localProviderNames: [String]
+    let layout: LayoutStore
+    let colorScheme: ColorScheme
 
     /// The selected period, metric (Cost / Cost/MTok / Tokens), and collapsed flag survive popover
     /// closes and relaunches, like the meter-style toggles. They are `@State` seeded from and
@@ -42,56 +101,12 @@ struct TotalSpendCard: View {
     @State private var tilesHeight: CGFloat = 46
     private let density = DensitySetting.compact
 
-    /// The spend-tile providers the card may aggregate — capability-based (see
-    /// `LayoutStore.spendCapableProviders`), so a provider stays counted even when its own rows are
-    /// hidden in Customize, and providers with merely similar-looking dollar rows never leak in.
-    private var providers: [Provider] {
-        layout.spendCapableProviders
-    }
-
-    /// Everything the three period aggregations share, built once per use: the providers to sum,
-    /// their snapshots, and each provider's resolved card title.
-    private struct AggregationInputs {
-        var providers: [Provider]
-        var snapshots: [String: ProviderSnapshot]
-        var titles: [String: String]
-    }
-
-    private var aggregationInputs: AggregationInputs {
-        // Accounts that live only on other Macs (synced, no card here) count toward the total and
-        // join their provider's line as one more account ("claude@ab12cd34") — the number should
-        // be the whole truth even when a login isn't set up on this machine.
-        var aggregatedProviders = providers
-        var aggregatedSnapshots = dataStore.snapshots
-        for entry in dataStore.remoteOnlySpend {
-            aggregatedProviders.append(entry.provider)
-            aggregatedSnapshots[entry.provider.id] = entry.snapshot
-        }
-        // Resolve titles once with registry access so the legend and share export reflect live renames.
-        let titles = Dictionary(
-            aggregatedProviders.map { ($0.id, container.displayName(for: $0)) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return AggregationInputs(providers: aggregatedProviders, snapshots: aggregatedSnapshots, titles: titles)
-    }
-
-    private func total(for period: TotalSpendPeriod, inputs: AggregationInputs) -> TotalSpend {
-        TotalSpendAggregator.total(
-            for: period,
-            providers: inputs.providers,
-            snapshots: inputs.snapshots,
-            title: { inputs.titles[$0.id] ?? $0.displayName }
-        )
-    }
-
-    private func projections(inputs: AggregationInputs) -> [TotalSpendProjection] {
-        TotalSpendPeriod.allCases.map { total(for: $0, inputs: inputs).projection(for: metric) }
+    private var projections: [TotalSpendProjection] {
+        totals.map { $0.projection(for: metric) }
     }
 
     var body: some View {
-        // Computed once per body evaluation: building the inputs copies the snapshots dictionary
-        // and resolves every title, so doing it per period or per subview multiplies that work.
-        let projections = projections(inputs: aggregationInputs)
+        let projections = self.projections
         // The outlined surface needs more air than a filled provider card: without it the line
         // crowds the header above and the next provider's header below.
         VStack(alignment: .leading, spacing: Self.headerToContentSpacing) {
@@ -174,9 +189,8 @@ struct TotalSpendCard: View {
     /// hardcoded list, so disabling a provider (or a new spend provider shipping) can't make the
     /// tooltip lie about what the total reflects.
     private func infoTooltip(projections: [TotalSpendProjection]) -> String {
-        let names = providers.map { container.displayName(for: $0) }
-        return TotalSpendInfo.tooltip(
-            providerNames: names,
+        TotalSpendInfo.tooltip(
+            providerNames: localProviderNames,
             metric: metric,
             isEstimated: projections.contains(where: \.isEstimated)
         )
@@ -185,13 +199,14 @@ struct TotalSpendCard: View {
     /// Copies the whole grid in Table layout, otherwise the selected period's breakdown in the
     /// current style — also when the card is folded down to its tiles.
     private func shareScreenshot() {
-        let inputs = aggregationInputs
+        let selectedIndex = TotalSpendPeriod.allCases.firstIndex(of: period) ?? 0
+        guard totals.indices.contains(selectedIndex) else { return }
         ShareCardRenderer.shareTotalSpend(
-            total: total(for: period, inputs: inputs),
+            total: totals[selectedIndex],
             metric: metric,
             style: layoutStyle == .pie ? .ring : .bar,
             table: layoutStyle == .table
-                ? TotalSpendTable.make(projections: projections(inputs: inputs), metric: metric)
+                ? TotalSpendTable.make(projections: projections, metric: metric)
                 : nil,
             appearance: colorScheme,
             layout: layout

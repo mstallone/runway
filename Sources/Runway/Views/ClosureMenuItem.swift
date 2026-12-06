@@ -4,16 +4,25 @@ import AppKit
 /// target/action object. `keyEquivalent` defaults to none; when set it uses the ⌘ modifier (the
 /// standard for menu shortcuts like ⌘Q).
 ///
-/// Used by the real-`NSMenu` surfaces: the status-item right-click menu (`StatusItemController`)
-/// and the Total Spend metric pull-down (`NativeMenuButton`). The footer's gear options menu is a
-/// SwiftUI `Menu` and does not need this.
+/// Used by the real-`NSMenu` surfaces: the status-item right-click menu (`StatusItemController`),
+/// the footer's gear options menu (`HeaderView`), and the Total Spend metric pull-down
+/// (`NativeMenuButton`).
 @MainActor
 final class ClosureMenuItem: NSMenuItem {
     private let handler: () -> Void
 
-    init(title: String, systemSymbol: String? = nil, keyEquivalent: String = "", handler: @escaping () -> Void) {
+    init(
+        title: String,
+        systemSymbol: String? = nil,
+        keyEquivalent: String = "",
+        keyEquivalentModifierMask: NSEvent.ModifierFlags? = nil,
+        handler: @escaping () -> Void
+    ) {
         self.handler = handler
         super.init(title: title, action: #selector(fire), keyEquivalent: keyEquivalent)
+        if let keyEquivalentModifierMask {
+            self.keyEquivalentModifierMask = keyEquivalentModifierMask
+        }
         target = self
         if let systemSymbol {
             image = NSImage(systemSymbolName: systemSymbol, accessibilityDescription: nil)

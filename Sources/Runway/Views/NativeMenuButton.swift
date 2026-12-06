@@ -163,6 +163,7 @@ private final class MenuPressView: NSView, NSMenuDelegate {
         guard let makeItems, window?.isVisible == true else { return }
         sessionGeneration += 1
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.delegate = self
         for item in makeItems() {
             menu.addItem(item)

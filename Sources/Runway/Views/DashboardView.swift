@@ -208,6 +208,11 @@ struct DashboardView: View {
                         MemoryWindowLink.open()
                         return true
                     },
+                    // ⌘Q quits Runway while the lazy gear options menu is closed.
+                    onQuit: {
+                        NSApplication.shared.terminate(nil)
+                        return true
+                    },
                     // ⌘Z undoes the last customization change app-wide. Always consumed here because
                     // the monitor has already verified no text field is editing; returning false would
                     // trigger an AppKit beep on an empty undo stack.
@@ -363,8 +368,7 @@ struct DashboardView: View {
             .onAppear {
                 MenuBarPopover.coAnimateExpansion = { providerID, expanding in
                     guard let fromIdeal = panelRetargetBaseline else { return }
-                    let key = expansionDeltaKey(for: providerID)
-                    let estimate = estimatedExpansionDelta(for: providerID)
+                    let (key, estimate) = expansionMetrics(for: providerID)
                     let delta = expansionDeltas[key] ?? estimate
                     // Learn only from a clean toggle: while another morph or debounce is in flight,
                     // `fromIdeal` is an intermediate value and must not be cached.
@@ -429,29 +433,24 @@ struct DashboardView: View {
         )
     }
 
-    /// The learned-delta cache key for a provider's current revealed composition — see
-    /// `ExpansionHeightEstimator.deltaKey`.
-    private func expansionDeltaKey(for providerID: String) -> String {
+    /// Resolves both the learned-delta cache key and first-toggle height estimate in a single
+    /// `dashboardGroups` + `revealedExpansionRows` pass.
+    private func expansionMetrics(for providerID: String) -> (key: String, estimate: CGFloat) {
         guard let group = layout.dashboardGroups(dataStore: dataStore).first(where: { $0.provider.id == providerID }) else {
-            return providerID
+            return (providerID, 0)
         }
-        return ExpansionHeightEstimator.deltaKey(
+        let revealed = revealedExpansionRows(for: group)
+        let links = group.provider.visibleLinks
+        let key = ExpansionHeightEstimator.deltaKey(
             providerID: providerID,
-            revealedRows: revealedExpansionRows(for: group),
-            hasLinks: !group.provider.visibleLinks.isEmpty
+            revealedRows: revealed,
+            hasLinks: !links.isEmpty
         )
-    }
-
-    /// First-toggle guess for a provider's expanded-section height — see
-    /// `ExpansionHeightEstimator.estimatedDelta`.
-    private func estimatedExpansionDelta(for providerID: String) -> CGFloat {
-        guard let group = layout.dashboardGroups(dataStore: dataStore).first(where: { $0.provider.id == providerID }) else {
-            return 0
-        }
-        return ExpansionHeightEstimator.estimatedDelta(
-            revealedRows: revealedExpansionRows(for: group),
-            linkCount: group.provider.visibleLinks.count
+        let estimate = ExpansionHeightEstimator.estimatedDelta(
+            revealedRows: revealed,
+            linkCount: links.count
         )
+        return (key, estimate)
     }
 
     /// Baseline height for a co-animated panel retarget, or `nil` if unestablished. While an earlier
