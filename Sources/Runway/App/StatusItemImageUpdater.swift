@@ -7,24 +7,44 @@ import Observation
 /// so bursts of snapshot writes coalesce into a single AppKit update.
 @MainActor
 final class StatusItemImageUpdater {
-    private let container: AppContainer
+    private let render: () -> MenuBarStripPresentation
+    private let debounce: Duration
     private let gate: StatusItemPresentationGate
+    private var observationGeneration: UInt64 = 0
+    private var pendingUpdateTask: Task<Void, Never>?
 
     /// - Parameter apply: sets the rendered image and native tooltip regions onto the status item.
     ///   Returns `false` when the status button wasn't available, so the presentation is re-sent on
     ///   the next update instead of being remembered as applied.
-    init(container: AppContainer, apply: @escaping (MenuBarStripPresentation) -> Bool) {
-        self.container = container
+    convenience init(container: AppContainer, apply: @escaping (MenuBarStripPresentation) -> Bool) {
+        self.init(
+            render: { Self.renderButtonPresentation(for: container) },
+            debounce: .milliseconds(50),
+            apply: apply
+        )
+    }
+
+    init(
+        render: @escaping () -> MenuBarStripPresentation,
+        debounce: Duration = .milliseconds(50),
+        apply: @escaping (MenuBarStripPresentation) -> Bool
+    ) {
+        self.render = render
+        self.debounce = debounce
         self.gate = StatusItemPresentationGate(apply: apply)
     }
 
     /// Render now and re-arm on the next observable change.
     func update() {
+        pendingUpdateTask?.cancel()
+        pendingUpdateTask = nil
+        observationGeneration &+= 1
+        let generation = observationGeneration
         let presentation = withObservationTracking {
-            renderButtonPresentation()
+            render()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.scheduleDelayedUpdate()
+                self?.scheduleDelayedUpdate(for: generation)
             }
         }
         gate.submit(presentation)
@@ -38,16 +58,19 @@ final class StatusItemImageUpdater {
 
     /// The observation callback fires only once until `update()` reads and re-arms it. Waiting here lets
     /// any immediately-following writes land first; the eventual render then reads their latest values.
-    private func scheduleDelayedUpdate() {
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
-            self?.update()
+    private func scheduleDelayedUpdate(for generation: UInt64) {
+        guard generation == observationGeneration, pendingUpdateTask == nil else { return }
+        let debounce = self.debounce
+        pendingUpdateTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: debounce)
+            guard let self, !Task.isCancelled, generation == self.observationGeneration else { return }
+            self.pendingUpdateTask = nil
+            self.update()
         }
     }
 
     /// The pinned-metrics strip in the chosen style, or the app icon when nothing is pinned.
-    private func renderButtonPresentation() -> MenuBarStripPresentation {
+    private static func renderButtonPresentation(for container: AppContainer) -> MenuBarStripPresentation {
         // Screen-share privacy: while a capture is active (and the setting is on), the strip is
         // replaced with the wordmark so a shared screen never carries usage numbers. Read inside the
         // observation closure so the render re-arms on capture-state changes too.

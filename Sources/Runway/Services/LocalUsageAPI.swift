@@ -52,7 +52,7 @@ enum LocalUsageAPI {
             return Response(status: 204, body: nil)
         }
 
-        let segments = path.split(separator: "?", maxSplits: 1)[0]
+        let segments = path.prefix { $0 != "?" }
             .split(separator: "/")
             .map(String.init)
 

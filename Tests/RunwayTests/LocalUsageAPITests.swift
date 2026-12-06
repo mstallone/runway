@@ -156,6 +156,13 @@ final class LocalUsageAPITests: XCTestCase {
         let unknownRoute = LocalUsageAPI.respond(method: "GET", path: "/v2/everything", state: state)
         XCTAssertEqual(unknownRoute.status, 404)
         XCTAssertEqual((try json(unknownRoute.body) as? [String: Any])?["error"] as? String, "not_found")
+
+        // Bare query-only paths previously trapped on `split(separator: "?")[0]`.
+        for malformed in ["?", "??", "?foo=bar"] {
+            let response = LocalUsageAPI.respond(method: "GET", path: malformed, state: state)
+            XCTAssertEqual(response.status, 404, "path '\(malformed)' must return 404 without trapping")
+            XCTAssertEqual((try json(response.body) as? [String: Any])?["error"] as? String, "not_found")
+        }
     }
 }
 
@@ -179,5 +186,82 @@ final class LocalUsageServerRequestLineTests: XCTestCase {
         let (method, path) = LocalUsageServer.parseRequestLine("GET\r\n")
         XCTAssertEqual(method, "GET")
         XCTAssertEqual(path, "/")
+    }
+
+    @MainActor
+    func testIdleConnectionsTimeOutAndReleaseSlots() async throws {
+        let server = LocalUsageServer(port: 0, headTimeout: .milliseconds(120)) {
+            LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:])
+        }
+        server.start()
+        defer { server.stop() }
+
+        // Wait for the kernel to bind an ephemeral loopback port.
+        var port: UInt16?
+        for _ in 0 ..< 50 {
+            if let bound = server.boundPort, bound > 0 {
+                port = bound
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let listenPort = try XCTUnwrap(port, "LocalUsageServer did not bind an ephemeral port")
+
+        // Open 16 idle sockets that never send a request head, filling all connection slots.
+        var idleFDs: [Int32] = []
+        defer {
+            for fd in idleFDs { close(fd) }
+        }
+        for _ in 0 ..< 16 {
+            let fd = try Self.connectLoopback(port: listenPort)
+            idleFDs.append(fd)
+        }
+
+        // Poll until the 120ms head deadline cancels the idle sockets and frees slots so a
+        // subsequent request succeeds with 200 OK instead of 503 server_busy.
+        var lastReply = ""
+        for _ in 0 ..< 20 {
+            try await Task.sleep(for: .milliseconds(75))
+            let reply = try await Task.detached {
+                let clientFD = try Self.connectLoopback(port: listenPort)
+                defer { close(clientFD) }
+                var tv = timeval(tv_sec: 2, tv_usec: 0)
+                setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                let request = Data("GET /v1/usage HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+                let written = request.withUnsafeBytes { ptr in
+                    send(clientFD, ptr.baseAddress, ptr.count, 0)
+                }
+                guard written == request.count else { throw POSIXError(.EIO) }
+                var buffer = [UInt8](repeating: 0, count: 1024)
+                let count = recv(clientFD, &buffer, buffer.count, 0)
+                guard count > 0 else { throw POSIXError(.ETIMEDOUT) }
+                return String(decoding: buffer.prefix(count), as: UTF8.self)
+            }.value
+            lastReply = reply
+            if reply.hasPrefix("HTTP/1.1 200 OK") {
+                break
+            }
+        }
+        XCTAssertTrue(lastReply.hasPrefix("HTTP/1.1 200 OK"), "expected 200 OK after idle slots timed out, got: \(lastReply)")
+    }
+
+    private static func connectLoopback(port: UInt16) throws -> Int32 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard result == 0 else {
+            close(fd)
+            throw POSIXError(.ECONNREFUSED)
+        }
+        return fd
     }
 }
