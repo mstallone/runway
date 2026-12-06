@@ -102,8 +102,19 @@ public struct UsageReader {
         ).loadProviderOrder() ?? []
         let orderedIDs = registry.orderedProviderIDs(savedOrder: savedOrder)
         let enabledOrderedIDs = orderedIDs.filter(includesProvider)
-        let needsRefresh = force || enabledOrderedIDs.contains {
-            cache.snapshot(providerID: $0) == nil || staleAccountStampIDs.contains($0)
+        let checkNow = Date()
+        let needsRefresh = force || enabledOrderedIDs.contains { providerID in
+            let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
+            let cached = cache.snapshot(providerID: providerID) { snapshot, referenceDate, defaultTTL in
+                ExhaustedPollingPolicy.effectiveTTL(
+                    for: snapshot,
+                    referenceDate: referenceDate,
+                    descriptors: descriptors,
+                    defaultTTL: defaultTTL,
+                    now: checkNow
+                )
+            }
+            return cached == nil || staleAccountStampIDs.contains(providerID)
         }
         var snapshots = cachedSnapshots
         var warnings: [String] = []

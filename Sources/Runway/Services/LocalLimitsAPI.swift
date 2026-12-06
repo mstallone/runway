@@ -68,7 +68,14 @@ enum LocalLimitsAPI {
             displayName = snapshot.displayName
             plan = snapshot.plan
             fetchedAt = RunwayISO8601.string(from: snapshot.refreshedAt)
-            let expiry = snapshot.refreshedAt.addingTimeInterval(RefreshSetting.interval)
+            let ttl = ExhaustedPollingPolicy.effectiveTTL(
+                for: snapshot,
+                referenceDate: snapshot.refreshedAt,
+                descriptors: descriptors,
+                defaultTTL: RefreshSetting.interval,
+                now: generatedAt
+            )
+            let expiry = snapshot.refreshedAt.addingTimeInterval(ttl)
             expiresAt = RunwayISO8601.string(from: expiry)
             stale = generatedAt >= expiry
 
