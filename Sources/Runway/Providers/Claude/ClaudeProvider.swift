@@ -295,7 +295,7 @@ final class ClaudeProvider: ProviderRuntime {
             mapped = try await fetchLiveUsage(state: state)
             // Carried limits keep the account they were fetched under.
             snapshotAccountIdentityKey = mapped.limitsIdentityKey ?? state.stateFileIdentityKey
-            // A rate-limited fetch rides its "Updates blocked by Anthropic" notice on the mapped usage so
+            // A rate-limited fetch rides its "Rate limited by Anthropic" notice on the mapped usage so
             // it reaches the header triangle even when the badge/note lines aren't in the user's layout.
             warning = mapped.warning
             warningAction = mapped.warningAction

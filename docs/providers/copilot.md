@@ -21,7 +21,7 @@ Runway adapts the card to the account instead of showing every Copilot metric as
 
 Metrics GitHub does not expose for the current account type are hidden. The applicable usage rows are Always Visible. None of the organization metrics are pinned to the menu bar by default. Percentage meters show percent used and, when the response includes one, a countdown to the next reset. The plan name (Pro, Business, Free) shows in the provider's header.
 
-Since June 2026 GitHub Copilot bills all plans by AI credits:
+GitHub Copilot bills all plans by AI credits:
 
 - **Paid plans** meter the credit pool, so you see Credits (and Extra Usage if you have turned on additional spend). Chat and completions are unlimited on paid plans, so those rows are hidden.
 - **Free plans** have no credits. You see the fixed Chat and Completions quotas GitHub reports. Both rows stay available if a refresh omits one bucket. The omitted metric shows No data until GitHub reports it again.

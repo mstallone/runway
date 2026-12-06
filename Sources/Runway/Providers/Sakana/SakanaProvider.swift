@@ -16,8 +16,7 @@ final class SakanaProvider: ProviderRuntime {
     let usageClient: SakanaUsageClient
     let logUsageScanner: SakanaLogUsageScanner
     let now: @Sendable () -> Date
-    private let localSourceNote =
-        "From your Fugu Codex logs; estimated API-rate value, not billed spend (orchestration may be omitted)"
+    private let localSourceNote = "From your Fugu logs (estimated at API rates)"
 
     init(
         authStore: SakanaAuthStore = SakanaAuthStore(),

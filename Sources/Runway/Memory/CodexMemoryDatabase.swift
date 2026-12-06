@@ -159,7 +159,7 @@ enum CodexMemoryDatabaseError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .malformedRows(let detail):
-            return "The Codex memory database returned unreadable rows: \(detail)"
+            return "Couldn’t read the Codex memory database: \(detail)"
         case .rowNotFound(let threadID):
             return "Memory \(threadID) was not found in the Codex database."
         }

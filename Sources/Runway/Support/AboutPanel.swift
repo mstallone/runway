@@ -27,11 +27,11 @@ enum AboutPanel {
         ]
 
         let credits = NSMutableAttributedString()
-        credits.append(NSAttributedString(string: "Created by ", attributes: base))
+        credits.append(NSAttributedString(string: "Based on OpenUsage by ", attributes: base))
         credits.append(link("Robin Ebers", "https://itsbyrob.in/x", base: base))
-        credits.append(NSAttributedString(string: "\nMaintained also by ", attributes: base))
+        credits.append(NSAttributedString(string: ", ", attributes: base))
         credits.append(link("Mert", "https://github.com/validatedev", base: base))
-        credits.append(NSAttributedString(string: " & ", attributes: base))
+        credits.append(NSAttributedString(string: ", and ", attributes: base))
         credits.append(link("David", "https://github.com/davidarny", base: base))
         credits.append(NSAttributedString(string: "\n\nOpen source on ", attributes: base))
         credits.append(link("GitHub", "https://github.com/mstallone/runway", base: base))

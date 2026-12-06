@@ -29,7 +29,7 @@ First launch on this machine's corpus (caches cold, what a new install pays once
 
 Both apps ran the same scripted workload on the same machine (Apple Silicon MacBook Pro, macOS 26.5), against the same local data, minutes apart:
 
-- **Fixed points.** Runway at `f752361` (the `main` tip after PRs #54 to #59, 2026-08-02) vs OpenUsage at its `main` tip (`9d2bf09`, 2026-07-19, also the fork point), built with the same Swift toolchain in release configuration, with the same measurement harness compiled into both.
+- **Fixed points.** Runway at `f752361` (2026-08-02) vs OpenUsage at `9d2bf09` (2026-07-19), built with the same Swift toolchain in release configuration, with the same measurement harness compiled into both.
 - **Matched content.** Both apps had the same provider set (claude, codex, copilot, grok, sakana plus the same two account cards), the same credentials, and the same session-log corpus (about 27 GB of Codex JSONL and 400 MB of Claude logs).
 - **Same workload.** The in-app driver (`RUNWAY_UI_PROFILE=1`, see `docs/debugging.md`) ran the same phases in both apps: a cold popover open, 12 warm open/close cycles, 10 screen switches, 10 card expand/collapse toggles, and an idle soak, with an 8 ms main-thread stall watchdog. Launch and refresh figures come from process accounting (`ps`) and each app's own batch logs.
 - **Steady state vs first launch.** Each app ran twice. The first run populated its log-scan caches ("first launch"). The second is the steady-state table.

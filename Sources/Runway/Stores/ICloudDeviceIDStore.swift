@@ -41,7 +41,7 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
     /// One-time recovery from either prior login-keychain location: v2 was owned by Runway, while
     /// v1 was created through `/usr/bin/security`. A saved preference normally seeds the current
     /// private file without touching either item; these reads are only needed after a preferences
-    /// reset. Automatic attempts inspect metadata/cache only, while Recover Identity may read the
+    /// reset. Automatic attempts inspect metadata/cache only, while Restore Sync Access may read the
     /// old value interactively. Copying it keeps this device's existing iCloud record instead of
     /// minting a duplicate. The old items remain orphaned once the current file exists; Runway does
     /// not modify or silently delete them.
@@ -72,7 +72,7 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
         case false:
             break
         case nil:
-            throw KeychainError.readFailed("Keychain could not be checked for this Mac's previous sync identity.")
+            throw KeychainError.readFailed("Couldn’t check Keychain for this Mac’s iCloud Sync ID.")
         case true?:
             switch legacyKeychain.readGenericPasswordWithoutUserInteraction(
                 service: legacyOwnedService,
@@ -85,7 +85,7 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
                 break
             case .unavailable:
                 throw KeychainError.readFailed(
-                    "This Mac's previous sync identity needs your approval. Choose Recover Identity in Settings."
+                    "Approve Keychain access to keep this Mac’s iCloud Sync linked. Click Restore Sync Access in Settings."
                 )
             }
         }
@@ -99,7 +99,7 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
         case false:
             return nil
         case nil:
-            throw KeychainError.readFailed("Keychain could not be checked for this Mac's previous sync identity.")
+            throw KeychainError.readFailed("Couldn’t check Keychain for this Mac’s iCloud Sync ID.")
         case true?:
             break
         }
@@ -114,7 +114,7 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
             return nil
         case .unavailable:
             throw KeychainError.readFailed(
-                "This Mac's previous sync identity needs your approval. Choose Recover Identity in Settings."
+                "Approve Keychain access to keep this Mac’s iCloud Sync linked. Click Restore Sync Access in Settings."
             )
         }
         try ownedStore.write(service: service, value: legacy)

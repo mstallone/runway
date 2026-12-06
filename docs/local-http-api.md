@@ -21,9 +21,9 @@ Returns the same envelope for every provider the ID names, including disabled pr
 
 ### `GET /v1/usage`
 
-Returns the older UI-oriented snapshots for all **enabled** providers, in your dashboard order. This route is deprecated but still supported. New consumers should use `/v1/limits`.
+Deprecated UI-oriented snapshots for all **enabled** providers, in dashboard order. Use `/v1/limits` for new integrations.
 
-Both routes read the same rendered snapshots. With iCloud Sync on, both see the same iCloud-combined usage as the dashboard. `/v1/usage` returns the old UI shape, and `/v1/limits` projects the data into stable resource IDs and raw values.
+Both routes read the same rendered snapshots (including iCloud-combined usage when iCloud Sync is on). `/v1/usage` returns the UI shape, and `/v1/limits` projects the data into stable resource IDs and raw values.
 
 - **200 OK**: JSON array (empty `[]` when the app has not fetched anything yet).
 
@@ -31,10 +31,8 @@ Both routes read the same rendered snapshots. With iCloud Sync on, both see the 
 
 Returns the latest snapshots for every provider the ID names (same matching as `/v1/limits/:id`). Works for disabled providers too.
 
-- **200 OK**: JSON array, one snapshot per matched provider that has one (`[]` when none do yet).
+- **200 OK**: always a JSON array, one snapshot per matched provider that has one (`[]` when none do yet).
 - **404 Not Found**: the ID names no known provider and no family.
-
-> **Breaking change:** this route used to return a single JSON object and `204` when the provider had no snapshot. It now always returns an array, so the shape is the same whether an ID names one provider or a whole family.
 
 ### Everything else
 

@@ -99,7 +99,7 @@ class ClaudeLaunchSnapshotTestCase: XCTestCase {
         XCTAssertEqual(badgeText(snapshot, "Status")?.hasPrefix("Rate limited"), true, file: file, line: line)
         XCTAssertNil(snapshot?.line(label: "Session"), file: file, line: line)
         XCTAssertNil(snapshot?.line(label: "Weekly"), file: file, line: line)
-        XCTAssertEqual(snapshot?.warning?.hasPrefix("Updates blocked by Anthropic"), true, file: file, line: line)
+        XCTAssertEqual(snapshot?.warning?.hasPrefix("Rate limited by Anthropic"), true, file: file, line: line)
     }
 }
 

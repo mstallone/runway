@@ -613,7 +613,7 @@ final class ClaudeUsageMapperTests: XCTestCase {
 
         XCTAssertEqual(mapped.plan, "Pro")
         XCTAssertEqual(badge(mapped.lines, "Status"), "Rate limited, retry in ~10m")
-        XCTAssertEqual(text(mapped.lines, "Note"), "Live usage rate limited - retry in ~10m")
+        XCTAssertEqual(text(mapped.lines, "Note"), "Rate limited · retry in ~10m")
     }
 
     func testRateLimitedWarningTellsTheHeaderNotToOfferARefresh() {
@@ -627,7 +627,7 @@ final class ClaudeUsageMapperTests: XCTestCase {
 
         XCTAssertEqual(
             mapped.warning,
-            "Updates blocked by Anthropic. Be patient — manual refreshes will make it worse. Retrying in ~10m."
+            "Rate limited by Anthropic. Wait for automatic retry; manual refreshes extend the block. Retrying in ~10m."
         )
         XCTAssertEqual(mapped.warningAction, .wait)
         // The scope notice is the opposite case: the user re-logs in, then refreshes to pick it up.
@@ -1264,7 +1264,7 @@ final class ClaudeProviderTests: XCTestCase {
         // provider header warning (amber triangle) — without it the default dashboard is silently blank.
         XCTAssertEqual(
             snapshot.warning,
-            "Updates blocked by Anthropic. Be patient — manual refreshes will make it worse. Retrying in ~10m."
+            "Rate limited by Anthropic. Wait for automatic retry; manual refreshes extend the block. Retrying in ~10m."
         )
     }
 
@@ -1313,9 +1313,9 @@ final class ClaudeProviderTests: XCTestCase {
         // and the header warning flags the rate-limited state even when the note line isn't in the layout.
         let second = await provider.refresh()
         XCTAssertEqual(Self.progress(second.lines, "Session")?.used, 25)
-        XCTAssertEqual(text(second.lines, "Note")?.contains("rate limited"), true)
+        XCTAssertEqual(text(second.lines, "Note")?.localizedCaseInsensitiveContains("rate limited"), true)
         XCTAssertNil(badge(second.lines, "Status"))
-        XCTAssertEqual(second.warning?.hasPrefix("Updates blocked by Anthropic"), true)
+        XCTAssertEqual(second.warning?.hasPrefix("Rate limited by Anthropic"), true)
         // Cached bars from a clean fetch, but the notice on top of them is the rate limit's — the
         // header must not offer a refresh while this snapshot is on screen.
         XCTAssertEqual(second.resolvedWarningAction, .wait)
@@ -1325,7 +1325,7 @@ final class ClaudeProviderTests: XCTestCase {
         clock.set(t0.addingTimeInterval(60))
         let third = await provider.refresh()
         XCTAssertEqual(Self.progress(third.lines, "Session")?.used, 25)
-        XCTAssertEqual(third.warning?.hasPrefix("Updates blocked by Anthropic"), true)
+        XCTAssertEqual(third.warning?.hasPrefix("Rate limited by Anthropic"), true)
         XCTAssertEqual(third.resolvedWarningAction, .wait)
         XCTAssertEqual(httpClient.requests.filter { $0.url.path.hasSuffix("/api/oauth/usage") && $0.url.query == nil }.count, 2)
     }

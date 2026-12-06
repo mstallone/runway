@@ -59,7 +59,7 @@ final class ResetExpiryNotificationEvaluator {
                 states = try JSONDecoder().decode([String: State].self, from: data)
             } catch {
                 AppLog.error(.notifications, "reset reminder history could not be read: \(error.localizedDescription)")
-                storageError = "Reset reminder history could not be read. A previous reminder may appear again."
+                storageError = "Couldn’t read reminder history, so a reminder may repeat."
             }
         }
     }
@@ -146,7 +146,7 @@ final class ResetExpiryNotificationEvaluator {
             }
         }
         deliveryError = failed
-            ? "Reset reminders could not be delivered. Check Runway’s notification permission in System Settings. Runway will retry."
+            ? "Couldn’t deliver reset reminders. Enable notifications for Runway in System Settings."
             : nil
     }
 

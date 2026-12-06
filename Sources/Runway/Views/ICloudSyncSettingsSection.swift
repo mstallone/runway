@@ -14,9 +14,8 @@ struct ICloudSyncSettingsSection: View {
                     .imageScale(.small)
                     .foregroundStyle(.secondary)
                     .hoverTooltip(
-                        "Runway syncs each Mac's calculated usage history and latest usage snapshot "
-                            + "through your private iCloud database. Runway never shares your "
-                            + "credentials or logs."
+                        "Syncs your usage totals and current limits through your private iCloud. "
+                            + "Credentials and logs stay on this Mac."
                     )
             }
             .padding(.horizontal, 8)
@@ -37,7 +36,7 @@ struct ICloudSyncSettingsSection: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, density.controlRowPadding)
                 .animation(Motion.spring, value: sync.isSyncing)
-                Text("Shares usage history through iCloud, so you can see one combined summary for all your Macs.")
+                Text("Syncs usage through iCloud across your Macs and iPhone.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
@@ -116,7 +115,7 @@ struct ICloudSyncSettingsSection: View {
                 .font(.caption)
                 .foregroundStyle(Theme.notice)
             if sync.canRecoverIdentity {
-                Button("Recover Identity") {
+                Button("Restore Sync Access") {
                     Task { await sync.recoverIdentity() }
                 }
                 .controlSize(.small)

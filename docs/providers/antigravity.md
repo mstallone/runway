@@ -38,7 +38,7 @@ On first launch, Antigravity is auto-enabled when the `agy` executable is found 
 - **"Couldn't read Antigravity usage from `agy`…"**: `agy -p "/usage"` succeeded, but its output format did not contain any recognizable quota rows. Try updating `agy` and refreshing, or check the diagnostic log.
 - **"Antigravity usage is temporarily unavailable…"**: `agy -p "/usage"` timed out or exited with a transient error. Refresh again shortly.
 - **A meter shows "No data"**: that pool or window was not present in the latest `agy -p "/usage"` output. The other meters still update.
-- **Where did the Gemini Pro and Flash meters go?** They merged. Both models draw from the one shared Gemini pool, which is now the Session meter.
+- **No separate Gemini Pro and Flash meters**: both models draw from the shared Gemini pool, shown as `Session` and `Weekly`.
 - **Quotas look full after heavy use**: the 5-hour windows reset on a rolling basis and the weekly windows once a week. The reset time is on each meter.
 
 ## Under the hood

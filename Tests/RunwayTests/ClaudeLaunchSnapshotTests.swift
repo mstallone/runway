@@ -37,10 +37,10 @@ final class ClaudeLaunchSnapshotTests: ClaudeLaunchSnapshotTestCase {
         XCTAssertEqual(used(snapshot, "Weekly"), 40)
         XCTAssertNil(snapshot?.line(label: "Status"), "cached limits, not the bare badge")
         let notes = snapshot?.lines.filter { $0.label == "Note" } ?? []
-        XCTAssertEqual(notes, [.text(label: "Note", value: "Live usage rate limited - retry in ~10m")])
+        XCTAssertEqual(notes, [.text(label: "Note", value: "Rate limited · retry in ~10m")])
         XCTAssertEqual(
             snapshot?.warning,
-            "Updates blocked by Anthropic. Be patient — manual refreshes will make it worse. Retrying in ~10m."
+            "Rate limited by Anthropic. Wait for automatic retry; manual refreshes extend the block. Retrying in ~10m."
         )
         XCTAssertEqual(snapshot?.resolvedWarningAction, .wait)
         XCTAssertEqual(snapshot?.refreshedAt, ClaudeLaunchFixture.now.addingTimeInterval(-3600), "the limits' own time, not the 429's")

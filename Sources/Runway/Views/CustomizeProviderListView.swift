@@ -30,7 +30,7 @@ struct CustomizeProviderListView: View {
             ScreenCrossLinkRow(
                 systemImage: "gearshape",
                 title: "Settings",
-                subtitle: "Notifications, appearance and more",
+                subtitle: "General, appearance, notifications, and advanced",
                 action: { SettingsWindowLink.open() }
             )
         }

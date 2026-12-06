@@ -95,7 +95,7 @@ struct PopoverModalOverlay: View {
         case .resetAllCustomization:
             modalCard(
                 title: "Reset All Customization?",
-                message: "Turns providers back on for the tools you have installed and resets every provider's metrics and order. Are you sure?",
+                message: "Re-detects installed providers and resets all metrics and ordering to defaults.",
                 confirmTitle: "Reset All",
                 isDestructive: true,
                 onConfirm: onConfirmResetAll

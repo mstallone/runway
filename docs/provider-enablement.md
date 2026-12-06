@@ -28,5 +28,3 @@ The app persists three small lists in its settings:
 - **Enabled providers**: the providers currently on. The dashboard and menu bar read this.
 - **Known providers**: every provider this install has ever seen. This is what separates "new in this update" from "you turned it off". A provider missing from the enabled list but present in the known list is your choice, and the app leaves it alone. Only providers missing from both get the credential check, and the app marks each one known right away so the check never repeats.
 - Each provider implements a cheap, local-only probe (`hasLocalCredentials()`) that checks the same files, installed CLIs, keychain entries, saved keys, and environment variables its normal refresh reads, never the network.
-
-Older installs (from before first-run detection existed) started with every provider on and stored only the ones turned off. A one-time settings migration converts them to the lists above with the same providers on and off as before. Nothing visibly changes on the launch that migrates. Those installs then join the same new-provider detection.

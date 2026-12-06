@@ -27,7 +27,7 @@ If a local usage log exists but cannot be read, Runway writes one warning and sk
 
 Any provider refresh that takes 10 seconds or longer writes a Warning-level `[refresh]` line with the provider ID, elapsed milliseconds, and threshold. This is visible at the default Info level, so a slow log scan or network call can be found in a normal support log. The warning is diagnostic only. Other provider cards still update independently, and the slow provider is allowed to finish.
 
-Codex's menu-bar refresh stops waiting for its local history scan after five seconds, so a slow Codex log scan no longer trips the 10-second `[refresh]` line. Instead, look under `[plugin:codex]` for Warning-level lines reporting that the local history scan was deferred, that a refresh served the previous completed history while a scan was still running, and that a slow local history scan completed with its elapsed milliseconds.
+Codex's menu-bar refresh waits at most five seconds for its local history scan, so slow Codex scans log under `[plugin:codex]` instead of tripping the 10-second `[refresh]` warning. Look under `[plugin:codex]` for Warning-level lines reporting deferred scans, refreshes served from the prior completed scan, and slow scan durations.
 
 ## Subsystem tags
 

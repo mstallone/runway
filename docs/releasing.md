@@ -2,7 +2,7 @@
 
 Releases are automated. When you push a stable tag such as `v0.7.1` on `main`, the pipeline first extracts the `## v<version>` section of `CHANGELOG.md` (the categorized summary above `---`), failing before the build if it is missing or empty. It then tests, builds, signs, notarizes, and publishes the new version with its SHA-256 checksum, and embeds those notes into `appcast.xml` as Sparkle's update notes. Prerelease suffixes are rejected. The macOS pipeline is [.github/workflows/release.yml](../.github/workflows/release.yml), which calls the [iOS TestFlight pipeline](../.github/workflows/release-ios.yml) in parallel. The step-by-step is in the `release-swift` skill.
 
-Release tags are owner-managed. See [CONTRIBUTING.md](../CONTRIBUTING.md). Everything below is one-time setup for the maintainer's fork, not something contributors need.
+Release tags are owner-managed. See [CONTRIBUTING.md](../CONTRIBUTING.md). Everything below is one-time maintainer setup, not something contributors need.
 
 ## Release setup (one-time)
 
@@ -47,4 +47,4 @@ Store the original development and Developer ID provisioning profiles in 1Passwo
 
 The repository must be public (Sparkle fetches the DMG and appcast anonymously), and the update feed is served through GitHub Pages. Set Settings → Pages → Build and deployment → Source to **GitHub Actions**. The publishing workflows create and maintain the `update-feed` branch and deploy through the **Update Feed** environment. The landing page ships the same way: `website/` on `main` is published to `update-feed` by `.github/workflows/landing-page.yml` on merge, alongside the appcast and pricing supplement.
 
-The Pages site carries the custom domain **runway.page** (Settings → Pages → Custom domain, with Enforce HTTPS on; DNS is four A records on the apex plus a `www` CNAME to `mstallone.github.io`). GitHub serves the old `mstallone.github.io/runway/…` paths as redirects to `runway.page`. Shipped apps still poll the `mstallone.github.io` feed URL through that redirect, so never let the domain lapse or detach without first shipping a release that changes `SUFeedURL`. See [Updates](updates.md#where-updates-come-from).
+The Pages site carries the custom domain **runway.page** (Settings → Pages → Custom domain, with Enforce HTTPS on; DNS is four A records on the apex plus a `www` CNAME to `mstallone.github.io`). GitHub redirects `mstallone.github.io/runway/…` to `runway.page`. Shipped apps poll the `mstallone.github.io` feed URL through that redirect, so never let the domain lapse or detach without first shipping a release that changes `SUFeedURL`. See [Updates](updates.md#where-updates-come-from).

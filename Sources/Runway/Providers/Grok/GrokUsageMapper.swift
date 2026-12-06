@@ -75,7 +75,7 @@ enum GrokUsageMapper {
     /// Notice shown when the credits endpoint refuses a team principal. This is an account type,
     /// not a transient failure: the quota rows have nothing to show, and local spend still loads.
     static let teamBillingUnavailableWarning =
-        "Team accounts have no personal quota. Spend is still estimated from your Grok logs."
+        "Team accounts don’t have a personal quota. Spend is estimated from your Grok logs."
 
     static func planName(from response: HTTPResponse) -> String? {
         guard (200..<300).contains(response.statusCode),

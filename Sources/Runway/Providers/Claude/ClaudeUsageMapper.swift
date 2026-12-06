@@ -75,7 +75,7 @@ enum ClaudeUsageMapper {
     /// carrying it marks itself `.wait`, leaving the header triangle inert instead of offering the
     /// refresh this very sentence warns against.
     static func rateLimitedWarning(retryAfterSeconds: Int?) -> String {
-        let base = "Updates blocked by Anthropic. Be patient — manual refreshes will make it worse."
+        let base = "Rate limited by Anthropic. Wait for automatic retry; manual refreshes extend the block."
         guard let retryText = retryAfterSeconds.map(formatRateLimitMinutes) else { return base }
         return "\(base) Retrying in ~\(retryText)."
     }
@@ -91,7 +91,7 @@ enum ClaudeUsageMapper {
     /// flagged as possibly stale. Shared with `rateLimitedUsage` so the wording stays in one place.
     static func rateLimitedNote(retryAfterSeconds: Int?) -> MetricLine {
         let retryText = retryAfterSeconds.map(formatRateLimitMinutes)
-        let noteText = retryText.map { "Live usage rate limited - retry in ~\($0)" } ?? "Live usage rate limited - data may be stale"
+        let noteText = retryText.map { "Rate limited · retry in ~\($0)" } ?? "Rate limited · data may be stale"
         return .text(label: "Note", value: noteText)
     }
 

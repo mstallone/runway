@@ -508,9 +508,9 @@ enum MemoryStoreError: Error, LocalizedError, Equatable {
         case .documentIsReadOnly:
             return "This memory is read-only and cannot be saved."
         case .notAFact:
-            return "Only memory fact files can be deleted."
+            return "Only individual memory files can be deleted."
         case .unknownInstructionsPath:
-            return "Runway does not know where this harness keeps its instruction file."
+            return "Runway doesn’t know where this tool keeps its instruction file."
         case .indexContention:
             return "MEMORY.md is being rewritten by a live session right now. Try again in a moment."
         }

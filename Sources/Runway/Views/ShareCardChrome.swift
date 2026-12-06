@@ -26,7 +26,7 @@ struct ShareCardChrome<Content: View>: View {
         HStack(spacing: 6) {
             ProviderIcon(source: .providerMark("runway"), inset: 0)
                 .frame(width: 14, height: 14)
-            Text("Monitor Your AI Subscriptions with Runway")
+            Text("Track Your AI Usage with Runway")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }

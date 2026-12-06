@@ -156,7 +156,7 @@ struct UsageSyncReader: Sendable {
         }
         let unreadable = unreadableHistories + unreadableSnapshots
         let notice = unreadable == 0 ? nil :
-            "Some synced usage couldn’t be read here (\(unreadable) newer or unreadable payload\(unreadable == 1 ? "" : "s")). Update Runway on your Macs and this app."
+            "Some synced usage couldn’t be read (\(unreadable) newer or invalid \(unreadable == 1 ? "entry" : "entries")). Update Runway on your Macs and iPhone."
         return FetchResult(
             devices: loaded.sorted { $0.snapshot.updatedAt > $1.snapshot.updatedAt },
             combined: Self.combine(histories, now: now),

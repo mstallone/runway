@@ -27,7 +27,7 @@ struct AdvancedSettingsPane: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                SettingsCaption("Adds a global `runway` command agents can use to monitor limits.")
+                SettingsCaption("Installs the runway CLI so you and your agents can check limits from the terminal.")
                 if commandLineTool.status == .conflict {
                     SettingsInlineNotice("\(commandLineTool.destinationPath) already exists and wasn't installed by Runway.")
                 } else if let errorMessage = commandLineTool.errorMessage {
