@@ -19,6 +19,7 @@ final class PanelHeightController {
     private var anchorScreen: NSScreen?
     private var anchorTopLeft: NSPoint?
     private var morphSettleTask: Task<Void, Never>?
+    private var shadowNeedsInvalidation = false
     private(set) var isMorphing = false
     /// The height of the panel the user actually sees — the backdrop and the SwiftUI-clipped content,
     /// always ≤ the fixed window height. This is also the height that gets remembered per screen.
@@ -70,14 +71,24 @@ final class PanelHeightController {
 
         // The window takes the whole allowed height for the session; only the visual panel (backdrop +
         // SwiftUI content) opens at the remembered guess and animates from there.
-        panel.setFrame(
-            PanelGeometry.frame(topLeft: topLeft, width: Self.panelWidth, height: maximumHeight()),
-            display: false
-        )
+        let targetFrame = PanelGeometry.frame(topLeft: topLeft, width: Self.panelWidth, height: maximumHeight())
+        let frameChanged = panel.frame != targetFrame
+        if frameChanged {
+            panel.setFrame(targetFrame, display: false)
+        }
         let remembered = loadHeight(for: currentScreen()) ?? Self.defaultHeight
         let height = clampedHeight(remembered)
         visualHeight = height
         onVisualHeightChange?(height)
+        panel.invalidateShadow()
+        shadowNeedsInvalidation = false
+    }
+
+    /// Flushes a deferred shadow invalidation if the pre-show layout pass changed visual height
+    /// before `makeKeyAndOrderFront`.
+    func flushPendingShadowInvalidation() {
+        guard shadowNeedsInvalidation else { return }
+        shadowNeedsInvalidation = false
         panel.invalidateShadow()
     }
 
@@ -114,6 +125,12 @@ final class PanelHeightController {
         guard abs(visualHeight - rawHeight) > 0.5 else { return }
         visualHeight = rawHeight
         onVisualHeightChange?(rawHeight)
+        // Skip shadow invalidation and the settle timer when the panel is already hidden (e.g.
+        // close-time collapse settle or pre-show layout); mark dirty so the upcoming open flushes it.
+        guard panel.isVisible else {
+            shadowNeedsInvalidation = true
+            return
+        }
         // The shadow follows the window's rendered alpha shape — the visual panel, not the fixed
         // window frame — so refresh it as the shape animates (measured: no effect on morph cadence).
         panel.invalidateShadow()

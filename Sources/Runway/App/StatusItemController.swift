@@ -70,6 +70,8 @@ final class StatusItemController: NSObject {
     private let backdrop = PopoverBackdropView(cornerRadius: StatusItemController.cornerRadius)
     /// Token for the appearance-change observer; held to follow the documented removal pattern.
     private var appearanceObserver: NSObjectProtocol?
+    /// Monotonic counter cancelling any deferred hidden-settle work if the panel reopens first.
+    private var hideSettleGeneration: UInt64 = 0
     /// Corner radius of the panel surface; tuned to read like a system menu-bar popover. Shared with
     /// `DashboardView`, whose clip rounds the animated visual panel to the same shape.
     static let cornerRadius: CGFloat = 13
@@ -430,6 +432,7 @@ final class StatusItemController: NSObject {
             AppLog.error(.statusItem, "Cannot show panel: status item has no button")
             return
         }
+        hideSettleGeneration &+= 1
         let buttonRectOnScreen = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         // A button parked under the notch is no anchor: the panel would open centered below the
         // notch, seemingly out of nowhere. Anchor at the nearest visible notch edge instead.
@@ -468,6 +471,7 @@ final class StatusItemController: NSObject {
         UIProfiler.measure("open.layoutSubtree") {
             hostingController.view.layoutSubtreeIfNeeded()
         }
+        heightController.flushPendingShadowInvalidation()
 
         // `canBecomeKey` + `.nonactivatingPanel` makes this key without activating the app — no
         // activation race, so the dashboard receives keys on the first try.
@@ -495,6 +499,8 @@ final class StatusItemController: NSObject {
         // `panel.hidesOnDeactivate` is false, so `hidePanel()` is the sole hide path; guarding on
         // `isVisible` makes redundant dismiss paths idempotent.
         guard panel.isVisible else { return }
+        hideSettleGeneration &+= 1
+        let settleGeneration = hideSettleGeneration
         let closeStart = CFAbsoluteTimeGetCurrent()
         defer {
             if UIProfiler.enabled {
@@ -524,17 +530,19 @@ final class StatusItemController: NSObject {
         panel.orderOut(nil)
         outsideClickMonitor.stop()
         statusItem.button?.highlight(false)
-        // Flush close-time SwiftUI updates (card collapse, scroll/height/screen resets) while the
-        // panel is hidden so the next open starts with a clean layout tree. Must run before
-        // `finishClosing()` so height targets clamp against the closing display's anchor rather than
-        // the 800pt fallback.
-        hostingController.view.layoutSubtreeIfNeeded()
-        // Persist the post-settle collapsed height before `finishClosing()` clears anchor state and
-        // cancels any pending settle timer.
-        heightController.saveAfterHiddenSettle()
-        heightController.finishClosing()
         // Re-evaluate occlusion now that the panel is gone (brings the pill back if still hidden).
         occlusionMonitor.setSuppressed(false)
+        // Flush close-time SwiftUI updates (card collapse, scroll/height/screen resets) on the next
+        // runloop turn so `panel.orderOut(nil)` commits immediately without blocking dismissal.
+        // Guarded by `hideSettleGeneration` so an immediate reopen skips the stale settle.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hideSettleGeneration == settleGeneration, !self.panel.isVisible else {
+                return
+            }
+            self.hostingController.view.layoutSubtreeIfNeeded()
+            self.heightController.saveAfterHiddenSettle()
+            self.heightController.finishClosing()
+        }
     }
 
     /// Drops keyboard focus inside the panel so a clicked plain-styled control (a metric row's

@@ -12,7 +12,7 @@ struct TotalSpendPeriodTiles: View {
     let selection: TotalSpendPeriod?
     let select: (TotalSpendPeriod) -> Void
 
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @Environment(\.popoverCloseCount) private var popoverCloseCount
     @State private var hovered: TotalSpendPeriod?
 
     /// The gap between tiles; `JoinedTabShape` lays its tab out with the same value.
@@ -26,8 +26,8 @@ struct TotalSpendPeriodTiles: View {
         }
         // `NSPanel.orderOut` may not deliver a hover exit, so clear the highlight at the panel's
         // authoritative close signal instead of reopening with a tile still lit.
-        .onChange(of: popoverIsVisible) { _, isVisible in
-            if !isVisible { hovered = nil }
+        .onChange(of: popoverCloseCount) { _, _ in
+            hovered = nil
         }
     }
 

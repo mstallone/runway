@@ -13,7 +13,7 @@ struct HeaderView: View {
     @Environment(UpdaterController.self) private var updater
     @Environment(PopoverTransparencyStore.self) private var transparency
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @Environment(\.popoverCloseCount) private var popoverCloseCount
 
     @State private var isHovered = false
 
@@ -38,8 +38,8 @@ struct HeaderView: View {
             .animation(.easeOut(duration: 0.12), value: isHovered)
             // `NSPanel.orderOut` retains this SwiftUI tree and may not deliver a hover exit, so
             // clear the hover at the panel's authoritative close signal.
-            .onChange(of: popoverIsVisible) { _, isVisible in
-                if !isVisible { isHovered = false }
+            .onChange(of: popoverCloseCount) { _, _ in
+                isHovered = false
             }
             // This view is conditionally removed with the footer on Customize, and a removed view
             // gets no hover exit — reset here so the gear can't remount pre-highlighted.

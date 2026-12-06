@@ -216,4 +216,67 @@ final class UIPerformanceTests: XCTestCase {
         XCTAssertLessThan(regions[2].rect.width, regions[0].rect.width)
         XCTAssertLessThan(regions[2].rect.width, regions[1].rect.width)
     }
+
+    @MainActor
+    func testDashboardClockStartSkipsHalfMinuteInvalidationWithinThirtySeconds() {
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = DashboardClock(now: { now })
+        // First open establishes the baseline timestamps.
+        clock.start()
+        let initialHalfMinute = clock.halfMinute
+        clock.stop()
+
+        // Reopen 10s later: `halfMinute` must not change (avoids re-rendering every dated tile).
+        now = now.addingTimeInterval(10)
+        let didChangeWithin30s = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = clock.halfMinute
+        } onChange: {
+            didChangeWithin30s.withLock { $0 = true }
+        }
+        clock.start()
+        XCTAssertFalse(didChangeWithin30s.withLock { $0 })
+        XCTAssertEqual(clock.halfMinute, initialHalfMinute)
+        clock.stop()
+
+        // Reopen after 30s: `halfMinute` updates immediately.
+        now = initialHalfMinute.addingTimeInterval(30)
+        clock.start()
+        XCTAssertEqual(clock.halfMinute, now)
+        clock.stop()
+
+        // Backward system clock adjustment: `halfMinute` rebases immediately.
+        now = initialHalfMinute.addingTimeInterval(-5)
+        clock.start()
+        XCTAssertEqual(clock.halfMinute, now)
+        clock.stop()
+    }
+
+    @MainActor
+    func testPopoverCloseCountBumpsOnlyOnCloseNotOnOpen() {
+        let suite = "runway.tests.uiperf.closecount.\(UUID().uuidString)"
+        let defaults = UserDefaults(testSuiteName: suite)!
+        let store = PopoverTransparencyStore(defaults: defaults, reduceTransparency: false, increaseContrast: false)
+        XCTAssertEqual(store.popoverCloseCount, 0)
+
+        let didChangeOnOpen = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.popoverCloseCount
+        } onChange: {
+            didChangeOnOpen.withLock { $0 = true }
+        }
+        store.setPopoverShown(true)
+        XCTAssertFalse(didChangeOnOpen.withLock { $0 })
+        XCTAssertEqual(store.popoverCloseCount, 0)
+
+        // Closing bumps once; a redundant close is a no-op.
+        store.setPopoverShown(false)
+        XCTAssertEqual(store.popoverCloseCount, 1)
+        store.setPopoverShown(false)
+        XCTAssertEqual(store.popoverCloseCount, 1)
+
+        // Reopening does not bump.
+        store.setPopoverShown(true)
+        XCTAssertEqual(store.popoverCloseCount, 1)
+    }
 }

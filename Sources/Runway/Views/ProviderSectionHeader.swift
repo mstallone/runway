@@ -62,7 +62,7 @@ struct ProviderSectionHeader: View {
     @Environment(AppContainer.self) private var container
     /// Party easter egg: pulse the provider mark. Off by default everywhere else.
     @Environment(\.popoverPartyMode) private var partyMode
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @Environment(\.popoverCloseCount) private var popoverCloseCount
     @State private var isHovered = false
     /// Hidden while a refresh is in flight: the spinner already says "working on it".
     private var showsWarning: Bool { warning != nil && !refreshing }
@@ -194,8 +194,8 @@ struct ProviderSectionHeader: View {
         // row's rule). Clear the hover at the panel's authoritative close signal so a reopened
         // popover can't start with a marquee still holding a scroll position from the previous
         // session, which read as the name "starting from the middle".
-        .onChange(of: popoverIsVisible) { _, isVisible in
-            if !isVisible { isHovered = false }
+        .onChange(of: popoverCloseCount) { _, _ in
+            isHovered = false
         }
     }
 
