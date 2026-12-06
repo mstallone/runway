@@ -131,4 +131,18 @@ final class ProcessRunnerTests: XCTestCase {
         drain.cancel()
         XCTAssertEqual(drained.wait(timeout: .now() + 0.5), .success)
     }
+
+    func testWritingStdinToChildThatExitsImmediatelyDoesNotCrashHost() throws {
+        // A child exiting without reading stdin closes the pipe read end; writing to it must not
+        // kill the process with SIGPIPE or raise an uncaught NSFileHandleOperationException.
+        let runner = SystemProcessRunner()
+        let payload = String(repeating: "x", count: 128 * 1024)
+        let result = try runner.run(
+            executable: "/bin/sh",
+            arguments: ["-c", "exit 7"],
+            stdin: payload,
+            timeout: 5
+        )
+        XCTAssertEqual(result.exitCode, 7)
+    }
 }

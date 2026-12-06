@@ -9,13 +9,25 @@ final class LocalUsageServer {
     static let port: UInt16 = 6736
     private static let maxConcurrentConnections = 16
     private static let headLimit = 8192
+    private static let defaultHeadTimeout: Duration = .seconds(5)
 
     private let state: @MainActor () -> LocalUsageAPI.State
+    private let listenPort: UInt16
+    private let headTimeout: Duration
     private let queue = DispatchQueue(label: "runway.local-api")
     private var listener: NWListener?
-    private var activeConnections = 0
+    private var activeConnections: [ObjectIdentifier: (connection: NWConnection, timer: Task<Void, Never>)] = [:]
 
-    init(state: @escaping @MainActor () -> LocalUsageAPI.State) {
+    /// Actual port the listener bound to (useful when started with `port: 0` in tests).
+    var boundPort: UInt16? { listener?.port?.rawValue }
+
+    init(
+        port: UInt16 = LocalUsageServer.port,
+        headTimeout: Duration = LocalUsageServer.defaultHeadTimeout,
+        state: @escaping @MainActor () -> LocalUsageAPI.State
+    ) {
+        self.listenPort = port
+        self.headTimeout = headTimeout
         self.state = state
     }
 
@@ -23,7 +35,7 @@ final class LocalUsageServer {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
             host: "127.0.0.1",
-            port: NWEndpoint.Port(rawValue: Self.port)!
+            port: NWEndpoint.Port(rawValue: listenPort)!
         )
 
         let listener: NWListener
@@ -40,7 +52,7 @@ final class LocalUsageServer {
                 AppLog.info(.localAPI, "disabled: \(error.localizedDescription)")
             }
         }
-        listener.newConnectionHandler = { connection in
+        listener.newConnectionHandler = { [weak self] connection in
             Task { @MainActor [weak self] in
                 self?.accept(connection)
             }
@@ -49,25 +61,48 @@ final class LocalUsageServer {
         self.listener = listener
     }
 
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        let pending = activeConnections.values
+        activeConnections.removeAll()
+        for entry in pending {
+            entry.timer.cancel()
+            entry.connection.cancel()
+        }
+    }
+
     private func accept(_ connection: NWConnection) {
+        guard listener != nil else {
+            connection.cancel()
+            return
+        }
         connection.start(queue: queue)
-        guard activeConnections < Self.maxConcurrentConnections else {
+        guard activeConnections.count < Self.maxConcurrentConnections else {
             Self.send(LocalUsageAPI.busy, over: connection)
             return
         }
-        activeConnections += 1
+        let id = ObjectIdentifier(connection)
+        let timeout = headTimeout
+        let timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.finish(connection, with: nil)
+        }
+        activeConnections[id] = (connection, timer)
         receiveHead(connection, buffered: Data())
     }
 
     /// Reads until the end of the request head (`\r\n\r\n`). GET/OPTIONS bodies are irrelevant,
     /// so the head is all the router needs.
     private func receiveHead(_ connection: NWConnection, buffered: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.headLimit) { data, _, isComplete, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.headLimit) { [weak self] data, _, isComplete, error in
             Task { @MainActor [weak self] in
                 guard let self else {
                     connection.cancel()
                     return
                 }
+                guard self.activeConnections[ObjectIdentifier(connection)] != nil else { return }
                 var buffered = buffered
                 if let data {
                     buffered.append(data)
@@ -104,7 +139,10 @@ final class LocalUsageServer {
     }
 
     private func finish(_ connection: NWConnection, with response: LocalUsageAPI.Response?) {
-        activeConnections -= 1
+        guard let entry = activeConnections.removeValue(forKey: ObjectIdentifier(connection)) else {
+            return
+        }
+        entry.timer.cancel()
         if let response {
             Self.send(response, over: connection)
         } else {

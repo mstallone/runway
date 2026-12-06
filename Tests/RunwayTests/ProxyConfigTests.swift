@@ -33,6 +33,7 @@ final class ProxyConfigTests: XCTestCase {
         XCTAssertNil(ProxyConfig.load(text: #"{"proxy":{"enabled":true,"url":"ftp://127.0.0.1:21"}}"#)) // unsupported scheme
         XCTAssertNil(ProxyConfig.load(text: #"{"proxy":{"enabled":true}}"#))                            // no url
         XCTAssertNil(ProxyConfig.load(text: #"{"proxy":{"enabled":true,"url":"socks5://127.0.0.1:108080"}}"#)) // port out of range
+        XCTAssertNil(ProxyConfig.load(text: #"{"proxy":{"enabled":true,"url":"socks5://127.0.0.1:0"}}"#)) // port 0 invalid for proxy
         XCTAssertNil(ProxyConfig.load(text: "not json"))
         XCTAssertNil(ProxyConfig.load(text: nil))                                                       // no config file
         XCTAssertNil(ProxyConfig.load(text: "{}"))

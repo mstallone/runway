@@ -36,7 +36,7 @@ Returns the latest snapshots for every provider the ID names (same matching as `
 
 ### Everything else
 
-Methods other than `GET` and `OPTIONS` return **405**. Unknown routes return **404**. When the server is already handling its maximum of 16 concurrent connections, requests get **503**. Back off and retry.
+Methods other than `GET` and `OPTIONS` return **405**. Unknown routes return **404**. When the server is already handling its maximum of 16 concurrent connections, requests get **503**. Back off and retry. Connections that do not finish sending a request head within 5 seconds are closed to free their slot.
 
 ## Limits response shape
 

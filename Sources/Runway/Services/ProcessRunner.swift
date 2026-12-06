@@ -104,9 +104,13 @@ struct SystemProcessRunner: ProcessRunning, StdinProcessRunning {
         }
         if let stdinPipe, let input {
             // Payloads here are small (well under the 64KB pipe buffer), so a direct write cannot
-            // block; closing signals EOF so line-oriented children (`security -i`) finish.
-            stdinPipe.fileHandleForWriting.write(Data(input.utf8))
-            try? stdinPipe.fileHandleForWriting.close()
+            // block; closing signals EOF so line-oriented children (`security -i`) finish. Disable
+            // SIGPIPE and use the throwing write API so a child exiting early before reading stdin
+            // reports its own exit status instead of crashing the host with SIGPIPE or NSException.
+            let writeHandle = stdinPipe.fileHandleForWriting
+            _ = fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
+            try? writeHandle.write(contentsOf: Data(input.utf8))
+            try? writeHandle.close()
         }
         let rootIdentity = processIdentity(for: process.processIdentifier)
         let deadline = DispatchTime.now() + timeout

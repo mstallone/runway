@@ -1,9 +1,16 @@
+import Observation
 import XCTest
 @testable import Runway
 
 /// Covers the presentation gate in front of the status item: an unchanged presentation must not
 /// reach AppKit twice (no repeated tooltip re-registration or button layout), while any visible
 /// change — or a rebuilt button — applies again.
+@Observable
+@MainActor
+private final class ObservableCounter {
+    var value = 0
+}
+
 @MainActor
 final class StatusItemPresentationGateTests: XCTestCase {
     func testIdenticalPresentationAppliesOnce() {
@@ -89,6 +96,34 @@ final class StatusItemPresentationGateTests: XCTestCase {
         gate.invalidate()
         gate.submit(presentation)
         XCTAssertEqual(applied, 2)
+    }
+
+    func testDirectUpdatesDoNotMultiplyObservationLoops() async throws {
+        let box = ObservableCounter()
+        var renders = 0
+        let updater = StatusItemImageUpdater(
+            render: {
+                _ = box.value
+                renders += 1
+                return MenuBarStripPresentation(image: NSImage(size: NSSize(width: 10, height: 10)), toolTipRegions: [])
+            },
+            debounce: .milliseconds(20),
+            apply: { _ in true }
+        )
+
+        // Simulate initial render plus 4 direct update() calls (e.g., repeated notch rescues).
+        for _ in 0 ..< 5 {
+            updater.update()
+        }
+        XCTAssertEqual(renders, 5)
+
+        // One observable mutation must trigger exactly one debounced render, not 5.
+        box.value = 1
+        for _ in 0 ..< 40 where renders < 6 {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(renders, 6)
     }
 
     private func makePresentation() -> MenuBarStripPresentation {

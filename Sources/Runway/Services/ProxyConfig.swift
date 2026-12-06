@@ -72,7 +72,7 @@ struct ProxyConfig: Equatable, Sendable {
         // proxy, because guessing a port would send traffic somewhere the user didn't name.
         let port: UInt16
         if let explicit = url.port {
-            guard let valid = UInt16(exactly: explicit) else {
+            guard let valid = UInt16(exactly: explicit), valid > 0 else {
                 AppLog.warn(.config, "proxy off: proxy.enabled is true but proxy.url has a port out of range")
                 return nil
             }
