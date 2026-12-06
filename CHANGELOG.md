@@ -1,5 +1,55 @@
 # Changelog
 
+## v0.9.2
+
+### New Features
+- Slow polling to 30m for exhausted accounts until reset ([#228](https://github.com/mstallone/runway/pull/228)) by @mstallone
+- Pause background polling while displays are asleep or screen is locked ([#227](https://github.com/mstallone/runway/pull/227)) by @mstallone
+
+### Bug Fixes
+- Fix Memory Explorer symlinks, editor races, window shortcuts, and UI state ([#233](https://github.com/mstallone/runway/pull/233)) by @mstallone
+- Fix provider, pricing, CloudKit, and background polling reliability bugs ([#232](https://github.com/mstallone/runway/pull/232)) by @mstallone
+- Fix iOS sync wire currency decode, widget polish, and CI/TestFlight hardening ([#231](https://github.com/mstallone/runway/pull/231)) by @mstallone
+- Fix local API crash/timeout, stdin SIGPIPE, port 0 proxy, and duplicate status loops ([#230](https://github.com/mstallone/runway/pull/230)) by @mstallone
+- Fix data, sync, Keychain, account, and notification state-machine races ([#223](https://github.com/mstallone/runway/pull/223)) by @mstallone
+- Fix UI, panel, window, and Memory state-machine races ([#222](https://github.com/mstallone/runway/pull/222)) by @mstallone
+- Use a dashed On Demand divider inside grouped account cards ([#219](https://github.com/mstallone/runway/pull/219)) by @mstallone
+- Keep tile reset labels at a uniform font size ([#218](https://github.com/mstallone/runway/pull/218)) by @mstallone
+- Fill card width when an account has fewer limits than siblings ([#217](https://github.com/mstallone/runway/pull/217)) by @mstallone
+
+### Chores
+- Parallelize provider HTTP fetches, memoize Grok/Muse logs, fix CLI defaults, and clean up dead code/docs ([#234](https://github.com/mstallone/runway/pull/234)) by @mstallone
+- Refresh README hero and website mockup for new popover style ([#229](https://github.com/mstallone/runway/pull/229)) by @mstallone
+- Reduce popover open and close latency ([#226](https://github.com/mstallone/runway/pull/226)) by @mstallone
+- Optimize UI rendering, menu-bar rasterization, and idle wakeups ([#225](https://github.com/mstallone/runway/pull/225)) by @mstallone
+- Optimize scanners, ISO-8601, SQLite, pricing, and snapshot persistence ([#224](https://github.com/mstallone/runway/pull/224)) by @mstallone
+- Clean code comments across Sources/Runway ([#221](https://github.com/mstallone/runway/pull/221)) by @mstallone
+- Tighten website, docs, and UI copy ([#220](https://github.com/mstallone/runway/pull/220)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.9.1...v0.9.2](https://github.com/mstallone/runway/compare/v0.9.1...v0.9.2)
+
+- [cfe8b72](https://github.com/mstallone/runway/commit/cfe8b7213fccd0d7ecbb1603cbdde12feccaca0e) Parallelize provider HTTP fetches, memoize Grok/Muse logs, fix CLI defaults, and clean up dead code/docs (#234) by @mstallone
+- [514ae87](https://github.com/mstallone/runway/commit/514ae8757c6d9c915288f4ffbdcfe22d039a5c34) Fix Memory Explorer symlinks, editor races, window shortcuts, and UI state (#233) by @mstallone
+- [d04912b](https://github.com/mstallone/runway/commit/d04912b7c1fe834949f6e4792370f42d6988c586) Fix provider, pricing, CloudKit, and background polling reliability bugs (#232) by @mstallone
+- [c6d8a77](https://github.com/mstallone/runway/commit/c6d8a770e1008c71dcacc5b79a53523927ab5b10) Fix iOS sync wire currency decode, widget polish, and CI/TestFlight hardening (#231) by @mstallone
+- [5be0de6](https://github.com/mstallone/runway/commit/5be0de62e2aae54adb1837ae8db59c7205c2f35d) Fix local API crash/timeout, stdin SIGPIPE, port 0 proxy, and duplicate status loops (#230) by @mstallone
+- [62f2d41](https://github.com/mstallone/runway/commit/62f2d41e498ef6988934f028c572ee21db0578a8) Refresh README hero and website mockup for new popover style (#229) by @mstallone
+- [be98380](https://github.com/mstallone/runway/commit/be98380e7f19061426b18dc33961e602588a4d1f) Slow polling to 30m for exhausted accounts until reset (#228) by @mstallone
+- [8c15ca7](https://github.com/mstallone/runway/commit/8c15ca7819699dba5b416efe56e637989f45ff75) Pause background polling while displays are asleep or screen is locked (#227) by @mstallone
+- [4ac83a2](https://github.com/mstallone/runway/commit/4ac83a24a9ad2e40272c5d9b660491ff5a50c78c) Reduce popover open and close latency (#226) by @mstallone
+- [7976b5e](https://github.com/mstallone/runway/commit/7976b5e67595f3baa4911957499320ac26682a87) Optimize UI rendering, menu-bar rasterization, and idle wakeups (#225) by @mstallone
+- [1a2935b](https://github.com/mstallone/runway/commit/1a2935b4e4dfe5dc7239bddb4560ed359668aec8) Optimize scanners, ISO-8601, SQLite, pricing, and snapshot persistence (#224) by @mstallone
+- [202ae06](https://github.com/mstallone/runway/commit/202ae0698b15c02ab390c4d4d77f723fa3e0bf14) Fix data, sync, Keychain, account, and notification state-machine races (#223) by @mstallone
+- [f9800aa](https://github.com/mstallone/runway/commit/f9800aa650331ffbe590ea5ede5eeb9d5ab87f94) Fix UI, panel, window, and Memory state-machine races (#222) by @mstallone
+- [58dbc7d](https://github.com/mstallone/runway/commit/58dbc7d2b7a0e8befe2f7f2ab32339413e74e528) Clean code comments across Sources/Runway (#221) by @mstallone
+- [607bcbb](https://github.com/mstallone/runway/commit/607bcbb94a9f6e9dead8e67223b20308add7e2b0) Tighten website, docs, and UI copy (#220) by @mstallone
+- [ca1b380](https://github.com/mstallone/runway/commit/ca1b380bee922ecfc281df04a22d1c422c555eac) Use a dashed On Demand divider inside grouped account cards (#219) by @mstallone
+- [2b1c403](https://github.com/mstallone/runway/commit/2b1c40381c1be239995042907e0ac1d48c0faf8d) Keep tile reset labels at a uniform font size (#218) by @mstallone
+- [5837ee6](https://github.com/mstallone/runway/commit/5837ee6848c0649d604b9fdc0e2134ba37c1469c) Fill card width when an account has fewer limits than siblings (#217) by @mstallone
+
 ## v0.9.1
 
 ### New Features
