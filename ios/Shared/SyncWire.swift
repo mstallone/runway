@@ -75,6 +75,11 @@ struct ProviderSnapshotWire: Decodable {
     /// Whether `warning` is the Mac's neutral connect prompt rather than something needing a fix.
     var warningIsConnectPrompt: Bool?
     var lines: [MetricLineWire]
+    var lineTitles: [String: String]?
+
+    func displayTitle(for label: String) -> String {
+        lineTitles?[label] ?? label
+    }
 }
 
 extension ProviderSnapshotWire {
@@ -103,6 +108,7 @@ struct MetricValueWire: Decodable {
     var kind: MetricKindWire
     var label: String?
     var estimated: Bool
+    var currencyCode: String?
 }
 
 enum MetricKindWire: String, Decodable {
@@ -112,6 +118,46 @@ enum MetricKindWire: String, Decodable {
 struct ProgressFormatWire: Decodable {
     var kind: MetricKindWire
     var suffix: String?
+    var currencyCode: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, suffix, code
+    }
+
+    init(kind: MetricKindWire, suffix: String? = nil, currencyCode: String? = nil) {
+        self.kind = kind
+        self.suffix = suffix
+        self.currencyCode = currencyCode
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawKind = try container.decode(String.self, forKey: .kind)
+        switch rawKind {
+        case "percent":
+            kind = .percent
+            suffix = nil
+            currencyCode = nil
+        case "dollars":
+            kind = .dollars
+            suffix = nil
+            currencyCode = nil
+        case "currency":
+            kind = .dollars
+            suffix = nil
+            currencyCode = try container.decodeIfPresent(String.self, forKey: .code)
+        case "count":
+            kind = .count
+            suffix = try container.decodeIfPresent(String.self, forKey: .suffix)
+            currencyCode = nil
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unsupported progress format kind: \(rawKind)"
+            )
+        }
+    }
 }
 
 /// The rendered rows a Mac's dashboard shows, in wire form. Unknown line types decode as
@@ -156,11 +202,15 @@ enum MetricLineWire: Decodable {
                 expiriesAt: try container.decodeIfPresent([Date].self, forKey: .expiriesAt) ?? []
             )
         case "progress":
+            guard let format = try? container.decode(ProgressFormatWire.self, forKey: .format) else {
+                self = .unsupported
+                return
+            }
             self = .progress(
                 label: label,
                 used: try container.decode(Double.self, forKey: .used),
                 limit: try container.decode(Double.self, forKey: .limit),
-                format: try container.decode(ProgressFormatWire.self, forKey: .format),
+                format: format,
                 resetsAt: try container.decodeIfPresent(Date.self, forKey: .resetsAt),
                 periodDurationMs: try container.decodeIfPresent(Int.self, forKey: .periodDurationMs)
             )
@@ -192,7 +242,16 @@ struct ChartPointWire: Decodable {
 
 enum UsageFormat {
     static func dollars(_ value: Double) -> String {
-        "$" + value.formatted(.number.precision(.fractionLength(value >= 1_000 ? 0 : 2)))
+        currency(value, code: nil)
+    }
+
+    static func currency(_ value: Double, code: String?) -> String {
+        let resolvedCode = code?.uppercased() ?? "USD"
+        let style = FloatingPointFormatStyle<Double>.Currency(code: resolvedCode, locale: Locale(identifier: "en_US"))
+        if abs(value) >= 1_000 {
+            return value.formatted(style.precision(.fractionLength(0)))
+        }
+        return value.formatted(style)
     }
 
     /// Counts below a million print in full with thousands separators ("58,342"); larger ones
@@ -211,7 +270,7 @@ enum UsageFormat {
     static func value(_ value: MetricValueWire) -> String {
         switch value.kind {
         // "~" marks spend imputed locally by the Mac rather than measured or billed.
-        case .dollars: return (value.estimated ? "~" : "") + dollars(value.number)
+        case .dollars: return (value.estimated ? "~" : "") + currency(value.number, code: value.currencyCode)
         case .percent: return String(format: "%.0f%%", value.number)
         case .count: return tokens(value.number) + (value.label.map { " \($0)" } ?? "")
         }
@@ -226,7 +285,8 @@ enum UsageFormat {
     static func remaining(_ remaining: Double, limit: Double, format: ProgressFormatWire) -> String {
         switch format.kind {
         case .percent: return String(format: "%.0f%% left", limit > 0 ? remaining / limit * 100 : 0)
-        case .dollars: return "\(dollars(remaining)) of \(dollars(limit)) left"
+        case .dollars:
+            return "\(currency(remaining, code: format.currencyCode)) of \(currency(limit, code: format.currencyCode)) left"
         case .count:
             let suffix = format.suffix.map { " \($0)" } ?? ""
             return "\(tokens(remaining)) of \(tokens(limit))\(suffix) left"

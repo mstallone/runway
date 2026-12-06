@@ -74,7 +74,7 @@ private struct InlineUsageView: View {
     var body: some View {
         // The one line of context-free text: tokens need their unit spelled out here, an
         // incomplete total carries the warning glyph, and a cached value carries its fetch age.
-        var line = Text("Runway · Today \(dayValue(usage.today, mode: mode))\(mode == .tokens ? " tok" : "")")
+        var line = Text("Runway · Today \(dayValue(usage.today, mode: mode))\(mode == .tokens && usage.today != nil ? " tok" : "")")
         if usage.partial {
             line = line + Text(" ") + Text(Image(systemName: "exclamationmark.triangle.fill"))
         }
@@ -230,7 +230,8 @@ private struct SmallUsageView: View {
             guard usage.today?.cost != nil, let tokens = usage.today?.tokens, tokens > 0 else { return nil }
             return "\(UsageFormat.tokens(Double(tokens))) tokens"
         case .tokens:
-            guard let cost = usage.today?.cost else { return "tokens" }
+            guard let today = usage.today else { return nil }
+            guard let cost = today.cost else { return "tokens" }
             return "tokens · \(UsageFormat.dollars(cost))"
         }
     }

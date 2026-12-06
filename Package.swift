@@ -51,9 +51,18 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        .target(
+            name: "RunwayIOSSyncWire",
+            path: "ios/Shared",
+            exclude: ["UsageSyncReader.swift"],
+            sources: ["SyncWire.swift"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .testTarget(
             name: "RunwayTests",
-            dependencies: ["Runway"],
+            dependencies: ["Runway", "RunwayIOSSyncWire"],
             path: "Tests/RunwayTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)

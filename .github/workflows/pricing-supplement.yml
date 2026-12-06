@@ -1,8 +1,8 @@
 # Publishes the pricing supplement to the update feed whenever it changes on main.
 #
-# Installed apps fetch https://mstallone.github.io/runway/pricing_supplement.json on their daily
+# Installed apps fetch https://mstallone.github.io/runway/pricing_supplement.json on their hourly
 # pricing refresh, so merging a change to the supplement updates Cursor-native model pricing (auto,
-# composer-*, github_bugbot), fast multipliers, and model alias rules in the field within ~a day —
+# composer-*, github_bugbot), fast multipliers, and model alias rules in the field within ~an hour —
 # no tag, no release, no Sparkle involvement.
 #
 # Concurrency: shares the content group with Publish Landing Page, deliberately NOT the release
@@ -16,6 +16,7 @@ on:
     branches: [main]
     paths:
       - Sources/Runway/Resources/pricing_supplement.json
+      - script/publish_update_feed.sh
       - .github/workflows/pricing-supplement.yml
   workflow_dispatch:
 
@@ -29,6 +30,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -59,54 +61,10 @@ jobs:
                 f"{len(supplement['alias_rules'])} alias rules.")
           PY
 
-      # Publish the FULL desired state of the branch instead of layering with keep_files: carry the
-      # live appcast forward, then lay down the current main-branch content. See landing-page.yml
-      # for why (deleted website files must disappear; transport failures must abort rather than
-      # publish without the live appcast).
-      - name: Assemble update feed
+      # Publish the FULL desired state of the branch atomically on top of the fetched update-feed
+      # commit whose appcast.xml was carried forward, retrying on non-fast-forward so a concurrent
+      # release push can never be silently overwritten.
+      - name: Publish update feed branch
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p public
-          set +e
-          git ls-remote --exit-code --heads origin update-feed > /dev/null
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            git fetch --depth 1 origin update-feed
-            if git cat-file -e FETCH_HEAD:appcast.xml 2>/dev/null; then
-              git show FETCH_HEAD:appcast.xml > public/appcast.xml
-            else
-              echo "update-feed exists but has no appcast.xml yet (pre-first-release); continuing."
-            fi
-          elif [ "$status" -eq 2 ]; then
-            echo "update-feed branch does not exist yet; bootstrapping it without an appcast."
-          else
-            echo "Cannot query origin for the update-feed branch (exit $status); aborting instead of risking the live appcast." >&2
-            exit 1
-          fi
-          cp -R website/. public/
-          cp Sources/Runway/Resources/pricing_supplement.json public/pricing_supplement.json
-          # Keep the mock's footer on the latest released version instead of whatever the source
-          # carried when it was last edited. No release yet (HTTP 404) is a legitimate bootstrap
-          # state — keep the source's literal; any other API failure aborts loudly.
-          set +e
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1)"
-          api_status=$?
-          set -e
-          if [ "$api_status" -eq 0 ]; then
-            ./script/stamp_website_version.sh public/index.html "${latest#v}"
-          elif echo "$latest" | grep -q "HTTP 404"; then
-            echo "No published release yet; keeping the source's version literal."
-          else
-            echo "Failed to query the latest release: $latest" >&2
-            exit 1
-          fi
-
-      - name: Publish update feed branch
-        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.0.0
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: update-feed
-          publish_dir: ./public
-          keep_files: false
+        run: ./script/publish_update_feed.sh

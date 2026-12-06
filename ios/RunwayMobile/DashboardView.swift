@@ -109,7 +109,7 @@ struct DashboardView: View {
                 Text(cost.map(UsageFormat.dollars) ?? "\(UsageFormat.tokens(Double(tokens))) tokens")
                     .font(.headline)
                     .monospacedDigit()
-                if cost != nil {
+                if cost != nil, tokens > 0 {
                     Text("\(UsageFormat.tokens(Double(tokens))) tokens")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -180,7 +180,7 @@ private struct ProviderCard: View {
     var body: some View {
         DisclosureGroup {
             ForEach(Array(provider.lines.enumerated()), id: \.offset) { _, line in
-                MetricLineRow(line: line)
+                MetricLineRow(line: line, titleOverrides: provider.lineTitles)
             }
             if let warning = provider.warning {
                 NoticeLabel(message: warning, isConnectPrompt: provider.warningIsConnectPrompt == true)
