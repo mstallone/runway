@@ -48,7 +48,7 @@ enum SakanaUsageError: Error, LocalizedError, Equatable {
         case .connectionFailed:
             return ProviderUsageErrorText.connectionFailed
         case .invalidResponse:
-            return "Sakana Console returned an unsupported billing response. The private console format may have changed."
+            return "Couldn’t read Sakana Console usage. Try again later or update Runway."
         case .requestFailed(let status):
             return ProviderUsageErrorText.requestFailed(statusCode: status)
         }

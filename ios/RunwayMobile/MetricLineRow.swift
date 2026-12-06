@@ -53,7 +53,7 @@ struct MetricLineRow: View {
                 .font(.subheadline)
                 // No hover on iOS: the triangle must explain itself inline.
                 if !unknownModels.isEmpty {
-                    Text("Unpriced models not included: \(unknownModels.joined(separator: ", "))")
+                    Text("Excludes unpriced models: \(unknownModels.joined(separator: ", "))")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }

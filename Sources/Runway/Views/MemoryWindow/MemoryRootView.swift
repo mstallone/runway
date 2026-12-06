@@ -181,7 +181,7 @@ struct MemoryRootView: View {
     private var detail: some View {
         switch detailState {
         case .scanning:
-            ProgressView("Scanning For Agent Memory…")
+            ProgressView("Scanning for Agent Memory…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.traySurface)
                 .transition(.opacity)
@@ -190,7 +190,7 @@ struct MemoryRootView: View {
                 Label("No Agent Memory Found", systemImage: "brain")
             } description: {
                 Text(store.loadError
-                    ?? "No harness on this Mac keeps memory or instruction files Runway knows how to read.")
+                    ?? "No supported AI tools on this Mac have memory or instruction files yet.")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.traySurface)

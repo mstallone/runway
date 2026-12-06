@@ -76,13 +76,13 @@ struct DashboardView: View {
             if model.combined.last30Cost != nil {
                 // State the rule, not a blanket claim: some synced providers impute spend from
                 // token counts (Claude, Codex), others report billed costs (OpenCode).
-                Text("Where providers don’t report billed costs, dollars are estimated at API rates.")
+                Text("Estimated at API rates when a provider doesn’t report billed spend.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             if !model.combined.unknownModels.isEmpty {
                 Label(
-                    "Spend for unpriced models isn’t included: \(model.combined.unknownModels.joined(separator: ", "))",
+                    "Excludes unpriced models: \(model.combined.unknownModels.joined(separator: ", "))",
                     systemImage: "exclamationmark.triangle"
                 )
                 .font(.caption2)

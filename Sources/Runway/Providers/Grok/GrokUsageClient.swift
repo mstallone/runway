@@ -24,7 +24,7 @@ enum GrokUsageError: Error, LocalizedError, Equatable {
         case .connectionFailed:
             return "Grok billing request failed. Check your connection."
         case .invalidResponse:
-            return "Grok billing response changed."
+            return "Couldn’t read Grok usage. Try again later or update Runway."
         case .requestFailed(let statusCode):
             return "Grok billing request failed (HTTP \(statusCode)). Try again later."
         }

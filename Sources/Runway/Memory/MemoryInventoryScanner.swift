@@ -514,7 +514,7 @@ struct MemoryInventoryScanner: Sendable {
                 .max { sources[$0].homePath.count < sources[$1].homePath.count }
             if let match {
                 sources[match].footnote = sources[match].footnote
-                    ?? "Some folders under this home could not be listed. Check the log for details."
+                    ?? "Some folders here couldn’t be read. Check the log for details."
             }
         }
     }

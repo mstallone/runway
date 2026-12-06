@@ -13,7 +13,7 @@ enum MemoryEditorError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noSavableDocument:
-            return "The memory to save is no longer available, so nothing was written."
+            return "This memory isn’t available to save."
         case .conflictDetected:
             return "This file changed on disk; choose Reload or Overwrite in the editor."
         }
@@ -136,7 +136,7 @@ struct MemoryEditorView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This removes the fact file and its MEMORY.md index line.")
+                Text("Deletes this memory file and removes its entry from MEMORY.md.")
             }
             .alert("Something Went Wrong", isPresented: presentingActionError) {
                 Button("OK", role: .cancel) {}
@@ -156,7 +156,7 @@ struct MemoryEditorView: View {
             ContentUnavailableView {
                 Label("Memory Not Found", systemImage: "questionmark.folder")
             } description: {
-                Text("This memory is no longer on disk.")
+                Text("This memory file couldn’t be found.")
             }
         } else {
             ContentUnavailableView {

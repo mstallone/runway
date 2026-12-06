@@ -13,7 +13,7 @@ Tracks Grok Build credit usage using the login from the Grok CLI.
 
 When Grok reports your subscription tier, Runway shows it in the provider's header.
 
-The weekly shared pool is the limit Grok enforces for unified-billing accounts. The old monthly credits meter is no longer shown. Accounts not yet migrated to unified billing have no weekly pool, so the Weekly tile reads "No data".
+Runway tracks the shared weekly pool enforced by Grok's unified billing. Accounts on monthly billing have no weekly pool, so the Weekly tile reads "No data".
 
 ## Where credentials come from
 
@@ -29,7 +29,7 @@ Each period is one tile showing cost and tokens together (`$4.08 · 1.2M tokens`
 
 - **"Session expired" / auth errors**: run `grok login` again, then refresh.
 - **Weekly shows "No data"**: your account still reports a monthly period, which means it has not been migrated to unified weekly billing yet.
-- **"Team accounts have no personal quota" on a team or business login**: Grok's billing endpoint only reports a personal quota, and answers a team login with `HTTP 412` ("No personal team"). That is an account type, not a failed login. Runway shows this notice in place of Weekly, Extra Usage, and Rate Limit Resets, keeps the plan name, and still fills Usage Trend, Today, Yesterday, and Last 30 Days from local session logs. The notice has no Refresh button because refreshing cannot change it.
+- **"Team accounts don't have a personal quota." on a team or business login**: Grok's billing endpoint only reports a personal quota, and answers a team login with `HTTP 412` ("No personal team"). That is an account type, not a failed login. Runway shows this notice in place of Weekly, Extra Usage, and Rate Limit Resets, keeps the plan name, and still fills Usage Trend, Today, Yesterday, and Last 30 Days from local session logs. The notice has no Refresh button because refreshing cannot change it.
 - **Spend tiles show "No data"**: complete a Grok CLI turn so its usage is saved under `~/.grok/sessions/`, then refresh. On older Grok CLI versions, Runway needs token-bearing rows in `~/.grok/logs/unified.jsonl`.
 
 ## Under the hood
@@ -40,6 +40,6 @@ The "Rate Limit Resets" row comes from a best-effort `POST https://grok.com/prod
 
 Enable **Reset Expiry Reminders** in [Notifications settings](../settings.md#reset-expiry-reminders) for reminders 48 hours, 24 hours, 2 hours, 1 hour, and 15 minutes before a known token expiry. Each reminder replaces the previous one for that expiry. Use the reset on grok.com before it expires.
 
-When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved; independent model pools affect only their own session bar. See [Dashboard](../dashboard.md) for details.
+When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
 
 If this account is pinned and its login becomes unavailable, its menu-bar icon stays visible but faded, with no usage values, until a refresh confirms a usable login. See [Menu Bar](../menu-bar.md#login-unavailable).

@@ -144,7 +144,7 @@ enum WidgetNotice {
         case .accountChanged: "iCloud account changed"
         case .waitingForMacs: "Waiting for your Macs"
         case .noRecentUsage: "No recent usage"
-        case .updateApp: "Update this app"
+        case .updateApp: "Update Runway"
         case .unavailable: "iCloud unavailable"
         case .unreachable: "Can’t reach iCloud"
         }

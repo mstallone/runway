@@ -174,7 +174,7 @@ struct SecurityKeychainAccessor: KeychainReading {
             // the item as the neutral deferral (Connect state), never a permission warning whose
             // Always Allow advice this build cannot honor.
             coordinator.recordContention(ticket)
-            throw KeychainError.readFailed("This build can't hold keychain approvals (ad-hoc signature). Use a signed build to connect.")
+            throw KeychainError.readFailed("Ad-hoc builds can’t save Keychain approvals. Use a signed release of Runway.")
         }
         if status != errSecSuccess && status != errSecItemNotFound && gateTurn != .available {
             // The refresh was cancelled before this read reached Security.framework. A synthetic

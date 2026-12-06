@@ -17,7 +17,7 @@ struct CustomizeHintCard: View {
         DismissableHintCard(
             systemImage: "slider.horizontal.3",
             title: "Welcome to Runway",
-            message: "We set you up with the AI tools found on your Mac. Add or hide providers any time.",
+            message: "Enabled the AI tools found on your Mac. Add or hide providers anytime.",
             buttonTitle: "Open Customize",
             action: { withAnimation(Motion.modeSwitch) { layout.screen = .customize } },
             onDismiss: { withAnimation(Motion.spring) { container.onboarding.dismissCustomizeHint() } }

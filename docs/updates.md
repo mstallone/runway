@@ -12,6 +12,6 @@ Runway updates itself with [Sparkle](https://sparkle-project.org), the standard 
 
 ## Where updates come from
 
-Runway publishes update builds on its GitHub releases and serves the list of versions (the appcast) from `https://mstallone.github.io/runway/appcast.xml`. That address is baked into every shipped app. Today it redirects to `https://runway.page/appcast.xml`, the same GitHub Pages site as the [runway.page](https://runway.page/) landing page. While the redirect is in place, the feed depends on the domain, so keep `runway.page` registered and working. If the domain must ever go away, detach it in the Pages settings so the `mstallone.github.io` address serves the feed directly again. Never leave a dead domain configured.
+Runway publishes update builds on GitHub Releases and serves the appcast from `https://mstallone.github.io/runway/appcast.xml` (redirected to `https://runway.page/appcast.xml`). That address is baked into every shipped app.
 
 Each download is signed two ways, Apple notarization plus Runway's own Sparkle signature, and the app refuses anything that does not match. Updates are only available in the official signed release build, not in local developer builds.

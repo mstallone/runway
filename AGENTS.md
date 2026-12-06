@@ -4,7 +4,7 @@ Runway is a SwiftPM SwiftUI menu-bar app for macOS. It shows usage widgets for A
 
 AGENTS.md is the only place for agent instructions. CLAUDE.md contains `@AGENTS.md` and nothing else.
 
-Active development happens on `main`. The old Tauri edition is frozen on the `tauri-legacy` branch.
+Active development happens on `main`.
 
 ## Architecture
 
@@ -30,10 +30,9 @@ Provider modules live under `Sources/Runway/Providers/<Name>/`.
 
 Releases ship from `.github/workflows/release.yml` with a Sparkle appcast on `update-feed`. Cut them with the release-swift skill. `docs/releasing.md` covers the secrets and one-time setup.
 
-- Versions are `0.7.x` and up. Never reuse a `0.6.x` number. Those belong to the Tauri edition (final release `v0.6.28`).
+- Versions are `0.7.x` and up (never reuse `0.6.x`).
 - Never bump the version on your own. Propose a number and wait for the owner's explicit approval before tagging or releasing.
 - Tags are plain `vMAJOR.MINOR.PATCH` and become the GitHub "Latest" release. No prerelease suffixes and no Sparkle beta channel.
-- Do not carry over the upstream fork's Tauri `latest.json`, release assets, appcast entries, or signing identity.
 - Never leave a release in Draft or with empty notes. The release-swift skill writes the changelog and verifies the published release.
 
 ## Testing changes

@@ -404,13 +404,13 @@ struct RateLimitResetsDetail: View {
         case .success:
             claimedExpiries.insert(date)
             nothingToReset = true
-            banner = .init(text: "Reset claimed. Enjoy!", icon: "checkmark.circle.fill", tint: .green)
+            banner = .init(text: "Usage limits reset.", icon: "checkmark.circle.fill", tint: .green)
         case .nothingToReset:
             nothingToReset = true
-            banner = .init(text: "Your usage doesn't need a reset yet", icon: "info.circle.fill", tint: .accentColor)
+            banner = .init(text: "Your usage doesn't need a reset yet.", icon: "info.circle.fill", tint: .accentColor)
         case .noCredit:
             claimedExpiries.insert(date)
-            banner = .init(text: "That reset is no longer available", icon: "exclamationmark.triangle.fill", tint: .orange)
+            banner = .init(text: "That reset isn't available.", icon: "exclamationmark.triangle.fill", tint: .orange)
         case .failed:
             banner = .init(text: "Couldn't reset usage. Please try again.", icon: "xmark.circle.fill", tint: .red)
         }

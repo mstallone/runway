@@ -93,10 +93,10 @@ final class ICloudUsageSyncStore {
         // identity store there would send the user after the wrong thing entirely.
         guard identityIsProvisional else {
             return writeError
-                ?? "Runway couldn’t remove this Mac’s existing iCloud record yet. It will try again later."
+                ?? "Couldn’t remove this Mac’s synced data from iCloud yet. Runway will retry later."
         }
-        return "Runway couldn’t remove this Mac’s existing iCloud record yet. It will try again "
-            + "when this Mac’s saved identity can be recovered."
+        return "Couldn’t remove this Mac’s synced data from iCloud yet. "
+            + "Runway will retry once sync access is restored."
     }
     private(set) var invalidRecordMessages: [String] = []
     private(set) var documents: [UsageHistoryDocument] = []
@@ -249,8 +249,8 @@ final class ICloudUsageSyncStore {
                 AppLog.warn(.config, "iCloud opt-out could not remove this Mac's record: its sync identity is unresolved")
                 defaults.set(true, forKey: Self.pendingOptOutKey)
                 pendingOptOutDeletion = true
-                identityError = "Runway couldn’t identify this Mac, so its existing iCloud record "
-                    + "wasn’t removed. It will be removed once the saved identity can be recovered."
+                identityError = "Couldn’t remove this Mac’s synced data from iCloud yet. "
+                    + "Runway will remove it once sync access is restored."
                 startPendingOptOutRetries()
                 return
             }
@@ -479,7 +479,7 @@ final class ICloudUsageSyncStore {
                 // would mint a fresh id and publish a second record for a Mac that already has one,
                 // so this fails into the provisional path exactly like an unreadable item.
                 guard let normalized = normalizedDeviceID(stored) else {
-                    throw KeychainError.readFailed("This Mac's stored sync identity is not a valid identifier.")
+                    throw KeychainError.readFailed("This Mac’s saved iCloud Sync ID is invalid.")
                 }
                 return DeviceIdentityResolution(
                     id: normalized, error: nil, isProvisional: false, canRecoverLegacyIdentity: false
@@ -510,7 +510,7 @@ final class ICloudUsageSyncStore {
             }
             if let migrated {
                 guard let normalized = normalizedDeviceID(migrated) else {
-                    throw KeychainError.readFailed("This Mac's previous sync identity is not a valid identifier.")
+                    throw KeychainError.readFailed("This Mac’s saved iCloud Sync ID is invalid.")
                 }
                 return DeviceIdentityResolution(
                     id: normalized, error: nil, isProvisional: false, canRecoverLegacyIdentity: false
@@ -529,8 +529,8 @@ final class ICloudUsageSyncStore {
                 // preferences reset.
                 return DeviceIdentityResolution(
                     id: saved,
-                    error: "Runway couldn’t save this Mac’s sync identity. "
-                        + "Sync can create a duplicate device if you reset app preferences.",
+                    error: "Couldn’t save this Mac’s iCloud Sync ID. "
+                        + "Resetting preferences may list this Mac twice.",
                     isProvisional: false,
                     canRecoverLegacyIdentity: false
                 )
@@ -539,8 +539,8 @@ final class ICloudUsageSyncStore {
             // published. Keep it out of the defaults and out of the cloud until the lookup works.
             return DeviceIdentityResolution(
                 id: UUID().uuidString.lowercased(),
-                error: "Runway couldn’t identify this Mac for iCloud Sync. It won’t publish usage until "
-                    + "its local identity storage is available again.",
+                error: "Couldn’t identify this Mac for iCloud Sync. "
+                    + "Usage won’t sync until local storage is available.",
                 isProvisional: true,
                 canRecoverLegacyIdentity: legacyRecoveryFailed
             )

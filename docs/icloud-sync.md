@@ -2,7 +2,7 @@
 
 **Sync Across Macs** is on by default. You can turn it off in Settings. While it is on, each device keeps one record in Runway's private CloudKit database, part of your own iCloud account, and reads the records written by your other devices. Runway keeps a random device ID in its private Application Support data, so the same Mac keeps updating its existing record after you reset preferences or reinstall. There is no folder picker, pairing code, or separate account.
 
-Upgrades from either older Keychain-backed device-ID format copy the saved ID into the current file without reading a Keychain secret. If both that saved copy and the current file are missing, Settings pauses publishing and offers **Recover Identity**. That action may show a macOS Keychain approval dialog. Automatic sync never requests the legacy value.
+If both this Mac's device-ID file and saved preference copy are missing while a Keychain sync ID exists, Settings pauses publishing and offers **Restore Sync Access**, which may show a macOS Keychain approval dialog. Automatic sync never prompts for Keychain access.
 
 Each device's record has two parts:
 

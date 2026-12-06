@@ -49,7 +49,7 @@ Runway uses the same read-only JSON requests as the current Meta developer dashb
 
 Five-hour and weekly percentages are `weighted_used / weighted_limit × 100` from the `subscription_quota` object. Reset times and the source observation time come from the same object. Runway retains the precise percentage; Meta's page rounds down to whole percentages. Numeric-only tier IDs are not displayed as plan names.
 
-These are undocumented dashboard APIs, verified against the live dashboard in September 2026. They replace the older `llm_sess` / embedded HTML approach in OpenUsage PR #1248, which no longer matched the current website during testing. Missing quota or a changed response produces an explicit warning, never invented zero usage. Cookies are never forwarded through redirects, and requests use no shared cookie jar or disk cache.
+These are undocumented Meta dashboard endpoints. Missing quota or a changed response produces an explicit warning, never invented zero usage. Cookies are never forwarded through redirects, and requests use no shared cookie jar or disk cache.
 
 Remote fetches have a 15-minute minimum interval, including manual refreshes and failures. Concurrent refreshes share one fetch sequence, and cancellation of its owning refresh cancels the underlying work. Authentication rejection tries another browser profile; network errors and rate limits stop the sequence. A 429 honors `Retry-After` (seconds or HTTP date), capped at one hour, with at least the same 15-minute cooldown. Transient failures retain the last reported meters, their original timestamp, and a warning. Logging out or selecting a new cookie clears the old meters. A temporary cookie-read failure hides them but preserves the session-bound cache and retry deadline; those are reused only if the same cookie becomes readable again. Local history continues refreshing independently. The request floor/cache are per running app process; relaunching starts a new process.
 
@@ -65,6 +65,6 @@ Spend tiles and the trend read `model_completed` events from the local journals.
 - **Spend tiles show No data**: complete a Muse Code turn so a session journal is saved under `~/.local/share/muse/sessions/` (or `$XDG_DATA_HOME/muse/sessions/`).
 - **Changed `XDG_DATA_HOME`**: relaunch Runway; shell home overrides are pinned for one app launch.
 
-When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved; independent model pools affect only their own session bar. See [Dashboard](../dashboard.md) for details.
+When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
 
 If this account is pinned and its login becomes unavailable, its menu-bar icon stays visible but faded, with no usage values, until a refresh confirms a usable login. See [Menu Bar](../menu-bar.md#login-unavailable).

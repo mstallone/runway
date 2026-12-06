@@ -39,7 +39,7 @@ Sign in with Claude Code or Claude Desktop. Runway checks these sources and pref
 3. Claude Desktop's encrypted login cache, when no working Claude Code login is available
 4. The `CLAUDE_CODE_OAUTH_TOKEN` environment variable
 
-**Claude Desktop** support is read-only. Runway decrypts Desktop's current access token using the `Claude Safe Storage` item in your macOS Keychain. It never reads or uses Desktop's refresh token, and never changes Desktop's config, cookies, or Keychain entry, so it cannot invalidate Desktop's session. Recent Desktop builds store tokens under account-prefixed cache keys. Runway reads those as well as the older format, and only uses entries that belong to the signed-in Desktop account.
+**Claude Desktop** support is read-only. Runway decrypts Desktop's current access token using the `Claude Safe Storage` item in your macOS Keychain. It never reads or uses Desktop's refresh token, and never changes Desktop's config, cookies, or Keychain entry, so it cannot invalidate Desktop's session. Runway reads both account-prefixed and unprefixed Desktop token cache keys, and only uses entries that belong to the signed-in Desktop account.
 
 **Keychain reads.** Launch-time and background refreshes never request Claude's Keychain secrets. After launch or a credential change, the card shows a neutral **Connect** action. That manual read is cached in memory for the running session while the item's non-secret metadata is unchanged. Choose **Always Allow** to avoid a dialog on future manual reads. If Desktop's token expires, open Claude Desktop so it can renew the login, then refresh Runway. Several Claude cards share the same cached read. Claude Desktop's `Claude Safe Storage` key is handled the same way: a manual read derives the decryption key and caches it for the rest of the process.
 
@@ -86,7 +86,7 @@ In the [CLI](../cli.md) and [local API](../local-http-api.md), extra cards appea
 - **"Claude Desktop login is stale"** (amber warning): open Claude Desktop so it can renew the login, then refresh.
 - **"Claude login needs renewal"** (amber warning): every stored login has an expired or revoked token, and Runway's own renewal could not recover it (usually the refresh token itself is revoked). Open Claude Code, then refresh. The spend tiles keep working.
 - **"Re-login for live usage"** (amber warning): your saved login can authenticate for inference but cannot read your subscription limits, because it lacks `user:profile` access (an inference-only token from `claude setup-token`). Run `claude` and sign in again with your Claude account, then refresh. The spend tiles keep working.
-- **"Updates blocked by Anthropic"** (amber warning): the usage API is throttling Runway. It keeps the last values, shows when it will retry, and backs off. The kept values show their real last-updated time, so the card is tagged **Outdated** once they are more than about ten minutes old. A reset whose deadline passes while the last values are showing drops out of Rate Limit Resets. A different login starts with a fresh cache and cooldown. This is the one header warning you cannot click to refresh, because manual refreshes extend the block. See [Rate limits right after launch](#rate-limits-right-after-launch) for what a relaunch keeps.
+- **"Rate limited by Anthropic"** (amber warning): the usage API is throttling Runway. It keeps the last values, shows when it will retry, and backs off. The kept values show their real last-updated time, so the card is tagged **Outdated** once they are more than about ten minutes old. A reset whose deadline passes while the last values are showing drops out of Rate Limit Resets. A different login starts with a fresh cache and cooldown. This is the one header warning you cannot click to refresh, because manual refreshes extend the block. See [Rate limits right after launch](#rate-limits-right-after-launch) for what a relaunch keeps.
 - **Spend tiles show "No data"**: Runway found no Claude Code logs in the last 30 days. If your logs live somewhere custom, set `CLAUDE_CONFIG_DIR` so both Claude Code and Runway look in the same place.
 
 ## Under the hood
@@ -95,7 +95,7 @@ In the [CLI](../cli.md) and [local API](../local-http-api.md), extra cards appea
 
 When the 5-hour session window has no usage yet, the Session row shows **Not started**. Hover it for an explanation.
 
-When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved; independent model pools affect only their own session bar. See [Dashboard](../dashboard.md) for details.
+When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
 
 ### Rate limits right after launch
 
