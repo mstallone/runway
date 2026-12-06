@@ -3,6 +3,40 @@
     <channel>
         <title>Runway</title>
         <item>
+            <title>0.9.2</title>
+            <pubDate>Sun, 06 Dec 2026 18:22:23 +0000</pubDate>
+            <sparkle:version>733</sparkle:version>
+            <sparkle:shortVersionString>0.9.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+### New Features
+- Slow polling to 30m for exhausted accounts until reset ([#228](https://github.com/mstallone/runway/pull/228)) by @mstallone
+- Pause background polling while displays are asleep or screen is locked ([#227](https://github.com/mstallone/runway/pull/227)) by @mstallone
+
+### Bug Fixes
+- Fix Memory Explorer symlinks, editor races, window shortcuts, and UI state ([#233](https://github.com/mstallone/runway/pull/233)) by @mstallone
+- Fix provider, pricing, CloudKit, and background polling reliability bugs ([#232](https://github.com/mstallone/runway/pull/232)) by @mstallone
+- Fix iOS sync wire currency decode, widget polish, and CI/TestFlight hardening ([#231](https://github.com/mstallone/runway/pull/231)) by @mstallone
+- Fix local API crash/timeout, stdin SIGPIPE, port 0 proxy, and duplicate status loops ([#230](https://github.com/mstallone/runway/pull/230)) by @mstallone
+- Fix data, sync, Keychain, account, and notification state-machine races ([#223](https://github.com/mstallone/runway/pull/223)) by @mstallone
+- Fix UI, panel, window, and Memory state-machine races ([#222](https://github.com/mstallone/runway/pull/222)) by @mstallone
+- Use a dashed On Demand divider inside grouped account cards ([#219](https://github.com/mstallone/runway/pull/219)) by @mstallone
+- Keep tile reset labels at a uniform font size ([#218](https://github.com/mstallone/runway/pull/218)) by @mstallone
+- Fill card width when an account has fewer limits than siblings ([#217](https://github.com/mstallone/runway/pull/217)) by @mstallone
+
+### Chores
+- Parallelize provider HTTP fetches, memoize Grok/Muse logs, fix CLI defaults, and clean up dead code/docs ([#234](https://github.com/mstallone/runway/pull/234)) by @mstallone
+- Refresh README hero and website mockup for new popover style ([#229](https://github.com/mstallone/runway/pull/229)) by @mstallone
+- Reduce popover open and close latency ([#226](https://github.com/mstallone/runway/pull/226)) by @mstallone
+- Optimize UI rendering, menu-bar rasterization, and idle wakeups ([#225](https://github.com/mstallone/runway/pull/225)) by @mstallone
+- Optimize scanners, ISO-8601, SQLite, pricing, and snapshot persistence ([#224](https://github.com/mstallone/runway/pull/224)) by @mstallone
+- Clean code comments across Sources/Runway ([#221](https://github.com/mstallone/runway/pull/221)) by @mstallone
+- Tighten website, docs, and UI copy ([#220](https://github.com/mstallone/runway/pull/220)) by @mstallone
+
+]]></description>
+            <enclosure url="https://github.com/mstallone/runway/releases/download/v0.9.2/Runway-0.9.2.dmg" length="23373549" type="application/octet-stream" sparkle:edSignature="9bM6cDsvQohihY+FHROxeh/Y3ovmu3IYipl2IXlHNgKkIhkB+lFlmqqFTm279j5oWVC20nMUAx11AGtsJ0+6CA=="/>
+        </item>
+        <item>
             <title>0.9.1</title>
             <pubDate>Sat, 05 Dec 2026 20:22:05 +0000</pubDate>
             <sparkle:version>714</sparkle:version>
