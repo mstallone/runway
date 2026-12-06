@@ -66,15 +66,39 @@ final class MemoryStore {
 
     // MARK: - Loading
 
+    /// Monotonic counter and current reload task so concurrent `reload()` calls never let an older
+    /// scan overwrite a newer one, and superseded callers still wait for the latest scan to land.
+    @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private var activeReloadTask: Task<Void, Never>?
+
     /// Re-scan every harness home, then list each Codex source's database rows. A database that
     /// cannot be read becomes that source's footnote (plus a loud log line), never a crash — the
     /// file-backed documents around it must stay usable.
     func reload() async {
+        reloadGeneration &+= 1
+        let generation = reloadGeneration
+        let task = Task { @MainActor in
+            await performReload(generation: generation)
+        }
+        activeReloadTask = task
+        await task.value
+        // If a newer reload superseded this one, wait for it so callers (such as create/delete or
+        // discard-and-reload) always observe the freshest inventory on return.
+        while let latest = activeReloadTask, generation != reloadGeneration {
+            await latest.value
+            if activeReloadTask == nil { break }
+        }
+    }
+
+    private func performReload(generation: UInt64) async {
         isLoading = true
         loadError = nil
         defer {
-            isLoading = false
-            hasCompletedInitialScan = true
+            if generation == reloadGeneration {
+                isLoading = false
+                hasCompletedInitialScan = true
+                activeReloadTask = nil
+            }
         }
 
         let scanner = scanner
@@ -86,6 +110,7 @@ final class MemoryStore {
             }
             return (sources, notes, (CFAbsoluteTimeGetCurrent() - scanStart) * 1000)
         }
+        guard generation == reloadGeneration else { return }
         let dbListStart = CFAbsoluteTimeGetCurrent()
         var (scanned, refreshedCache) = await Self.listingDatabaseDocuments(
             in: scannedWithoutRows,
@@ -94,6 +119,7 @@ final class MemoryStore {
             modificationDate: modificationDate,
             cache: Self.databaseListingCache
         )
+        guard generation == reloadGeneration else { return }
         Self.databaseListingCache = refreshedCache
         // The scanner marks a home Ready off a database file's mere existence; only the listing
         // knows the tables are empty. A "ready" source with nothing whatsoever to read is really

@@ -58,13 +58,13 @@ final class SettingsWindow: NSWindow {
 /// Per-pane content heights and the window's top-left corner persist across sessions.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
-    private let container: AppContainer
-    private let updater: UpdaterController
+    private let paneBuilder: @MainActor (SettingsPane, @escaping @MainActor (CGFloat) -> Void) -> AnyView
     private let defaults: UserDefaults
     private let activation: ActivationPolicyCoordinator
 
     private var window: SettingsWindow?
     private var hosting: NSHostingController<AnyView>?
+    var currentWindow: NSWindow? { window }
     private var selectedPane: SettingsPane
 
     private static let paneKey = "runway.settings.pane"
@@ -74,14 +74,27 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private static let defaultContentHeight: CGFloat = 440
     private static let minimumContentHeight: CGFloat = 140
 
-    init(
+    convenience init(
         container: AppContainer,
         updater: UpdaterController,
         defaults: UserDefaults = .standard,
         activation: ActivationPolicyCoordinator = .shared
     ) {
-        self.container = container
-        self.updater = updater
+        self.init(defaults: defaults, activation: activation) { pane, onHeight in
+            AnyView(
+                SettingsPaneHost(pane: pane, onContentHeightChange: onHeight)
+                    .environment(container)
+                    .environment(updater)
+            )
+        }
+    }
+
+    init(
+        defaults: UserDefaults = .standard,
+        activation: ActivationPolicyCoordinator = .shared,
+        paneBuilder: @escaping @MainActor (SettingsPane, @escaping @MainActor (CGFloat) -> Void) -> AnyView
+    ) {
+        self.paneBuilder = paneBuilder
         self.defaults = defaults
         self.activation = activation
         self.selectedPane = defaults.string(forKey: Self.paneKey)
@@ -162,20 +175,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func paneRoot(_ pane: SettingsPane) -> AnyView {
-        AnyView(
-            SettingsPaneHost(pane: pane) { [weak self] height in
-                self?.paneContentHeightChanged(pane, height)
-            }
-            .environment(container)
-            .environment(updater)
-        )
+        paneBuilder(pane) { [weak self] height in
+            self?.paneContentHeightChanged(pane, height)
+        }
     }
 
     // MARK: - Pane selection
 
-    @objc private func selectPane(_ sender: NSToolbarItem) {
-        guard let pane = SettingsPane(rawValue: sender.itemIdentifier.rawValue),
-              pane != selectedPane else { return }
+    func selectPane(_ pane: SettingsPane) {
+        guard pane != selectedPane else { return }
         selectedPane = pane
         defaults.set(pane.rawValue, forKey: Self.paneKey)
         guard let window, let hosting else { return }
@@ -190,26 +198,33 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         setContentHeight(rememberedHeight(for: pane), animated: true)
     }
 
+    @objc private func selectPaneFromToolbar(_ sender: NSToolbarItem) {
+        guard let pane = SettingsPane(rawValue: sender.itemIdentifier.rawValue) else { return }
+        selectPane(pane)
+    }
+
     // MARK: - Sizing
 
     /// The pane's content reported its intrinsic height (initial layout or an in-pane change like an
     /// error notice or the iCloud device list appearing). Remember it and follow it.
-    private func paneContentHeightChanged(_ pane: SettingsPane, _ height: CGFloat) {
+    func paneContentHeightChanged(_ pane: SettingsPane, _ height: CGFloat) {
         guard pane == selectedPane, height > 1 else { return }
         // Persist the raw measured height and clamp at use time so a smaller display's cap does not
         // stick after moving to a larger display.
         defaults.set(Double(height), forKey: Self.heightKey(for: pane))
+        let targetWindow = window
         // The geometry callback can fire inside a SwiftUI layout pass; resizing the window there
         // would re-enter the same layout. Defer one runloop turn — on a plain open the remembered
         // height already matches and the deferred call is a no-op.
         Task { @MainActor [weak self] in
-            self?.setContentHeight(height, animated: true)
+            guard let self, self.selectedPane == pane, self.window === targetWindow else { return }
+            self.setContentHeight(height, animated: true)
         }
     }
 
     /// The content height the window is at or animating toward. Deduping against this instead of
     /// the mid-flight live frame prevents a duplicate measurement from restarting an active resize.
-    private var targetContentHeight: CGFloat = 0
+    private(set) var targetContentHeight: CGFloat = 0
 
     /// Resizes the window's content region with the top-left corner anchored. Uses non-blocking
     /// `NSAnimationContext` + `animator()` rather than blocking `setFrame(_:display:animate:)` so
@@ -307,21 +322,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// The whole point of the teardown: a closed Settings window keeps no SwiftUI tree, no hosting
     /// view, and no window — reopening rebuilds one pane from the live stores in a few milliseconds.
     func windowWillClose(_ notification: Notification) {
-        guard let window else { return }
-        defaults.set(Double(window.frame.minX), forKey: Self.topLeftXKey)
-        defaults.set(Double(window.frame.maxY), forKey: Self.topLeftYKey)
+        guard let closingWindow = window else { return }
+        let closingHosting = hosting
+        defaults.set(Double(closingWindow.frame.minX), forKey: Self.topLeftXKey)
+        defaults.set(Double(closingWindow.frame.maxY), forKey: Self.topLeftYKey)
         // Undo `show()`'s promotion. The coordinator only drops to `.accessory` once no other
         // surface (a live Sparkle update window) still holds the front.
         activation.release(.settingsWindow)
-        window.delegate = nil
-        // Release asynchronously outside the delegate callback to avoid over-releasing an NSWindow
-        // mid-close, and detach toolbar and content controller so the bridge cannot retain the window.
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.window?.toolbar = nil
-            self.window?.contentViewController = nil
-            self.hosting = nil
-            self.window = nil
+        closingWindow.delegate = nil
+        // Clear controller references synchronously so an immediate `show()` builds a fresh window
+        // instead of re-showing the closing one; defer only detaching the closing window's bridge.
+        self.window = nil
+        self.hosting = nil
+        self.targetContentHeight = 0
+        Task { @MainActor in
+            closingWindow.toolbar = nil
+            closingWindow.contentViewController = nil
+            _ = closingHosting
         }
     }
 
@@ -337,7 +354,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         item.label = pane.title
         item.image = NSImage(systemSymbolName: pane.systemSymbol, accessibilityDescription: pane.title)
         item.target = self
-        item.action = #selector(selectPane(_:))
+        item.action = #selector(selectPaneFromToolbar(_:))
         return item
     }
 

@@ -13,6 +13,9 @@ final class PanelOutsideClickMonitor {
     private let onInsidePanelClick: () -> Void
     private let onDismiss: () -> Void
     private var monitors: [Any] = []
+    /// Monotonic token incremented on every `start()`/`stop()` so a global-click `Task` queued
+    /// before a close or reopen cannot dismiss the next open session.
+    private(set) var sessionID: UInt64 = 0
 
     init(
         panel: MenuBarPanel,
@@ -32,6 +35,7 @@ final class PanelOutsideClickMonitor {
 
     func start() {
         stop()
+        let expectedSession = sessionID
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
             // NSEvent is not Sendable, so only copy these small values before returning to the main actor.
@@ -39,6 +43,7 @@ final class PanelOutsideClickMonitor {
             let windowTypeName = event.window.map { String(describing: type(of: $0)) }
             MainActor.assumeIsolated {
                 self?.handleClick(
+                    sessionID: expectedSession,
                     windowID: windowID,
                     windowTypeName: windowTypeName,
                     screenPoint: NSEvent.mouseLocation
@@ -52,7 +57,12 @@ final class PanelOutsideClickMonitor {
             // Read the location now; the pointer may move before the main-actor task runs.
             let screenPoint = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
-                self?.handleClick(windowID: nil, windowTypeName: nil, screenPoint: screenPoint)
+                self?.handleClick(
+                    sessionID: expectedSession,
+                    windowID: nil,
+                    windowTypeName: nil,
+                    screenPoint: screenPoint
+                )
             }
         }) {
             monitors.append(global)
@@ -60,17 +70,20 @@ final class PanelOutsideClickMonitor {
     }
 
     func stop() {
+        sessionID &+= 1
         for monitor in monitors {
             NSEvent.removeMonitor(monitor)
         }
         monitors = []
     }
 
-    private func handleClick(
+    func handleClick(
+        sessionID expectedSession: UInt64,
         windowID: ObjectIdentifier?,
         windowTypeName: String?,
         screenPoint: NSPoint
     ) {
+        guard !monitors.isEmpty, sessionID == expectedSession else { return }
         let isInsidePanel = PanelOutsideClickPolicy.visualPanelRect(
             panelFrame: panel.frame,
             visualHeight: visualHeight()

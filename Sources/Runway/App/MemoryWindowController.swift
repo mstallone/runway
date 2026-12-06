@@ -60,21 +60,29 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
     /// The account registry, injected into the window's environment so the sidebar can resolve
     /// renamed Claude/Codex account cards by home path — live, like every other card title.
     private let accounts: ProviderAccountsStore
+    private let makeStore: @MainActor () -> MemoryStore
 
     private var window: MemoryWindow?
     private var hosting: NSHostingController<AnyView>?
     private var store: MemoryStore?
     /// Set after the close prompt's Save completes so the programmatic re-close skips a second
-    /// prompt; reset with the rest of the teardown.
+    /// prompt; reset on window build and close.
     private var closeIsApproved = false
+    /// Prevents stacking a second Save/Discard prompt while a close-triggered save is in flight.
+    private var isSavingForClose = false
 
     private static let frameAutosaveName = "RunwayMemoryWindow"
     private static let defaultContentSize = NSSize(width: 980, height: 620)
     private static let minimumContentSize = NSSize(width: 720, height: 460)
 
-    init(accounts: ProviderAccountsStore, activation: ActivationPolicyCoordinator = .shared) {
+    init(
+        accounts: ProviderAccountsStore,
+        activation: ActivationPolicyCoordinator = .shared,
+        makeStore: @escaping @MainActor () -> MemoryStore = { MemoryStore() }
+    ) {
         self.accounts = accounts
         self.activation = activation
+        self.makeStore = makeStore
         super.init()
     }
 
@@ -103,6 +111,7 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
 
     /// The live store while the window is up — the profiling driver selects documents through it.
     var currentStore: MemoryStore? { store }
+    var currentWindow: NSWindow? { window }
 
     /// Quit (Dock, status menu, ⌘Q) never routes through `windowShouldClose`, so the app delegate
     /// asks here: a dirty memory buffer gets the same Save / Discard / Cancel say before the
@@ -159,7 +168,9 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
     // MARK: - Window construction
 
     private func buildWindow() {
-        let store = MemoryStore()
+        self.closeIsApproved = false
+        self.isSavingForClose = false
+        let store = makeStore()
         self.store = store
 
         let hosting = NSHostingController(
@@ -228,6 +239,10 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
     /// the editor holds unsaved changes: Save writes the buffer and then closes, Discard closes and
     /// drops the buffer with the teardown, Cancel keeps the window up.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isSavingForClose {
+            AppLog.info(.memory, "close ignored while close-prompt save is in flight")
+            return false
+        }
         guard MemoryEditorState.shared.isDirty, !closeIsApproved else { return true }
 
         let alert = NSAlert()
@@ -243,19 +258,28 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
             // Saving is async (the write runs off the main actor); veto this close and re-close
             // once the save lands. A failed save keeps the window open — the editor surfaces the
             // error, and closing anyway would silently drop the buffer.
+            let targetWindow = sender
+            isSavingForClose = true
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                defer {
+                    if self.window === targetWindow {
+                        self.isSavingForClose = false
+                    }
+                }
                 // A nil hook means the editor is no longer mounted and the dirty flag is stale —
                 // there is no buffer left to write. Anything else must actually save; an
                 // optional-chained call would report vacuous success and close over a dropped buffer.
                 guard let save = MemoryEditorState.shared.saveDirtyDocument else {
                     AppLog.error(.memory, "close prompt chose Save but no editor save hook is installed; nothing to write")
+                    guard self.window === targetWindow else { return }
                     self.closeIsApproved = true
-                    self.window?.close()
+                    targetWindow.close()
                     return
                 }
                 do {
                     try await save()
+                    guard self.window === targetWindow else { return }
                     // Keystrokes typed while the write was in flight stay dirty (the baseline is
                     // the submitted snapshot) — closing now would destroy them. Leave the window
                     // open; the next close re-prompts for the newer edits.
@@ -264,12 +288,13 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
                         return
                     }
                     self.closeIsApproved = true
-                    self.window?.close()
+                    targetWindow.close()
                 } catch MemoryEditorError.conflictDetected {
                     // The editor is showing Reload / Overwrite; the window stays open for the
                     // user to answer, and closing retries after that.
                     AppLog.info(.memory, "close-prompt save hit a disk conflict; leaving the window open")
                 } catch {
+                    guard self.window === targetWindow else { return }
                     // The window silently staying open would read as a broken close button.
                     AppLog.error(.memory, "saving before close failed: \(error.localizedDescription)")
                     let failureAlert = NSAlert()
@@ -290,24 +315,23 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
     /// The whole point of the teardown: a closed Memory window keeps no SwiftUI tree, no hosting
     /// view, no window, and no store — reopening rebuilds them and rescans in milliseconds.
     func windowWillClose(_ notification: Notification) {
-        guard let window else { return }
+        guard let closingWindow = window else { return }
+        let closingHosting = hosting
         // Undo `show()`'s promotion. The coordinator only drops to `.accessory` once no other
         // surface (Settings, a live Sparkle update window) still holds the front.
         activation.release(.memoryWindow)
-        window.delegate = nil
-        // Release asynchronously outside the delegate callback to avoid over-releasing an NSWindow
-        // mid-close, and detach `contentViewController` so the AppKit/SwiftUI bridge cannot retain
-        // the closed window or editor tree.
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.window?.contentViewController = nil
-            self.hosting = nil
-            self.window = nil
-            self.store = nil
-            self.closeIsApproved = false
-            // The editor's `onDisappear` also resets this; doing it here too keeps a torn-down
-            // window from leaving a stale dirty flag if the SwiftUI teardown is ever skipped.
-            MemoryEditorState.shared.reset()
+        closingWindow.delegate = nil
+        // Clear controller and editor state synchronously so an immediate `show()` builds a fresh
+        // window cleanly; defer only detaching the closing window's hosting controller.
+        self.window = nil
+        self.hosting = nil
+        self.store = nil
+        self.closeIsApproved = false
+        self.isSavingForClose = false
+        MemoryEditorState.shared.reset()
+        Task { @MainActor in
+            closingWindow.contentViewController = nil
+            _ = closingHosting
         }
     }
 }

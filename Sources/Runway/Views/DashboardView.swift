@@ -56,6 +56,8 @@ struct DashboardView: View {
     @State private var pendingExpansion: (cacheKey: String, fromTarget: CGFloat, estimate: CGFloat)?
     /// Debounce task for measurement-driven re-targets (~2 quiet frames after the last change).
     @State private var measurementSettleTask: Task<Void, Never>?
+    /// Deferred one-tick task that triggers the screen-slide spring; cancelled on supersede or close.
+    @State private var slideTask: Task<Void, Never>?
     /// Explicit caret-morph-in-flight flag, cleared only when the settle lands, screen changes, or
     /// popover closes. Branching and delta learning key off this rather than `pendingExpansion` so
     /// rapid superseding toggles cannot learn from intermediate measurements.
@@ -249,9 +251,11 @@ struct DashboardView: View {
                 // Dismiss any modal that no longer belongs to the destination screen.
                 dropInvalidModal()
             }
-            // Leaving the Customize L1 list into an L2 provider detail must drop a pending Reset All
-            // modal so the destructive confirmation can't reappear stale on return.
+            // Leaving Customize L2 (via back button, Esc, or Return) tears down the metric list
+            // without firing `DragGesture.onEnded`, and leaving L1 into L2 must drop a pending
+            // Reset All modal so the confirmation cannot reappear stale on return.
             .onChange(of: layout.customizeProviderID) {
+                reorderLift = nil
                 dropInvalidModal()
             }
             // Each screen switch mounts the destination at its directional entrance
@@ -260,12 +264,15 @@ struct DashboardView: View {
             // collapses to a no-op (SwiftUI animates from the last *committed* value).
             .onChange(of: layout.screenSlideID) { _, id in
                 guard id != 0 else { return }
+                slideTask?.cancel()
+                slideTask = nil
                 // Hidden close-time reset back to dashboard: commit state synchronously and drop
                 // any parked page without spawning a deferred animation task while hidden.
                 guard transparency.popoverShown else {
                     animatedSlideID = id
                     settledSlideID = id
                     slideProgress = 1
+                    SlideProgressBridge.push(1)
                     pages = [PagerPage(screen: layout.screen, frozenHeight: nil)]
                     if let target = heightCoordinator.target(for: layout.screen) {
                         didEstablishHeight = true
@@ -288,7 +295,8 @@ struct DashboardView: View {
                         PagerPage(screen: layout.screen, frozenHeight: nil),
                     ]
                 let destination = layout.screen
-                Task { @MainActor in
+                slideTask = Task { @MainActor in
+                    guard !Task.isCancelled, transparency.popoverShown, layout.screenSlideID == id else { return }
                     // Co-animate the entrance and height on one clock. The destination is usually
                     // mounted and measured by now; if it is not, keep the current opening height and
                     // establish the real target once its measurement lands.
@@ -299,6 +307,7 @@ struct DashboardView: View {
                         slideProgress = 1
                         if let coTarget { animatedHeight = coTarget }
                     } completion: {
+                        guard transparency.popoverShown, layout.screenSlideID == id else { return }
                         // Keep the parked page mounted offscreen, and disable it only after the exit
                         // slide completes (see `.disabled` in `modeBody`).
                         settledSlideID = id
@@ -370,6 +379,7 @@ struct DashboardView: View {
                     // the change rides that same transaction. The measurement that follows only issues
                     // a correction when the delta was off (a provider's first-ever toggle).
                     animatedHeight = MenuBarPopover.clampHeight?(ideal) ?? ideal
+                    armFallbackSettle()
                 }
                 MenuBarPopover.coAnimateHeightDelta = { delta in
                     guard let fromIdeal = panelRetargetBaseline else { return }
@@ -380,16 +390,7 @@ struct DashboardView: View {
                     let ideal = fromIdeal + delta
                     // Plain assignment: rides the caller's `withAnimation(Motion.spring)`.
                     animatedHeight = MenuBarPopover.clampHeight?(ideal) ?? ideal
-                    // The settle normally runs off the measurement changes this morph produces.
-                    // Arm it here too, so an estimate that turns out to change nothing can't leave
-                    // the settling marker set with no measurement left to clear it.
-                    measurementSettleTask?.cancel()
-                    measurementSettleTask = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(600))
-                        guard !Task.isCancelled else { return }
-                        applySettledMeasurement()
-                        measurementSettleTask = nil
-                    }
+                    armFallbackSettle()
                 }
             }
             // Reaches `modeBody`, the `PopoverSurface` background, the `.tooMuchTransparency` egg layers
@@ -463,6 +464,18 @@ struct DashboardView: View {
             : (heightCoordinator.measuredIdeal[.dashboard] ?? animatedHeight)
     }
 
+    /// Arms a 600ms fallback settle so a zero-delta or coalesced morph cannot leave
+    /// `expansionSettling` stuck `true` when `.onChange(of: measuredIdeal)` never fires.
+    private func armFallbackSettle() {
+        measurementSettleTask?.cancel()
+        measurementSettleTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            applySettledMeasurement()
+            measurementSettleTask = nil
+        }
+    }
+
     /// Runs once debounced measurements settle: learns a pending caret toggle's exact delta and
     /// issues at most one corrective spring retarget.
     private func applySettledMeasurement() {
@@ -492,12 +505,21 @@ struct DashboardView: View {
         // Trend hover popover rides the same backstop.
         HoverTooltips.dismissAll()
         HoverPopoverState.dismissAll()
+        slideTask?.cancel()
+        slideTask = nil
         if layout.screen != .dashboard { layout.screen = .dashboard }
+        // Reset slide state unconditionally so closing mid-slide back to Dashboard (where
+        // `layout.screen` is already `.dashboard`) never leaves `SlideProgressBridge` mid-flight.
+        animatedSlideID = layout.screenSlideID
+        settledSlideID = layout.screenSlideID
+        slideProgress = 1
+        SlideProgressBridge.push(1)
         reorderLift = nil
         // Unmount any parked page while hidden so the next open pays no teardown cost.
         pages = []
         layout.clearShareConfirmation()
         layout.clearCustomizationNotice()
+        layout.clearPinLimitNotice()
         // Dismiss modals because the SwiftUI tree survives `orderOut`.
         activeModal = nil
         renameDraft = ""

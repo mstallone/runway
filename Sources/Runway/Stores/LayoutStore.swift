@@ -287,6 +287,11 @@ final class LayoutStore {
         pinNotice.present(reason)
     }
 
+    /// Clears the pin-limit notice immediately (called on popover close).
+    func clearPinLimitNotice() {
+        pinNotice.clear()
+    }
+
     func presentShareConfirmation() {
         shareNotice.present(true)
     }

@@ -44,7 +44,30 @@ final class MemoryEditorState {
     /// buffer (and dirty flag) mounted, showing text the user just chose to throw away.
     var discardBufferAndReload: (@MainActor () -> Void)?
 
-    func reset() {
+    /// Identifies the currently mounted `MemoryEditorView` instance so a closing window's deferred
+    /// `onDisappear` cannot wipe hooks installed by a newly opened window.
+    private(set) var ownerID: UUID?
+
+    func claim(
+        owner: UUID,
+        saveDirtyDocument: @escaping @MainActor () async throws -> Void,
+        recheckExternalChange: @escaping @MainActor () async -> Void,
+        discardBufferAndReload: @escaping @MainActor () -> Void
+    ) {
+        self.ownerID = owner
+        self.saveDirtyDocument = saveDirtyDocument
+        self.recheckExternalChange = recheckExternalChange
+        self.discardBufferAndReload = discardBufferAndReload
+    }
+
+    func setDirty(_ dirty: Bool, owner: UUID) {
+        guard ownerID == owner else { return }
+        isDirty = dirty
+    }
+
+    func reset(ifOwner owner: UUID? = nil) {
+        if let owner, ownerID != owner { return }
+        ownerID = nil
         isDirty = false
         saveDirtyDocument = nil
         recheckExternalChange = nil
@@ -61,6 +84,7 @@ final class MemoryEditorState {
 struct MemoryEditorView: View {
     @Environment(MemoryStore.self) private var store
 
+    @State private var editorID = UUID()
     /// The document the buffer below belongs to — follows `store.selectedDocumentID`, but only
     /// after the dirty prompt (if any) resolves.
     @State private var loadedDocumentID: String?
@@ -95,12 +119,15 @@ struct MemoryEditorView: View {
         content
             .background(Theme.traySurface)
             .onAppear {
-                MemoryEditorState.shared.saveDirtyDocument = { try await performSave(bypassingConflictCheck: false) }
-                MemoryEditorState.shared.recheckExternalChange = { await recheckExternalChange() }
-                MemoryEditorState.shared.discardBufferAndReload = { loadDocument(id: loadedDocumentID) }
+                MemoryEditorState.shared.claim(
+                    owner: editorID,
+                    saveDirtyDocument: { try await performSave(bypassingConflictCheck: false) },
+                    recheckExternalChange: { await recheckExternalChange() },
+                    discardBufferAndReload: { loadDocument(id: loadedDocumentID) }
+                )
                 syncSelection(store.selectedDocumentID)
             }
-            .onDisappear { MemoryEditorState.shared.reset() }
+            .onDisappear { MemoryEditorState.shared.reset(ifOwner: editorID) }
             .onChange(of: store.selectedDocumentID) { _, newID in syncSelection(newID) }
             .onChange(of: text) { syncDirtyFlag() }
             .confirmationDialog("Save Changes?", isPresented: $isPromptingDirtySwitch) {
@@ -311,7 +338,7 @@ struct MemoryEditorView: View {
     }
 
     private func syncDirtyFlag() {
-        MemoryEditorState.shared.isDirty = isDirty
+        MemoryEditorState.shared.setDirty(isDirty, owner: editorID)
     }
 
     private var presentingActionError: Binding<Bool> {
