@@ -93,7 +93,7 @@ private struct TotalSpendCardBody: View {
     @AppStorage(TotalSpendLayout.key) private var layoutStyle = TotalSpendLayout.fallback
     /// Providers whose accounts are listed. Session state: closing the popover collapses them.
     @State private var expandedFamilies: Set<String> = []
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @Environment(\.popoverCloseCount) private var popoverCloseCount
     @Environment(\.popoverSurfaceTreatment) private var surfaceTreatment
     /// One legend line's measured height (see `rowHeightProbe`); the seed is the usual 11pt line.
     @State private var rowHeight: CGFloat = 14
@@ -247,8 +247,8 @@ private struct TotalSpendCardBody: View {
             }
         }
         // Closing the popover collapses every open provider card; opened providers here follow.
-        .onChange(of: popoverIsVisible) { _, isVisible in
-            if !isVisible { expandedFamilies = [] }
+        .onChange(of: popoverCloseCount) { _, _ in
+            expandedFamilies = []
         }
     }
 

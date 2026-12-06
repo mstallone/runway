@@ -227,16 +227,18 @@ struct DashboardView: View {
             // The controller already owns the exact show/hide moments. Reuse that signal here instead
             // of asking AppKit window notifications to rediscover the same state a second time.
             .onChange(of: transparency.popoverShown) { _, shown in
-                if shown {
-                    // Re-seed height on reopen without animation; skip same-value writes to avoid
-                    // dirtying the height frame during the pre-show layout pass.
-                    if let target = heightCoordinator.target(for: layout.screen) {
-                        didEstablishHeight = true
-                        if abs(animatedHeight - target) > 0.5 { animatedHeight = target }
-                    }
-                } else {
-                    resetTransientState()
+                guard shown else { return }
+                // Re-seed height on reopen without animation; skip same-value writes to avoid
+                // dirtying the height frame during the pre-show layout pass.
+                if let target = heightCoordinator.target(for: layout.screen) {
+                    didEstablishHeight = true
+                    if abs(animatedHeight - target) > 0.5 { animatedHeight = target }
                 }
+            }
+            // Key close-time reset on the monotonic close counter rather than `popoverShown == false`
+            // so even a same-turn close -> reopen cannot coalesce away the reset.
+            .onChange(of: transparency.popoverCloseCount) { _, _ in
+                resetTransientState()
             }
             // A screen switch can tear the list down mid-drag, in which case the gesture's
             // `onEnded` never fires — clear the lift here or its overlay survives onto the new
@@ -268,7 +270,7 @@ struct DashboardView: View {
             // animation one tick is what makes it animate — setting 0 then 1 in the same closure
             // collapses to a no-op (SwiftUI animates from the last *committed* value).
             .onChange(of: layout.screenSlideID) { _, id in
-                guard id != 0 else { return }
+                guard id != 0, id != settledSlideID else { return }
                 slideTask?.cancel()
                 slideTask = nil
                 // Hidden close-time reset back to dashboard: commit state synchronously and drop
@@ -405,6 +407,7 @@ struct DashboardView: View {
             // in-content `partyPulse` views. Sourced from show/hide chokepoints rather than window
             // occlusion, since `.canJoinAllSpaces` panels occlude briefly on Space switches.
             .environment(\.popoverIsVisible, transparency.popoverShown)
+            .environment(\.popoverCloseCount, transparency.popoverCloseCount)
     }
 
     /// Resolves a provider's saved widgets against the live account and hands the deterministic

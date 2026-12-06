@@ -13,7 +13,7 @@ struct TotalSpendLegendRow: View {
     let color: Color?
     let fontSize: CGFloat
 
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @Environment(\.popoverCloseCount) private var popoverCloseCount
     @State private var isHovered = false
     @State private var textAreaWidth: CGFloat = 0
     @State private var titleIdealWidth: CGFloat = 0
@@ -36,8 +36,8 @@ struct TotalSpendLegendRow: View {
         // `NSPanel.orderOut` retains this SwiftUI tree and may not deliver a hover exit. Clear the
         // transient presentation state at the panel's authoritative close signal so a later open
         // cannot inherit a hidden amount from the previous session.
-        .onChange(of: popoverIsVisible) { _, isVisible in
-            if !isVisible { isHovered = false }
+        .onChange(of: popoverCloseCount) { _, _ in
+            isHovered = false
         }
         // The visual hover state temporarily suppresses the amount, but assistive technologies
         // should always receive the complete, stable row.

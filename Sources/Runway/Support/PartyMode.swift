@@ -24,6 +24,18 @@ extension EnvironmentValues {
         get { self[PopoverIsVisibleKey.self] }
         set { self[PopoverIsVisibleKey.self] = newValue }
     }
+
+    /// Monotonic close counter seeded from `PopoverTransparencyStore.popoverCloseCount`.
+    /// Views that only clear transient hover/expansion state on close observe this instead of
+    /// `popoverIsVisible` so opening the popover does not re-evaluate them.
+    var popoverCloseCount: UInt64 {
+        get { self[PopoverCloseCountKey.self] }
+        set { self[PopoverCloseCountKey.self] = newValue }
+    }
+}
+
+private struct PopoverCloseCountKey: EnvironmentKey {
+    static let defaultValue: UInt64 = 0
 }
 
 /// Drives `content(t)` with a live `TimelineView(.animation)` while visible and a static frame when

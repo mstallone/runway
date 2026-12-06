@@ -13,7 +13,7 @@ struct PopoverFooter: View {
     /// coordinator sums into each screen's morph target.
     let height: CGFloat
 
-    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @Environment(\.popoverCloseCount) private var popoverCloseCount
 
     @State private var isRefreshHovered = false
 
@@ -84,8 +84,8 @@ struct PopoverFooter: View {
         .onHover { isRefreshHovered = $0 }
         // `NSPanel.orderOut` retains this SwiftUI tree and may not deliver a hover exit, so clear the
         // hover at the panel's authoritative close signal.
-        .onChange(of: popoverIsVisible) { _, isVisible in
-            if !isVisible { isRefreshHovered = false }
+        .onChange(of: popoverCloseCount) { _, _ in
+            isRefreshHovered = false
         }
         // The footer view itself stays mounted across screen switches while this button is
         // conditionally removed (Customize empties the body), and a removed view gets no hover

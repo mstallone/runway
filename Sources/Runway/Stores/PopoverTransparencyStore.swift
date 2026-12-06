@@ -29,6 +29,10 @@ final class PopoverTransparencyStore {
     /// Drives animation mounting so closed popovers spend no CPU; not derived from window occlusion
     /// because `.canJoinAllSpaces` panels briefly report occluded during Space switches.
     private(set) var popoverShown = false
+    /// Monotonic counter bumped only on close (`true -> false`). Close-only observers (hover and
+    /// transient UI resets) read this instead of `popoverShown` so opening the popover never
+    /// invalidates them.
+    private(set) var popoverCloseCount: UInt64 = 0
 
     /// Live system accessibility flags. Read from `NSWorkspace` and refreshed on the change notification.
     private(set) var reduceTransparency: Bool
@@ -86,6 +90,9 @@ final class PopoverTransparencyStore {
     func setPopoverShown(_ shown: Bool) {
         guard shown != popoverShown else { return }
         popoverShown = shown
+        if !shown {
+            popoverCloseCount &+= 1
+        }
     }
 
     /// The resolved level both the panel and the SwiftUI surface render.
