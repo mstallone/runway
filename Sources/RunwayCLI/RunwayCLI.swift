@@ -21,6 +21,7 @@ struct RunwayCLI {
             guard let defaults = UserDefaults(suiteName: app.bundleIdentifier) else {
                 throw CLIError.appDefaultsUnavailable
             }
+            RunwayLogging.applyLevel(from: defaults)
             let result = try await UsageReader(userDefaults: defaults).read(
                 providerID: arguments.providerID,
                 force: arguments.force

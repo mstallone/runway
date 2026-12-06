@@ -13,12 +13,14 @@ final class UsageReaderTests: XCTestCase {
         var refreshError: String?
         var refreshedAt = Date()
         var warningAction: ProviderSnapshot.WarningAction?
+        var localCredentials = true
 
-        init(id: String = "stub") {
+        init(id: String = "stub", hasLocalCredentials: Bool = true) {
             self.provider = Provider(id: id, displayName: id.capitalized, icon: .providerMark(id))
+            self.localCredentials = hasLocalCredentials
         }
 
-        func hasLocalCredentials() async -> Bool { true }
+        func hasLocalCredentials() async -> Bool { localCredentials }
 
         func refresh() async -> ProviderSnapshot {
             refreshCount += 1
@@ -159,5 +161,50 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertEqual(result.warnings, ["stub: Not logged in"])
         XCTAssertEqual(errors.first?["providerId"] as? String, "stub")
         XCTAssertEqual(errors.first?["message"] as? String, "Not logged in")
+    }
+
+    func testUnseededBareReadOnlyRefreshesLocallyDetectedProvidersWithoutMutatingDefaults() async throws {
+        let defaults = defaults()
+        let detected = StubProvider(id: "detected", hasLocalCredentials: true)
+        let absent = StubProvider(id: "absent", hasLocalCredentials: false)
+
+        let result = try await UsageReader(userDefaults: defaults, providers: [detected, absent]).read()
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: result.data) as? [String: Any])
+        let providers = try XCTUnwrap(root["providers"] as? [String: Any])
+
+        XCTAssertNotNil(providers["detected"])
+        XCTAssertNil(providers["absent"])
+        XCTAssertEqual(detected.refreshCount, 1)
+        XCTAssertEqual(absent.refreshCount, 0)
+        // Fresh-install detection in the CLI must stay read-only so the app's own first-run seed still runs.
+        XCTAssertNil(defaults.stringArray(forKey: "runway.enabledProviders.v1"))
+        XCTAssertNil(defaults.stringArray(forKey: "runway.knownProviders.v1"))
+    }
+
+    func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {
+        let defaults = defaults()
+        defaults.set(LogLevelSetting.error.rawValue, forKey: LogLevelSetting.key)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("runway-log-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let logFileURL = dir.appendingPathComponent("test.log")
+        let priorSink = AppLog.sink
+        defer {
+            AppLog.flushFileSink()
+            AppLog.sink = priorSink
+            AppLog.reloadLevel(.info)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let tempSink = LogFile(directory: dir, fileName: "test.log")
+        tempSink.open()
+        AppLog.sink = tempSink
+
+        RunwayLogging.applyLevel(from: defaults)
+        AppLog.info(.config, "suppressed-info-line")
+        AppLog.error(.config, "visible-error-line")
+        RunwayLogging.flushFileSink()
+
+        let contents = try String(contentsOf: logFileURL, encoding: .utf8)
+        XCTAssertFalse(contents.contains("suppressed-info-line"))
+        XCTAssertTrue(contents.contains("visible-error-line"))
     }
 }

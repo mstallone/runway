@@ -208,8 +208,7 @@ final class CursorProvider: ProviderRuntime {
                 planName: displayPlanName,
                 unavailableMessage: fallback.message
             )
-            await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
-            let history = await appendSpendLines(to: &mapped.lines, accessToken: accessToken)
+            let history = await appendGrokBotAndSpend(to: &mapped.lines, accessToken: accessToken)
             return snapshot(mapped, usageHistory: history)
         }
 
@@ -220,8 +219,7 @@ final class CursorProvider: ProviderRuntime {
                     planName: displayPlanName,
                     unavailableMessage: "Cursor request-based usage data unavailable. Try again later."
                 )
-                await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
-                let history = await appendSpendLines(to: &mapped.lines, accessToken: accessToken)
+                let history = await appendGrokBotAndSpend(to: &mapped.lines, accessToken: accessToken)
                 return snapshot(mapped, usageHistory: history)
             } catch {
                 AppLog.warn(LogTag.plugin("cursor"), "optional request-based usage fallback failed")
@@ -234,12 +232,15 @@ final class CursorProvider: ProviderRuntime {
             : routingPlanName
         var mapped: CursorMappedUsage
         if isMerged {
-            let creditBalance = await fetchOptionalJSONObject(label: "complat credit balance", request: {
+            async let creditBalanceBody = fetchOptionalResponse(label: "complat credit balance", request: {
                 try await self.usageClient.fetchComplatCreditBalance(accessToken: accessToken)
             })
-            let usageStatus = await fetchOptionalJSONObject(label: "usage status", request: {
+            async let usageStatusBody = fetchOptionalResponse(label: "usage status", request: {
                 try await self.usageClient.fetchUsageStatus(accessToken: accessToken)
             })
+            let (rawCreditBalance, rawUsageStatus) = await (creditBalanceBody, usageStatusBody)
+            let creditBalance = decodeOptionalJSONObject(label: "complat credit balance", body: rawCreditBalance)
+            let usageStatus = decodeOptionalJSONObject(label: "usage status", body: rawUsageStatus)
             mapped = try CursorUsageMapper.mapUsage(
                 usage: usage,
                 planName: mapPlanName,
@@ -248,8 +249,12 @@ final class CursorProvider: ProviderRuntime {
                 unified: CursorUnifiedBilling(creditBalance: creditBalance, usageStatus: usageStatus)
             )
         } else {
-            let creditGrants = await fetchCreditGrants(accessToken: accessToken)
-            let stripeBalanceCents = await fetchStripeBalanceCents(accessToken: accessToken)
+            async let creditGrantsBody = fetchOptionalResponse(label: "credit-grants", request: {
+                try await self.usageClient.fetchCredits(accessToken: accessToken)
+            })
+            async let stripeBalanceTask = fetchStripeBalanceCents(accessToken: accessToken)
+            let (rawCreditGrants, stripeBalanceCents) = await (creditGrantsBody, stripeBalanceTask)
+            let creditGrants = parseCreditGrants(decodeOptionalJSONObject(label: "credit-grants", body: rawCreditGrants))
             mapped = try CursorUsageMapper.mapUsage(
                 usage: usage,
                 planName: mapPlanName,
@@ -271,8 +276,7 @@ final class CursorProvider: ProviderRuntime {
                 mapped: &mapped
             )
         }
-        await appendGrokBotUsage(to: &mapped.lines, accessToken: accessToken)
-        let history = await appendSpendLines(to: &mapped.lines, accessToken: accessToken)
+        let history = await appendGrokBotAndSpend(to: &mapped.lines, accessToken: accessToken)
         return snapshot(mapped, usageHistory: history)
     }
 
@@ -314,28 +318,41 @@ final class CursorProvider: ProviderRuntime {
         )
     }
 
+    /// Fetches the independent Grok Bot usage and CSV spend export in parallel, then appends them
+    /// in deterministic order (Grok Bot before spend tiles).
+    private func appendGrokBotAndSpend(to lines: inout [MetricLine], accessToken: String) async -> ProviderUsageHistory? {
+        async let grokLineTask = fetchGrokBotUsageLine(accessToken: accessToken)
+        async let spendTask = fetchSpendLines(accessToken: accessToken)
+        let (grokLine, spend) = await (grokLineTask, spendTask)
+        if let grokLine {
+            lines.append(grokLine)
+        }
+        lines.append(contentsOf: spend.lines)
+        return spend.history
+    }
+
     /// Grok Bot uses the same Cursor account but keeps a separate weekly allowance. Missing access is
     /// normal for ineligible accounts; malformed data and request failures remain visible in diagnostics.
-    private func appendGrokBotUsage(to lines: inout [MetricLine], accessToken: String) async {
+    private func fetchGrokBotUsageLine(accessToken: String) async -> MetricLine? {
         guard let usage = await fetchOptionalJSONObject(label: "Grok Bot usage", request: {
             try await self.usageClient.fetchGrokBotUsage(accessToken: accessToken)
         }) else {
-            return
+            return nil
         }
         guard usage["usesPooledEnterpriseAllowance"] as? Bool != true,
               usage["hasNonZeroIncludedLimit"] as? Bool != false,
               usage["includedLimitZero"] as? Bool != true
         else {
-            return
+            return nil
         }
         guard let line = CursorUsageMapper.mapGrokBotUsage(usage) else {
             if usage["usagePercent"] != nil || usage["hasNonZeroIncludedLimit"] as? Bool == true ||
                 usage["hasAvailableUsage"] as? Bool == true {
                 AppLog.warn(LogTag.plugin("cursor"), "optional Grok Bot usage response contained invalid usage metadata")
             }
-            return
+            return nil
         }
-        lines.append(line)
+        return line
     }
 
     /// Wall-clock bound on the usage CSV export. The export can stream for minutes on heavy accounts
@@ -345,10 +362,10 @@ final class CursorProvider: ProviderRuntime {
     /// otherwise discard the live plan usage along with the spend history.
     static let usageCSVDeadline: TimeInterval = 60
 
-    /// Strictly additive: fetch the usage CSV and append the three per-day spend tiles. Any failure
-    /// (no session, deadline, non-2xx, or undecodable body) appends nothing, so the live Cursor
-    /// mapping is never affected and the spend tiles fall back to "No data".
-    private func appendSpendLines(to lines: inout [MetricLine], accessToken: String) async -> ProviderUsageHistory? {
+    /// Strictly additive: fetch the usage CSV and build the three per-day spend tiles. Any failure
+    /// (no session, deadline, non-2xx, or undecodable body) returns empty lines and nil history, so
+    /// the live Cursor mapping is never affected and the spend tiles fall back to "No data".
+    private func fetchSpendLines(accessToken: String) async -> (lines: [MetricLine], history: ProviderUsageHistory?) {
         let calendar = Calendar.current
         let end = now()
         let startOfToday = calendar.startOfDay(for: end)
@@ -364,22 +381,22 @@ final class CursorProvider: ProviderRuntime {
                 LogTag.plugin("cursor"),
                 "usage CSV request exceeded \(Int(Self.usageCSVDeadline))s; skipping spend history this refresh"
             )
-            return nil
+            return ([], nil)
         } catch {
             AppLog.warn(LogTag.plugin("cursor"), "usage CSV request failed")
-            return nil
+            return ([], nil)
         }
         guard let response else {
             AppLog.warn(LogTag.plugin("cursor"), "usage CSV request could not be prepared from the current session")
-            return nil
+            return ([], nil)
         }
         guard (200..<300).contains(response.statusCode) else {
             AppLog.warn(LogTag.plugin("cursor"), "usage CSV request returned HTTP \(response.statusCode)")
-            return nil
+            return ([], nil)
         }
         guard let csv = String(data: response.body, encoding: .utf8) else {
             AppLog.warn(LogTag.plugin("cursor"), "usage CSV response was not valid UTF-8")
-            return nil
+            return ([], nil)
         }
         let pricing = await pricing()
         do {
@@ -392,7 +409,9 @@ final class CursorProvider: ProviderRuntime {
                     "usage CSV ignored \(parsed.rejectedRowCount) malformed row\(parsed.rejectedRowCount == 1 ? "" : "s")"
                 )
             }
-            return CursorUsageMapper.appendSpendLines(rows: parsed.rows, now: end, pricing: pricing, to: &lines)
+            var spendLines: [MetricLine] = []
+            let history = CursorUsageMapper.appendSpendLines(rows: parsed.rows, now: end, pricing: pricing, to: &spendLines)
+            return (spendLines, history)
         } catch let error as CursorUsageCSVError {
             switch error {
             case .missingColumns(let columns):
@@ -403,7 +422,7 @@ final class CursorProvider: ProviderRuntime {
         } catch {
             AppLog.warn(LogTag.plugin("cursor"), "usage CSV could not be parsed")
         }
-        return nil
+        return ([], nil)
     }
 
     private func fetchPlanName(accessToken: String) async -> (String?, Bool, Bool) {
@@ -424,12 +443,8 @@ final class CursorProvider: ProviderRuntime {
         return (planName, false, isMerged)
     }
 
-    private func fetchCreditGrants(accessToken: String) async -> [String: Any]? {
-        guard let body = await fetchOptionalJSONObject(label: "credit-grants", request: {
-            try await self.usageClient.fetchCredits(accessToken: accessToken)
-        }) else {
-            return nil
-        }
+    private func parseCreditGrants(_ body: [String: Any]?) -> [String: Any]? {
+        guard let body else { return nil }
         guard let hasCreditGrants = body["hasCreditGrants"] as? Bool else {
             if body["hasCreditGrants"] != nil {
                 AppLog.warn(LogTag.plugin("cursor"), "optional credit-grants response contained invalid grant metadata")
@@ -462,10 +477,10 @@ final class CursorProvider: ProviderRuntime {
     /// Optional endpoints enrich a usable primary snapshot; they never fail the whole provider. Keep
     /// their boundary handling in one place so transport, preparation, status, and schema failures are
     /// all visible with fixed, credential-free diagnostics.
-    private func fetchOptionalJSONObject(
+    private func fetchOptionalResponse(
         label: String,
         request: () async throws -> HTTPResponse?
-    ) async -> [String: Any]? {
+    ) async -> Data? {
         let response: HTTPResponse?
         do {
             response = try await request()
@@ -481,11 +496,24 @@ final class CursorProvider: ProviderRuntime {
             AppLog.warn(LogTag.plugin("cursor"), "optional \(label) request returned HTTP \(response.statusCode)")
             return nil
         }
-        guard let body = ProviderParse.jsonObject(response.body) else {
+        return response.body
+    }
+
+    private func decodeOptionalJSONObject(label: String, body: Data?) -> [String: Any]? {
+        guard let body else { return nil }
+        guard let object = ProviderParse.jsonObject(body) else {
             AppLog.warn(LogTag.plugin("cursor"), "optional \(label) response was invalid")
             return nil
         }
-        return body
+        return object
+    }
+
+    private func fetchOptionalJSONObject(
+        label: String,
+        request: () async throws -> HTTPResponse?
+    ) async -> [String: Any]? {
+        let body = await fetchOptionalResponse(label: label, request: request)
+        return decodeOptionalJSONObject(label: label, body: body)
     }
 
     private func requestBasedResult(accessToken: String, planName: String?, unavailableMessage: String) async throws -> CursorMappedUsage {

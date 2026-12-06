@@ -17,6 +17,7 @@ final class PanelPrewarmer {
     /// so it warms the content the launch batch actually delivered.
     private let isRefreshInFlight: () -> Bool
     private var hasOpened = false
+    private var warmupTask: Task<Void, Never>?
 
     init(
         panel: NSPanel,
@@ -36,6 +37,8 @@ final class PanelPrewarmer {
     /// already warmed, which is pure main-actor waste.
     func noteOpened() {
         hasOpened = true
+        warmupTask?.cancel()
+        warmupTask = nil
     }
 
     /// Schedules the two warm-up passes. RUNWAY_UI_PROFILE_COLD=1 disables them so the harness can
@@ -43,21 +46,24 @@ final class PanelPrewarmer {
     /// first-click experience — see docs/debugging.md).
     func scheduleWarmups() {
         guard ProcessInfo.processInfo.environment["RUNWAY_UI_PROFILE_COLD"] != "1" else { return }
-        Task { @MainActor [weak self] in
+        warmupTask?.cancel()
+        warmupTask = Task { @MainActor [weak self] in
             // Absolute offsets from launch, not sequential sleeps: the follow-up must key off
             // launch time, not off however long the first pass took.
             let launch = ContinuousClock.now
             try? await Task.sleep(until: launch + .seconds(2), clock: .continuous)
-            guard let self, !self.hasOpened, !self.panel.isVisible else { return }
+            guard let self, !Task.isCancelled, !self.hasOpened, !self.panel.isVisible else { return }
             self.prewarm()
 
             // Second pass: wait at least +12s and until in-flight launch refreshes finish (capped at
             // +60s so a hung provider cannot defer prewarming indefinitely).
             try? await Task.sleep(until: launch + .seconds(12), clock: .continuous)
-            while self.isRefreshInFlight(), ContinuousClock.now < launch + .seconds(60) {
+            guard !Task.isCancelled, !self.hasOpened else { return }
+            while !Task.isCancelled, !self.hasOpened, self.isRefreshInFlight(),
+                  ContinuousClock.now < launch + .seconds(60) {
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            guard !self.hasOpened, !self.panel.isVisible else { return }
+            guard !Task.isCancelled, !self.hasOpened, !self.panel.isVisible else { return }
             self.prewarm()
         }
     }

@@ -66,10 +66,11 @@ final class ZAIProvider: ProviderRuntime {
         }
 
         // The quota endpoint is required; the subscription endpoint is best-effort (plan name only),
-        // so a failure there must not blank out the meters. Both are fetched, and whatever the quota
-        // returns is mapped alongside the plan name if the subscription succeeded.
-        let quota = await load { try await usageClient.fetchQuota(apiKey: auth.apiKey) }
-        let subscription = await loadOptional { try await usageClient.fetchSubscription(apiKey: auth.apiKey) }
+        // so a failure there must not blank out the meters. Both are fetched in parallel, and whatever
+        // the quota returns is mapped alongside the plan name if the subscription succeeded.
+        async let quotaTask = load { try await usageClient.fetchQuota(apiKey: auth.apiKey) }
+        async let subscriptionTask = loadOptional { try await usageClient.fetchSubscription(apiKey: auth.apiKey) }
+        let (quota, subscription) = await (quotaTask, subscriptionTask)
 
         switch quota {
         case .success(let body):

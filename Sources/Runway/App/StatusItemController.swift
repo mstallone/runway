@@ -335,12 +335,16 @@ final class StatusItemController: NSObject {
         }
         let mode: PopoverBackdropView.Mode = style.surfaceTreatment == .opaque ? .opaque : .translucent
         if hasAppliedTransparency {
-            NSAnimationContext.runAnimationGroup { context in
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.55
                 context.allowsImplicitAnimation = true
                 panel.animator().alphaValue = style.windowAlpha
                 backdrop.setMode(mode, animated: true)
-            }
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.backdrop.finishTransition()
+                }
+            })
         } else {
             hasAppliedTransparency = true
             panel.alphaValue = style.windowAlpha

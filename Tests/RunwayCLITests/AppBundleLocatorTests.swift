@@ -39,4 +39,28 @@ final class AppBundleLocatorTests: XCTestCase {
 
         XCTAssertEqual(located.bundleIdentifier, "com.example.dev")
     }
+
+    func testDefaultsSuiteOverridePreservesAppBundleVersion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let contents = root.appendingPathComponent("Runway.app/Contents")
+        let helpers = contents.appendingPathComponent("Helpers")
+        try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "com.example.runway",
+            "CFBundleShortVersionString": "1.2.3"
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: contents.appendingPathComponent("Info.plist"))
+        let helper = helpers.appendingPathComponent("runway")
+        try Data().write(to: helper)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let located = AppBundleLocator.locate(
+            executableURL: helper,
+            environment: ["RUNWAY_DEFAULTS_SUITE": "com.example.dev"]
+        )
+
+        XCTAssertEqual(located.bundleIdentifier, "com.example.dev")
+        XCTAssertEqual(located.version, "1.2.3")
+    }
 }

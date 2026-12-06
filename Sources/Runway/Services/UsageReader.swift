@@ -79,8 +79,28 @@ public struct UsageReader {
             throw UsageReaderError.unknownProvider(requestedToken)
         }
 
+        // On a fresh install where the menu-bar app has never seeded enablement yet, avoid probing
+        // every provider on the network by running the same local-only credential check read-only.
+        let unseededEnabledIDs: Set<String>?
+        if matchedIDs == nil,
+           enablement.enabledIDs == nil,
+           enablement.knownIDs.isEmpty,
+           enablement.disabledIDs.isEmpty {
+            let detected = await FirstRunSeeder.detectLocalProviders(providers)
+            if !detected.isEmpty {
+                unseededEnabledIDs = detected
+            } else {
+                let fallback = FirstRunSeeder.fallbackProviderIDs.intersection(knownIDs)
+                unseededEnabledIDs = fallback.isEmpty ? knownIDs : fallback
+            }
+        } else {
+            unseededEnabledIDs = nil
+        }
+
         let includesProvider: @MainActor (String) -> Bool = { id in
-            matchedIDs?.contains(id) ?? enablement.isEnabled(id)
+            if let matchedIDs { return matchedIDs.contains(id) }
+            if let unseededEnabledIDs { return unseededEnabledIDs.contains(id) }
+            return enablement.isEnabled(id)
         }
         let cache = ProviderSnapshotCache(userDefaults: defaults, allowsPersistedFreshness: true)
         let allProviderIDs = registry.providers.map(\.id)
@@ -121,7 +141,6 @@ public struct UsageReader {
         var errors: [String: String] = [:]
 
         if needsRefresh {
-            LoginShellEnvironment.shared.prewarm()
             let dataStore = WidgetDataStore(
                 registry: registry,
                 providers: providers,

@@ -8,7 +8,7 @@ protocol SQLiteAccessing: Sendable {
     func queryJSONRows(path: String, sql: String) throws -> String?
 }
 
-/// Shared path/existence helpers for both SQLite accessors.
+/// Shared path/existence helpers for the SQLite accessor.
 private enum SQLitePathHelper {
     static func databaseExists(_ path: String) throws -> Bool {
         do {
@@ -33,8 +33,8 @@ private enum SQLitePathHelper {
 }
 
 /// In-process read-only SQLite accessor backed by macOS's built-in `libsqlite3`. Avoids spawning
-/// `/usr/bin/sqlite3` subprocesses on every credential check and history scan while preserving the
-/// no-create, 5-second query deadline, and immutable-WAL-fallback guarantees of `SQLiteCLIAccessor`.
+/// `/usr/bin/sqlite3` subprocesses on every credential check and history scan while enforcing a
+/// no-create check, 5-second query deadline, and immutable-WAL fallback for read-only directories.
 struct SQLite3Accessor: SQLiteAccessing {
     private static let busyTimeoutMs: Int32 = 1000
     private static let queryTimeoutSeconds: TimeInterval = 5.0
@@ -195,67 +195,6 @@ struct SQLite3Accessor: SQLiteAccessing {
     private struct SQLiteOpenOrStepFailure: Error {
         var code: Int32
         var message: String
-    }
-}
-
-struct SQLiteCLIAccessor: SQLiteAccessing {
-    var processRunner: ProcessRunning
-
-    init(processRunner: ProcessRunning = SystemProcessRunner()) {
-        self.processRunner = processRunner
-    }
-
-    func queryValue(path: String, sql: String) throws -> String? {
-        // A normal sqlite3 open can create a missing database. Credential probes must be read-only and
-        // side-effect free, so absence returns nil before a process is launched.
-        guard try SQLitePathHelper.databaseExists(path) else { return nil }
-        let result = try run(path: path, sql: sql)
-        guard result.succeeded else {
-            throw SQLiteError.queryFailed(result.stderr)
-        }
-        let value = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }
-
-    func queryJSONRows(path: String, sql: String) throws -> String? {
-        // Same no-create discipline as `queryValue`: absence returns nil before sqlite3 launches.
-        guard try SQLitePathHelper.databaseExists(path) else { return nil }
-        var result = try run(path: path, sql: sql, json: true)
-        if !result.succeeded, result.stderr.contains("unable to open database file") {
-            // A WAL-mode database whose -shm/-wal sidecars are missing cannot be opened with
-            // -readonly (sqlite3 would have to create them). Nothing is writing such a database,
-            // so an immutable open — read-only by definition, no sidecars needed — is safe.
-            result = try run(
-                path: SQLitePathHelper.immutableURI(forExpandedPath: expandHome(path)),
-                sql: sql,
-                json: true
-            )
-        }
-        guard result.succeeded else {
-            throw SQLiteError.queryFailed(result.stderr)
-        }
-        let value = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }
-
-    private func run(
-        path: String,
-        sql: String,
-        json: Bool = false
-    ) throws -> ProcessResult {
-        var arguments = ["-batch", "-noheader", "-readonly"]
-        if json { arguments.append("-json") }
-        arguments += [
-            "-cmd", ".timeout 1000",
-            expandHome(path),
-            sql
-        ]
-        return try processRunner.run(
-            executable: "/usr/bin/sqlite3",
-            arguments: arguments,
-            environment: [:],
-            timeout: 5
-        )
     }
 }
 

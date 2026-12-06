@@ -91,6 +91,7 @@ For bounded resources, `unit` follows the provider's live metric format. Claude 
 | Fireworks | `monthlySpend` |
 | Grok | `weekly`, `rateLimitResets` |
 | Kimi | `session`, `weekly` |
+| Muse | `session`, `weekly` |
 | OpenCode | `session`, `weekly`, `monthly` |
 | OpenRouter | `balance`, `keyLimit` |
 | Sakana Fugu | `session`, `weekly` |

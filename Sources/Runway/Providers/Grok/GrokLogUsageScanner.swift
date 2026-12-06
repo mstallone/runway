@@ -70,6 +70,22 @@ struct GrokLogUsageScanner: Sendable {
 
     private static let memo = OSAllocatedUnfairLock<ScanMemo?>(initialState: nil)
 
+    /// Reuses the last session dedup + aggregation when nothing changed: same scanner actor,
+    /// directory identity, revision, discovered files digest, window start, calendar, and pricing
+    /// snapshot instance.
+    private struct SessionScanMemo {
+        var scannerID: ObjectIdentifier
+        var identity: String
+        var revision: Int
+        var filesDigest: Int64
+        var since: Date
+        var calendarKey: String
+        var pricing: ModelPricing
+        var scan: LogUsageScan
+    }
+
+    private static let sessionMemo = OSAllocatedUnfairLock<SessionScanMemo?>(initialState: nil)
+
     /// Scan the last `daysBack` days of modern session records plus the legacy global log. Returns
     /// `nil` when neither source exists/readable (the spend tiles then render "No data"); returns an
     /// empty `daily` when a source exists but has no usable token rows in the window.
@@ -114,13 +130,48 @@ struct GrokLogUsageScanner: Sendable {
             return nil
         }
 
-        guard let entries = await sessionScanner.items(
+        let filesDigest = JSONLScanning.digest(of: discovered)
+        let calendarKey = DailyUsageAccumulator.calendarMemoKey
+        let scannerID = ObjectIdentifier(sessionScanner)
+        let matchedMemo: SessionScanMemo? = Self.sessionMemo.withLock { cached in
+            guard let cached,
+                  cached.scannerID == scannerID,
+                  cached.identity == identity,
+                  cached.since == since,
+                  cached.calendarKey == calendarKey,
+                  cached.pricing === pricing
+            else { return nil }
+            return cached
+        }
+        guard let result = await sessionScanner.outputIfChanged(
             from: discovered,
             since: since,
             cacheIdentity: identity,
+            filesDigest: filesDigest,
+            matchingRevision: matchedMemo?.revision,
+            matchingDigest: matchedMemo?.filesDigest,
             tailParser: Self.sessionTailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregateSessionEntries(Self.dedupSessionEntries(entries), since: since, pricing: pricing)
+
+        switch result {
+        case .unchanged:
+            return matchedMemo?.scan
+        case .updated(let output):
+            let scan = Self.aggregateSessionEntries(Self.dedupSessionEntries(output.items), since: since, pricing: pricing)
+            Self.sessionMemo.withLock {
+                $0 = SessionScanMemo(
+                    scannerID: scannerID,
+                    identity: identity,
+                    revision: output.revision,
+                    filesDigest: filesDigest,
+                    since: since,
+                    calendarKey: calendarKey,
+                    pricing: pricing,
+                    scan: scan
+                )
+            }
+            return scan
+        }
     }
 
     /// Every durable `updates.jsonl` ledger under the sessions tree, including subagent and resumed

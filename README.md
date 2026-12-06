@@ -82,7 +82,7 @@ For working on the code: [architecture](docs/architecture.md), [adding a provide
 - macOS 15 (Sequoia) or later
 - Universal binary for Apple Silicon and Intel
 
-Runway computes the Today, Yesterday, and Last 30 Days spend tiles from local CLI logs (Claude, Codex, Grok, Sakana Fugu) or Cursor's usage export. No Node.js or other runtime is needed. Dollars are estimated with [model pricing](docs/pricing.md).
+Runway computes the Today, Yesterday, and Last 30 Days spend tiles from local CLI logs (Antigravity, Claude, Codex, Grok, Muse, OpenCode, Sakana Fugu) or Cursor's usage export. No Node.js or other runtime is needed. Dollars are estimated with [model pricing](docs/pricing.md).
 
 ## Development
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Builds daily token and cost estimates from Muse Code session journals under
 /// `$XDG_DATA_HOME/muse/sessions/YYYY/MM/DD/<id>/session.jsonl` (default `~/.local/share/muse`),
@@ -14,6 +15,21 @@ struct MuseLogUsageScanner: Sendable {
         logTag: LogTag.plugin("muse"),
         persistence: JSONLScanCachePersistence(namespace: "muse", schemaVersion: 1)
     )
+
+    /// Reuses the last dedup + aggregation when nothing changed: same scanner actor, directory
+    /// identity, revision, discovered files digest, window start, calendar, and pricing snapshot.
+    private struct ScanMemo {
+        var scannerID: ObjectIdentifier
+        var identity: String
+        var revision: Int
+        var filesDigest: Int64
+        var since: Date
+        var calendarKey: String
+        var pricing: ModelPricing
+        var scan: LogUsageScan
+    }
+
+    private static let scanMemo = OSAllocatedUnfairLock<ScanMemo?>(initialState: nil)
 
     init(
         environment: EnvironmentReading = ProcessEnvironmentReader(),
@@ -61,13 +77,48 @@ struct MuseLogUsageScanner: Sendable {
             return nil
         }
 
-        guard let entries = await sessionScanner.items(
+        let filesDigest = JSONLScanning.digest(of: discovered)
+        let calendarKey = DailyUsageAccumulator.calendarMemoKey
+        let scannerID = ObjectIdentifier(sessionScanner)
+        let matchedMemo: ScanMemo? = Self.scanMemo.withLock { cached in
+            guard let cached,
+                  cached.scannerID == scannerID,
+                  cached.identity == identity,
+                  cached.since == since,
+                  cached.calendarKey == calendarKey,
+                  cached.pricing === pricing
+            else { return nil }
+            return cached
+        }
+        guard let result = await sessionScanner.outputIfChanged(
             from: discovered,
             since: since,
             cacheIdentity: identity,
+            filesDigest: filesDigest,
+            matchingRevision: matchedMemo?.revision,
+            matchingDigest: matchedMemo?.filesDigest,
             tailParser: Self.sessionTailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(Self.dedup(entries), since: since, pricing: pricing)
+
+        switch result {
+        case .unchanged:
+            return matchedMemo?.scan
+        case .updated(let output):
+            let scan = Self.aggregate(Self.dedup(output.items), since: since, pricing: pricing)
+            Self.scanMemo.withLock {
+                $0 = ScanMemo(
+                    scannerID: scannerID,
+                    identity: identity,
+                    revision: output.revision,
+                    filesDigest: filesDigest,
+                    since: since,
+                    calendarKey: calendarKey,
+                    pricing: pricing,
+                    scan: scan
+                )
+            }
+            return scan
+        }
     }
 
     // MARK: - Paths
