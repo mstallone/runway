@@ -71,18 +71,23 @@ struct ProviderSnapshotCache {
         return loaded
     }
 
-    func snapshot(providerID: String) -> ProviderSnapshot? {
-        let snapshot = loadPayload().snapshots[providerID]
-        guard let snapshot else { return nil }
+    func snapshot(
+        providerID: String,
+        effectiveTTL: ((ProviderSnapshot, Date, TimeInterval) -> TimeInterval)? = nil
+    ) -> ProviderSnapshot? {
+        let payload = loadPayload()
+        guard let snapshot = payload.snapshots[providerID] else { return nil }
         // Freshness requires both a trusted write (this session, unless `allowsPersistedFreshness`)
-        // and age within `ttl`.
+        // and age within the active TTL (normally `ttl`, extended for exhausted accounts until reset).
         let writtenThisSession = sessionWrites.withLock { $0.contains(providerID) }
-        let age = now().timeIntervalSince(loadPayload().checkedAt?[providerID] ?? snapshot.refreshedAt)
+        let referenceDate = payload.checkedAt?[providerID] ?? snapshot.refreshedAt
+        let age = now().timeIntervalSince(referenceDate)
         let trusted = allowsPersistedFreshness || writtenThisSession
-        let fresh = trusted && age < ttl
+        let activeTTL = effectiveTTL?(snapshot, referenceDate, ttl) ?? ttl
+        let fresh = trusted && age < activeTTL
         let reason = !trusted ? "stale (not written this session)"
             : fresh ? "fresh" : "stale"
-        AppLog.debug(.cache, "\(providerID) staleness \(Int(age))s vs ttl \(Int(ttl))s -> \(reason)")
+        AppLog.debug(.cache, "\(providerID) staleness \(Int(age))s vs ttl \(Int(activeTTL))s -> \(reason)")
         return fresh ? snapshot : nil
     }
 

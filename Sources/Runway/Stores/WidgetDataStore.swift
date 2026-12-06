@@ -446,13 +446,27 @@ final class WidgetDataStore {
             currentIdentityKey: providerIdentityKeys[providerID],
             rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(providerID)
         )
-        if !force, !staleAccountStamp, providerErrors[providerID] == nil, cache.snapshot(providerID: providerID) != nil {
+        if !force, !staleAccountStamp, providerErrors[providerID] == nil, cachedFreshSnapshot(for: providerID) != nil {
             return false
         }
         if !force, let retryAfter = failureRetryAfter[providerID], now() < retryAfter {
             return false
         }
         return !refreshingProviderIDs.contains(providerID) && !hungRefreshProviderIDs.contains(providerID)
+    }
+
+    private func cachedFreshSnapshot(for providerID: String) -> ProviderSnapshot? {
+        let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
+        let currentNow = now()
+        return cache.snapshot(providerID: providerID) { snapshot, referenceDate, defaultTTL in
+            ExhaustedPollingPolicy.effectiveTTL(
+                for: snapshot,
+                referenceDate: referenceDate,
+                descriptors: descriptors,
+                defaultTTL: defaultTTL,
+                now: currentNow
+            )
+        }
     }
 
     @discardableResult
@@ -493,7 +507,7 @@ final class WidgetDataStore {
             currentIdentityKey: providerIdentityKeys[providerID],
             rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(providerID)
         )
-        if !force, !staleAccountStamp, providerErrors[providerID] == nil, let cached = cache.snapshot(providerID: providerID) {
+        if !force, !staleAccountStamp, providerErrors[providerID] == nil, let cached = cachedFreshSnapshot(for: providerID) {
             // Skip the no-op write: `@Observable` doesn't compare values, so unconditionally
             // re-assigning an unchanged snapshot would re-render the menu-bar label every pass.
             AppLog.debug(.refresh, "cache hit \(providerID)")
@@ -1023,11 +1037,18 @@ final class WidgetDataStore {
     /// Snapshot age threshold before showing an "Outdated" hint (two intervals avoids normal-cycle flicker).
     static let stalenessThreshold = RefreshSetting.interval * 2
 
-    /// Returns an "Outdated" hint with exact age tooltip once the snapshot ages past `stalenessThreshold`.
+    /// Returns an "Outdated" hint with exact age tooltip once the snapshot ages past its expected
+    /// staleness threshold (10m normally or when failing/warned, up to 35m while an exhausted
+    /// account is intentionally polling every 30m).
     func stalenessHint(for providerID: String) -> StalenessHint? {
-        guard let refreshedAt = snapshots[providerID]?.refreshedAt else { return nil }
-        let age = now().timeIntervalSince(refreshedAt)
-        guard age >= Self.stalenessThreshold, let duration = Formatters.compactDuration(age) else {
+        guard let snapshot = snapshots[providerID] else { return nil }
+        let age = now().timeIntervalSince(snapshot.refreshedAt)
+        let threshold = ExhaustedPollingPolicy.stalenessThreshold(
+            for: snapshot,
+            descriptors: registry.limitDescriptorsByProvider[providerID] ?? [],
+            hasActiveError: providerErrors[providerID] != nil
+        )
+        guard age >= threshold, let duration = Formatters.compactDuration(age) else {
             return nil
         }
         return StalenessHint(label: "Outdated", tooltip: "Last updated \(duration) ago")
