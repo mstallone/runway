@@ -15,6 +15,7 @@ final class StatusItemOcclusionMonitor {
 
     private let statusItem: NSStatusItem
     private let onActivate: () -> Void
+    private let userPresence: UserPresenceMonitor?
 
     private var pill: NSPanel?
     private var screenObserver: NSObjectProtocol?
@@ -35,10 +36,12 @@ final class StatusItemOcclusionMonitor {
     ///     the monitor re-measures shortly after and only shows the pill if the item is still hidden.
     init(
         statusItem: NSStatusItem,
+        userPresence: UserPresenceMonitor? = nil,
         onActivate: @escaping () -> Void,
         onRescue: @escaping (NotchGeometry.Occlusion) -> Void
     ) {
         self.statusItem = statusItem
+        self.userPresence = userPresence
         self.onActivate = onActivate
         self.onRescue = onRescue
     }
@@ -60,13 +63,22 @@ final class StatusItemOcclusionMonitor {
                 self.recheck()
             }
         }
-        pollTask = Task { @MainActor [weak self] in
+        let userPresence = self.userPresence
+        pollTask = Task { @MainActor [weak self, userPresence] in
             // First check waits a beat so the menu bar finishes placing the new item.
             try? await Task.sleep(for: .seconds(2))
             while !Task.isCancelled {
-                guard let self else { return }
-                self.recheck()
-                try? await Task.sleep(for: Self.pollInterval, tolerance: .seconds(10))
+                if let userPresence {
+                    await userPresence.waitUntilActive()
+                    guard !Task.isCancelled else { return }
+                }
+                guard self != nil else { return }
+                self?.recheck()
+                if let userPresence {
+                    await userPresence.sleepWhileActive(for: Self.pollInterval, tolerance: .seconds(10))
+                } else {
+                    try? await Task.sleep(for: Self.pollInterval, tolerance: .seconds(10))
+                }
             }
         }
     }

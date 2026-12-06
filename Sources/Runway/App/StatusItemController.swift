@@ -37,6 +37,7 @@ final class StatusItemController: NSObject {
     /// stick, shows a surrogate pill at the nearest visible notch edge that opens the dashboard.
     private lazy var occlusionMonitor = StatusItemOcclusionMonitor(
         statusItem: statusItem,
+        userPresence: container.userPresence,
         onActivate: { [weak self] in
             self?.container.layout.screen = .dashboard
             self?.showPopover()
@@ -432,6 +433,7 @@ final class StatusItemController: NSObject {
             AppLog.error(.statusItem, "Cannot show panel: status item has no button")
             return
         }
+        container.userPresence.noteUserInteraction()
         hideSettleGeneration &+= 1
         let buttonRectOnScreen = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         // A button parked under the notch is no anchor: the panel would open centered below the

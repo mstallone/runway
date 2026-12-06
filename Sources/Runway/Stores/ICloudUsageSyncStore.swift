@@ -61,6 +61,7 @@ final class ICloudUsageSyncStore {
     /// matched to the five-minute refresh cadence — is the delivery mechanism. `nil` disables
     /// polling (tests drive reloads directly).
     private let pollInterval: Duration?
+    @ObservationIgnored private let userPresence: UserPresenceMonitor?
     private var writeTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var syncActivityCount = 0
@@ -116,7 +117,8 @@ final class ICloudUsageSyncStore {
         deviceIDStore: any ICloudDeviceIDStoring = KeychainICloudDeviceIDStore(),
         writeDebounce: Duration = .seconds(3),
         pollInterval: Duration? = .seconds(300),
-        optOutRetryDelays: [Duration] = [.seconds(60), .seconds(300), .seconds(900), .seconds(1800)]
+        optOutRetryDelays: [Duration] = [.seconds(60), .seconds(300), .seconds(900), .seconds(1800)],
+        userPresence: UserPresenceMonitor? = nil
     ) {
         self.dataStore = dataStore
         self.defaults = defaults
@@ -124,6 +126,7 @@ final class ICloudUsageSyncStore {
         self.writeDebounce = writeDebounce
         self.pollInterval = pollInterval
         self.optOutRetryDelays = optOutRetryDelays
+        self.userPresence = userPresence
         let identity = Self.resolveDeviceID(defaults: defaults, store: deviceIDStore)
         self.deviceID = identity.id
         self.identityError = identity.error
@@ -597,10 +600,20 @@ final class ICloudUsageSyncStore {
 
     private func startPolling() {
         guard let pollInterval, pollTask == nil else { return }
-        pollTask = Task { [weak self] in
+        let userPresence = self.userPresence
+        pollTask = Task { [weak self, userPresence] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: pollInterval)
+                if let userPresence {
+                    await userPresence.sleepWhileActive(
+                        for: pollInterval,
+                        tolerance: .seconds(15),
+                        systemWakeSettle: .seconds(2)
+                    )
+                } else {
+                    try? await Task.sleep(for: pollInterval)
+                }
                 guard !Task.isCancelled, let self else { return }
+                if userPresence?.isAway == true { continue }
                 // A Mac with every provider disabled never fires the local-state callback, so this
                 // poll is the only recurring signal that would notice identity storage coming back.
                 // Without it a provisional identity stays provisional — and publishing stays off —
