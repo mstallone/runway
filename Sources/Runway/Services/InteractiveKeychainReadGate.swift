@@ -156,7 +156,11 @@ enum QuietKeychainSecretRead {
         setUserInteractionAllowed: (Bool) -> OSStatus
     ) -> Outcome? {
         let outcome: Outcome?? = InteractiveKeychainReadGate.withQuietTurn { () -> Outcome? in
-            guard setUserInteractionAllowed(false) == errSecSuccess else { return nil }
+            let disableStatus = setUserInteractionAllowed(false)
+            guard disableStatus == errSecSuccess else {
+                AppLog.warn(.keychain, "failed to suppress keychain UI for quiet read of '\(service)' (status \(disableStatus))")
+                return nil
+            }
             defer {
                 // A failed restore would leave every future approval dialog suppressed
                 // process-wide — manual reads would then fail errSecAuthFailed and masquerade as

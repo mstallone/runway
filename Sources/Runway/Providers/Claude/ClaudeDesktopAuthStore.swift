@@ -96,8 +96,9 @@ struct ClaudeDesktopSafeStorageKeyReader: ClaudeDesktopSafeStorageKeyReading {
                         throw ClaudeDesktopCredentialError.keychainFailure(Int(status))
                     }
                 }
-                // Quiet window unavailable (a dialog open/queued, or the switch failed): classify
-                // from metadata only, exactly the pre-quiet behavior; the next cycle retries.
+                // Quiet window unavailable (a dialog open/queued, or the switch failed): mark
+                // contention so the coordinator leaves the breaker and cache untouched and retries
+                // on the next cycle, while still classifying this cycle from metadata.
                 let metadataQuery = NonInteractiveKeychainMetadataQuery.applying(to: [
                     kSecClass as String: kSecClassGenericPassword,
                     kSecAttrService as String: Self.service,
@@ -107,8 +108,7 @@ struct ClaudeDesktopSafeStorageKeyReader: ClaudeDesktopSafeStorageKeyReading {
                 let metadataStatus = copyMatching(metadataQuery as CFDictionary, nil)
                 switch metadataStatus {
                 case errSecSuccess:
-                    // Item exists and was left unread; report a neutral deferral rather than a denial.
-                    coordinator.recordFailureCategory(ticket, category: .manualReadDeferred)
+                    coordinator.recordContention(ticket)
                     throw ClaudeDesktopCredentialError.manualReadDeferred
                 case errSecItemNotFound:
                     return metadataStatus

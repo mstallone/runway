@@ -171,20 +171,32 @@ final class ProviderAccountsStore {
                 changed = true
             }
 
-            // The default badge is exclusive per family: when this observation holds it, strip it
-            // from every sibling record (the account that swapped out no longer answers the bare id).
-            if observation.sources.contains(where: \.holdsDefaultSource) {
+            // Both the default badge and any concrete home anchor are exclusive per family: when
+            // this observation claims them, strip them from sibling records so a swapped-out
+            // account cannot keep claiming the bare id or home path.
+            let claimsDefault = observation.sources.contains(where: \.holdsDefaultSource)
+            let claimedAnchors = Set(observation.sources.compactMap { $0.anchor.map(expandHome) })
+            if claimsDefault || !claimedAnchors.isEmpty {
                 for index in updated.indices
                 where updated[index].family == observation.family
                     && updated[index].identityKey != observation.identityKey
-                    && updated[index].sources.contains(where: \.holdsDefaultSource)
                 {
-                    updated[index].sources = updated[index].sources.map { source in
+                    let originalSources = updated[index].sources
+                    var strippedSources: [ProviderAccountSource] = []
+                    for source in originalSources {
+                        if let anchor = source.anchor, claimedAnchors.contains(expandHome(anchor)) {
+                            continue
+                        }
                         var source = source
-                        source.holdsDefaultSource = false
-                        return source
+                        if claimsDefault {
+                            source.holdsDefaultSource = false
+                        }
+                        strippedSources.append(source)
                     }
-                    changed = true
+                    if strippedSources != originalSources {
+                        updated[index].sources = strippedSources
+                        changed = true
+                    }
                 }
             }
         }
@@ -254,11 +266,14 @@ final class ProviderAccountsStore {
     /// family claims that home, so callers fall back to the harness's static name.
     func resolvedDisplayName(anchoredAt homePath: String, family: String) -> String? {
         let target = expandHome(homePath)
-        guard let record = records.first(where: { record in
+        let matches: (ProviderAccountRecord) -> Bool = { record in
             record.family == family
                 && !record.removedTombstone
                 && record.sources.contains { $0.anchor.map(expandHome) == target }
-        }) else { return nil }
+        }
+        guard let record = records.first(where: { activeRecordIDs.contains($0.id) && matches($0) })
+            ?? records.first(where: matches)
+        else { return nil }
         return record.customLabel?.nilIfEmpty ?? derivedDisplayName(for: record)
     }
 

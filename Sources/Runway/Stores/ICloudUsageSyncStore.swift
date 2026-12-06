@@ -65,6 +65,7 @@ final class ICloudUsageSyncStore {
     private var syncActivityCount = 0
     private var writeInProgress = false
     private var writeQueued = false
+    private var enabledTransitionGeneration = 0
     private var reloadGeneration = 0
 
     private(set) var deviceID: String
@@ -73,7 +74,14 @@ final class ICloudUsageSyncStore {
         didSet {
             guard enabled != oldValue else { return }
             defaults.set(enabled, forKey: Self.enabledKey)
-            Task { await applyEnabledChange() }
+            enabledTransitionGeneration += 1
+            let generation = enabledTransitionGeneration
+            if enabled {
+                clearPendingOptOut()
+            } else {
+                tearDownDisabledState()
+            }
+            Task { await applyEnabledChange(generation: generation) }
         }
     }
     private(set) var isSyncing = false
@@ -127,12 +135,32 @@ final class ICloudUsageSyncStore {
         self.enabled = (defaults.object(forKey: Self.enabledKey) as? Bool) ?? true
         dataStore.onLocalStateChanged = { [weak self] in self?.scheduleWrite() }
         if enabled {
-            Task { await applyEnabledChange() }
+            clearPendingOptOut()
+            let generation = enabledTransitionGeneration
+            Task { await applyEnabledChange(generation: generation) }
         } else if pendingOptOutDeletion {
             // Sync is off, so nothing else would ever come back for this: finish the opt-out the
             // moment the identity is knowable again.
             startPendingOptOutRetries()
         }
+    }
+
+    /// Cancels any pending opt-out deletion loop and clears its persisted flag when sync is enabled.
+    private func clearPendingOptOut() {
+        optOutRetryTask?.cancel()
+        optOutRetryTask = nil
+        pendingOptOutDeletion = false
+        defaults.set(false, forKey: Self.pendingOptOutKey)
+    }
+
+    /// Synchronously clears local peer state and stops background work when sync turns off.
+    private func tearDownDisabledState() {
+        writeTask?.cancel()
+        stopPolling()
+        reloadGeneration += 1
+        dataStore.clearPeerHistoryDocuments()
+        documents = []
+        invalidRecordMessages = []
     }
 
     /// Keeps trying a stranded opt-out on its own schedule. The local-state callback fires only
@@ -149,11 +177,11 @@ final class ICloudUsageSyncStore {
             // ends when the flag clears, which is how a completed deletion stops it — a retry must
             // never cancel the task it is itself running inside.
             var index = 0
-            while pendingOptOutDeletion, !optOutRetryDelays.isEmpty {
+            while !enabled, pendingOptOutDeletion, !optOutRetryDelays.isEmpty {
                 let delay = optOutRetryDelays[min(index, optOutRetryDelays.count - 1)]
                 index += 1
                 try? await Task.sleep(for: delay)
-                guard !Task.isCancelled, pendingOptOutDeletion else { return }
+                guard !Task.isCancelled, !enabled, pendingOptOutDeletion else { return }
                 await retryPendingOptOutDeletion()
             }
         }
@@ -162,11 +190,11 @@ final class ICloudUsageSyncStore {
     /// Completes an opt-out that couldn't identify this Mac earlier. No-op while the identity is
     /// still provisional — the flag stays set and a later attempt tries again.
     private func retryPendingOptOutDeletion() async {
-        guard !isRetryingOptOut else { return }
+        guard !enabled, pendingOptOutDeletion, !isRetryingOptOut else { return }
         isRetryingOptOut = true
         defer { isRetryingOptOut = false }
-        resolveProvisionalIdentityIfNeeded()
-        guard !identityIsProvisional else { return }
+        resolveIdentityIfNeeded()
+        guard !enabled, pendingOptOutDeletion, !identityIsProvisional else { return }
         AppLog.info(.config, "retrying an iCloud opt-out that could not complete earlier")
         guard await deleteOwnRecord() else { return }
         AppLog.info(.config, "iCloud opt-out completed: this Mac's record was removed")
@@ -182,14 +210,26 @@ final class ICloudUsageSyncStore {
     /// until this Mac's CloudKit record is removed. Returns whether deletion succeeded.
     @discardableResult
     private func deleteOwnRecord() async -> Bool {
+        let startGeneration = enabledTransitionGeneration
         defaults.set(true, forKey: Self.pendingOptOutKey)
         pendingOptOutDeletion = true
         do {
             try await cloudStore.delete(deviceID: deviceID)
-            defaults.set(false, forKey: Self.pendingOptOutKey)
-            pendingOptOutDeletion = false
+            // Only clear pending opt-out state if a newer toggle has not started another cycle.
+            if enabledTransitionGeneration == startGeneration {
+                defaults.set(false, forKey: Self.pendingOptOutKey)
+                pendingOptOutDeletion = false
+                if !enabled {
+                    readError = nil
+                    writeError = nil
+                }
+            }
             return true
         } catch {
+            if enabled {
+                clearPendingOptOut()
+                return false
+            }
             report(error, .disable)
             // Already inside the retry loop? It will come back on its own schedule; starting
             // another would cancel the task this call is running in.
@@ -227,21 +267,21 @@ final class ICloudUsageSyncStore {
         }
     }
 
-    private func applyEnabledChange() async {
+    private func applyEnabledChange(generation: Int) async {
+        guard generation == enabledTransitionGeneration else { return }
         if enabled {
+            clearPendingOptOut()
+            resolveIdentityIfNeeded()
             startPolling()
             await reload()
+            guard enabled, generation == enabledTransitionGeneration else { return }
             await writeNow()
         } else {
-            writeTask?.cancel()
-            stopPolling()
-            dataStore.clearPeerHistoryDocuments()
-            documents = []
-            invalidRecordMessages = []
+            tearDownDisabledState()
             // A provisional id is not the id this Mac published under, so deleting it would remove
             // nothing and quietly strand the real record — and turning sync off also stops the
             // retries that would have resolved it. Try once more, and say so if it still can't.
-            resolveProvisionalIdentityIfNeeded()
+            resolveIdentityIfNeeded()
             guard !identityIsProvisional else {
                 AppLog.warn(.config, "iCloud opt-out could not remove this Mac's record: its sync identity is unresolved")
                 defaults.set(true, forKey: Self.pendingOptOutKey)
@@ -259,13 +299,15 @@ final class ICloudUsageSyncStore {
             // record missing until the next refresh batch.
             if enabled {
                 await writeNow()
-            } else {
+            } else if generation == enabledTransitionGeneration {
                 readError = nil
                 writeError = nil
             }
-            // After the republish, never before: this can run while the retry task is awaiting a
-            // write of its own, and cancelling first would abort it.
-            optOutRetryTask?.cancel()
+            // After the republish, never before: only cancel if no newer disable armed a fresh retry loop.
+            if generation == enabledTransitionGeneration {
+                optOutRetryTask?.cancel()
+                optOutRetryTask = nil
+            }
         }
     }
 
@@ -287,9 +329,11 @@ final class ICloudUsageSyncStore {
 
     private func performWrite() async {
         guard enabled else { return }
-        // Retry provisional identity resolution before publishing so this Mac does not publish a
-        // duplicate record under a temporary ID.
-        resolveProvisionalIdentityIfNeeded()
+        // Retry provisional identity resolution before publishing so this Mac does not publish
+        // under a temporary ID. Non-provisional persistence errors retry on the poll/enable cadence.
+        if identityIsProvisional {
+            resolveIdentityIfNeeded()
+        }
         guard !identityIsProvisional else {
             AppLog.warn(.config, "iCloud publish skipped: this Mac's sync identity is unresolved")
             return
@@ -322,6 +366,7 @@ final class ICloudUsageSyncStore {
                 AppLog.info(.config, "iCloud history write ok (device \(deviceID))")
                 await reload()
             } catch {
+                guard enabled else { return }
                 report(error, .write)
             }
         }
@@ -356,7 +401,7 @@ final class ICloudUsageSyncStore {
                     "iCloud history loaded \(documents.count) device record(s), \(invalidRecordMessages.count) invalid"
                 )
             } catch {
-                guard generation == reloadGeneration else { return }
+                guard enabled, generation == reloadGeneration else { return }
                 report(error, .read)
             }
         }
@@ -426,21 +471,25 @@ final class ICloudUsageSyncStore {
         AppLog.warn(.config, "iCloud history \(operation.rawValue) failed: \(error.localizedDescription)")
     }
 
-    /// Re-run identity resolution while it is provisional. A success adopts the real id (and
-    /// clears the notice) so publishing resumes without a relaunch; a failure leaves the state as
-    /// it was and the next attempt tries again.
-    private func resolveProvisionalIdentityIfNeeded() {
-        guard identityIsProvisional else { return }
+    /// Re-run identity resolution while provisional or while an identity persistence error is active.
+    /// A provisional identity adopts the real id on success; a non-provisional identity keeps its
+    /// active `deviceID` for this session and only refreshes `identityError` so it never splits into
+    /// a phantom peer mid-session.
+    private func resolveIdentityIfNeeded() {
+        guard identityIsProvisional || identityError != nil else { return }
         let identity = Self.resolveDeviceID(defaults: defaults, store: deviceIDStore)
-        guard !identity.isProvisional else {
+        if identity.isProvisional {
+            identityError = identity.error
             legacyIdentityRecoveryAvailable = identity.canRecoverLegacyIdentity
             return
         }
-        AppLog.info(.config, "iCloud sync identity resolved; publishing resumes")
-        deviceID = identity.id
+        if identityIsProvisional {
+            AppLog.info(.config, "iCloud sync identity resolved; publishing resumes")
+            deviceID = identity.id
+            identityIsProvisional = false
+            legacyIdentityRecoveryAvailable = false
+        }
         identityError = identity.error
-        identityIsProvisional = false
-        legacyIdentityRecoveryAvailable = false
     }
 
     private static func resolveDeviceID(
@@ -552,9 +601,10 @@ final class ICloudUsageSyncStore {
                 // poll is the only recurring signal that would notice identity storage coming back.
                 // Without it a provisional identity stays provisional — and publishing stays off —
                 // until an unrelated setting change or a relaunch.
-                if identityIsProvisional {
-                    resolveProvisionalIdentityIfNeeded()
-                    if !identityIsProvisional {
+                if identityIsProvisional || identityError != nil {
+                    let wasProvisional = identityIsProvisional
+                    resolveIdentityIfNeeded()
+                    if wasProvisional, !identityIsProvisional {
                         await writeNow()
                     }
                 }

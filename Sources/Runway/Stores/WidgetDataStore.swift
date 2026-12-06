@@ -414,7 +414,7 @@ final class WidgetDataStore {
             currentIdentityKey: providerIdentityKeys[providerID],
             rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(providerID)
         )
-        if !force, !staleAccountStamp, let cached = cache.snapshot(providerID: providerID) {
+        if !force, !staleAccountStamp, providerErrors[providerID] == nil, let cached = cache.snapshot(providerID: providerID) {
             // Skip the no-op write: `@Observable` doesn't compare values, so unconditionally
             // re-assigning an unchanged snapshot would re-render the menu-bar label every pass.
             AppLog.debug(.refresh, "cache hit \(providerID)")
