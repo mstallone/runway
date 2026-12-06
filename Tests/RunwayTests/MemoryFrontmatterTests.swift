@@ -94,6 +94,18 @@ final class MemoryFrontmatterTests: XCTestCase {
         XCTAssertEqual(String(body), bodyText)
     }
 
+    func testParsesCRLFFrontmatter() throws {
+        let text = "---\r\nname: windows-fact\r\ndescription: saved with CRLF\r\nmetadata:\r\n  type: feedback\r\n---\r\nBody line.\r\n"
+
+        let (frontmatter, body) = MemoryFrontmatter.parse(text)
+
+        let parsed = try XCTUnwrap(frontmatter)
+        XCTAssertEqual(parsed.name, "windows-fact")
+        XCTAssertEqual(parsed.description, "saved with CRLF")
+        XCTAssertEqual(parsed.type, "feedback")
+        XCTAssertEqual(String(body), "Body line.\r\n")
+    }
+
     func testTemplateQuotesYAMLSignificantUserInputAndRoundTrips() {
         let text = MemoryFrontmatter.template(
             name: "Deploy: Production",

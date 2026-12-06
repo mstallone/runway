@@ -183,7 +183,8 @@ struct MemorySidebarView: View {
     private func createInstructionFile(for source: MemorySource) {
         Task {
             do {
-                try await store.createInstructionFile(for: source)
+                let path = try await store.createInstructionFile(for: source)
+                store.selectedDocumentID = path
             } catch {
                 actionError = error.localizedDescription
             }

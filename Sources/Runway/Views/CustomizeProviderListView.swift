@@ -35,6 +35,11 @@ struct CustomizeProviderListView: View {
             )
         }
         .animation(Motion.spring, value: orderedRows.map(\.id))
+        .onChange(of: reorderLift == nil) { _, cleared in
+            if cleared {
+                activeProviderID = nil
+            }
+        }
     }
 
     private func providerRow(_ row: ProviderRow) -> some View {

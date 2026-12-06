@@ -24,8 +24,12 @@ final class MemoryWindow: NSWindow {
     /// the key window before the main menu, so claim ⌘Q here and close just this window — quitting
     /// Runway stays on the popover's power button (⌘Q there) and the status item's context menu.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers == "q" {
+        let modifiers = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function])
+        if modifiers == .command,
+           let key = event.charactersIgnoringModifiers?.lowercased(),
+           key == "q" || key == "w" {
             performClose(nil)
             return true
         }
@@ -37,11 +41,6 @@ final class MemoryWindow: NSWindow {
         // monitor, and what keeps Esc inside the editor's `TextEditor` from closing the window.
         if event.keyCode == 53, // Esc
            !(firstResponder is NSText) {
-            performClose(nil)
-            return
-        }
-        if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers == "w" {
             performClose(nil)
             return
         }

@@ -41,6 +41,12 @@ struct WidgetGroupedListView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(Motion.spring, value: groups.map(\.provider.id))
+        .onChange(of: reorderLift == nil) { _, cleared in
+            if cleared {
+                activeProviderID = nil
+                activeMetricID = nil
+            }
+        }
     }
 
     /// The cards as dashboard sections: one per card, or one per provider when **Group Accounts
