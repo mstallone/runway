@@ -7,7 +7,7 @@ AI usage across every provider and account, in the macOS menu bar.
 Runway shows limits, credits, and spend for Claude, Codex, Cursor, Grok, Devin, and more in one place. Cached data appears instantly, refreshes run in the background, and the metrics you care about can sit in the menu bar.
 
 <p align="center">
-  <img src="assets/hero.png" alt="Runway hero: menu bar pins and the dashboard popover with the Total Spend ring plus Claude and Codex meters in normal, warning, and critical states" width="900">
+  <img src="assets/hero.png" alt="Runway hero: menu bar pins and the outlined dashboard popover with Total Spend period tiles and ring plus two-column Claude and Codex limit tiles in normal, warning, and critical states" width="900">
 </p>
 
 ## Installation
