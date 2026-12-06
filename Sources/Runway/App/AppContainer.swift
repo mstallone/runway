@@ -27,6 +27,9 @@ final class AppContainer {
     let transparency: PopoverTransparencyStore
     /// Shared wall clock for time-relative popover text, started and stopped on panel show/hide.
     let clock = DashboardClock()
+    /// Tracks display sleep, system sleep, screen lock, and fast-user-switch session activity so
+    /// background polling pauses whenever the user is away from the computer.
+    let userPresence = UserPresenceMonitor()
     /// The menu bar's screen-share privacy mode: the persisted Hide From Screen Share toggle
     /// plus the live capture signal. Read by `StatusItemImageUpdater` to swap the strip for the
     /// wordmark while the screen is shared or recorded.
@@ -112,7 +115,8 @@ final class AppContainer {
         dataStore.configureInteractiveRefreshPreparation(for: codexProviderIDs) {
             accountAssembly.startCodexIdentityBindingTask()
         }
-        let iCloudSync = ICloudUsageSyncStore(dataStore: dataStore)
+        let userPresence = self.userPresence
+        let iCloudSync = ICloudUsageSyncStore(dataStore: dataStore, userPresence: userPresence)
         // Re-enabling a provider should fetch it promptly, so clear any leftover failure backoff before
         // the enablement wake refreshes. `weak` breaks the cycle (dataStore already captures enablement).
         enablement.onProviderEnabled = { [weak dataStore] id in dataStore?.clearFailureBackoff(for: id) }
@@ -202,7 +206,7 @@ final class AppContainer {
             // exactly like every UI surface.
             .resolvingDisplayNames(accounts.resolvedDisplayNamesByCardID)
         })
-        self.refreshTask = Self.startPeriodicRefresh(dataStore: dataStore)
+        self.refreshTask = Self.startPeriodicRefresh(dataStore: dataStore, presence: userPresence)
         self.resetNotificationTask = ResetExpiryNotificationMonitor(
             settings: notificationSettings, dataStore: dataStore
         ).start()
@@ -250,16 +254,21 @@ final class AppContainer {
     /// are buffered and wake the loop immediately. The signal observes only
     /// `ProviderEnablementStore.didChangeNotification` (not `UserDefaults.didChangeNotification`) so
     /// unrelated cache or Sparkle writes never trigger extra passes.
-    private static func startPeriodicRefresh(dataStore: WidgetDataStore) -> Task<Void, Never> {
+    private static func startPeriodicRefresh(
+        dataStore: WidgetDataStore,
+        presence: UserPresenceMonitor
+    ) -> Task<Void, Never> {
         Task {
             let wakeSignal = RefreshWakeSignal()
             while !Task.isCancelled {
+                await presence.waitUntilActive()
+                guard !Task.isCancelled else { return }
                 await dataStore.refreshAll()
                 // Re-evaluate quota pace milestones every tick — after the refresh so it sees fresh data,
                 // and on every loop (not just on a fetch) so pace worsening from elapsed time alone still
                 // alerts even with the popover closed.
                 await dataStore.evaluateNotifications()
-                await wakeSignal.waitForWake(timeout: RefreshSetting.interval)
+                await wakeSignal.waitForWake(timeout: RefreshSetting.interval, presence: presence)
             }
         }
     }

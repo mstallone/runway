@@ -15,7 +15,7 @@ Runway combines the valid history payloads in memory and rebuilds Today, Yesterd
 
 Every device only writes and deletes its own record, so records cannot conflict. Readers fetch the whole zone and rebuild the peer set from scratch, so a device that stops syncing disappears on the next load.
 
-This Mac updates its record after a five-minute refresh batch, a manual refresh, or a provider enablement change, and checks for peer updates at the same moments plus on a five-minute poll. CloudKit delivery is usually a matter of seconds, but it is eventually consistent. An offline Mac catches up when it comes back.
+This Mac updates its record after a five-minute refresh batch, a manual refresh, or a provider enablement change, and checks for peer updates at the same moments plus on a five-minute poll while you are at the Mac. Background sync polling pauses alongside provider refreshes when displays are asleep, the screen is locked, or the Mac is asleep, and catches up when you return. CloudKit delivery is usually a matter of seconds, but it is eventually consistent. An offline Mac catches up when it comes back.
 
 ## Multiple accounts across Macs
 
