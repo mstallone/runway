@@ -96,15 +96,10 @@ struct CopilotAuthStore: Sendable {
         return loadFromGhKeychain(allowKeychainInteraction: allowKeychainInteraction)
     }
 
-    /// Tokens suitable for public GitHub billing APIs, with the GitHub CLI credential first.
-    /// Editor OAuth tokens remain useful fallbacks, but commonly have only the private Copilot
-    /// endpoint's permissions. Blocking (Keychain) — call off the main actor.
-    ///
-    /// The automatic Keychain lookup is cache/metadata-only: when the usage token itself just came
-    /// from an approved manual read, the coordinator serves the same value here without another
-    /// secret request. Only a manual refresh may then fall through to one interactive read — the
-    /// editor-token-plus-protected-gh-item setup, where billing is the FIRST Keychain touch and
-    /// would otherwise be impossible to approve at all.
+    /// Tokens for public GitHub billing APIs, preferring the GitHub CLI credential over editor OAuth
+    /// tokens (which often lack org/enterprise billing scopes). Blocking (Keychain); call off main.
+    /// Automatic calls stay cache/metadata-only; a manual refresh may perform one interactive read
+    /// when the editor token succeeded for usage and billing is the first Keychain touch.
     func loadBillingTokenCandidates(
         usageToken: CopilotToken,
         allowKeychainInteraction: Bool = false
@@ -113,8 +108,7 @@ struct CopilotAuthStore: Sendable {
         var keychainError: CopilotAuthError?
         if ghToken == nil {
             var load = loadFromGhKeychain()
-            // Retry EVERY unavailable outcome when the user is watching. The automatic path defers
-            // the secret read to exactly this deliberate refresh, so it must bypass the deferral.
+            // Retry any unavailable outcome during a manual refresh to bypass automatic deferral.
             if load == .connectRequired || load == .keychainPermissionRequired || load == .unreadable,
                allowKeychainInteraction {
                 load = loadFromGhKeychain(allowKeychainInteraction: true)
@@ -160,10 +154,9 @@ struct CopilotAuthStore: Sendable {
         return CopilotToken(value: token)
     }
 
-    /// `gh` stores its Keychain item under the GitHub username as the account. Read it scoped to that
-    /// account when we can recover it from hosts.yml; otherwise fall back to a service-only lookup.
-    /// Both reads are in-process — never the `/usr/bin/security` subprocess, whose prompts authorize
-    /// the helper binary instead of Runway and fueled the 2026-08-03 prompt loop.
+    /// Reads `gh`'s Keychain item scoped to the GitHub username from `hosts.yml` when known, else
+    /// falls back to a service-only lookup. Both reads are in-process rather than spawning
+    /// `/usr/bin/security`, whose prompts authorize the helper binary instead of Runway.
     func loadFromGhKeychain(allowKeychainInteraction: Bool = false) -> CopilotCredentialLoad {
         let account = ghUsername()
         guard allowKeychainInteraction else {
@@ -228,9 +221,8 @@ struct CopilotAuthStore: Sendable {
                 }
             }
         }
-        // Manual refresh: may raise the approval prompt, once, for Runway itself. A denial is
-        // reported as still-needing-permission and deliberately NOT retried through the broader
-        // service-only lookup — that would just repeat the same prompt.
+        // Manual refresh: may raise one approval prompt for Runway. A denial is reported as
+        // needing permission and is not retried through the broader service-only lookup.
         if let account {
             do {
                 if let raw = try keychain.readGenericPasswordAllowingUserInteraction(

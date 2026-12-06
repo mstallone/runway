@@ -85,22 +85,14 @@ struct MenuBarContent: Equatable {
 
 @MainActor
 enum MenuBarContentBuilder {
-    /// Max bars the compact style renders — the Tauri edition's tray cap, kept so the glyph stays
-    /// legible at menu-bar size.
+    /// Max bars rendered in compact Bars mode so the glyph stays legible at menu-bar size.
     static let maxBars = 4
-    /// The Text strip has room for two stacked values per provider.
+    /// Max stacked values per provider in Text mode.
     static let maxMetricsPerGroup = 2
 
-    /// Resolve pinned provider groups into menu-bar content. `groups` is `LayoutStore.pinnedGroups`
-    /// (already ordered, disabled providers excluded); `data` resolves each descriptor to its live
-    /// `WidgetData` (i.e. `WidgetDataStore.data(for:)`), so the values follow the global meter style
-    /// just like the dashboard tiles.
-    ///
-    /// The strip is dynamic: a pinned metric without data is dropped (one of two pins renders alone at
-    /// full size), and a provider with no data-carrying pins contributes no icon at all. Pins are
-    /// membership; the strip shows whatever subset is real right now.
-    /// `title` resolves each provider's card title (the VoiceOver summary is a human-facing name, so
-    /// the caller passes the account-registry resolver); defaults to the baked derived name.
+    /// Builds menu-bar content from ordered, enabled `pinnedGroups`. Drops no-data pins so the
+    /// strip never shows placeholders (keeping exhausted or login-required providers as dimmed icons),
+    /// and resolves human-facing titles for VoiceOver via `title`.
     static func build(
         groups: [ProviderMetrics],
         data: (WidgetDescriptor) -> WidgetData,

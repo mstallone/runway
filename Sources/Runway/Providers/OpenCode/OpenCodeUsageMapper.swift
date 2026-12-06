@@ -4,11 +4,8 @@ import Foundation
 /// (same numbers as the OpenCode dashboard) plus an ISO reset time — not dollar spend — so each row
 /// is a `.percent` progress meter.
 enum OpenCodeUsageMapper {
-    /// Maximum distance from exactly one full period for a zero-usage rolling reset to count as the
-    /// untouched-window placeholder. OpenCode rounds the reset up to whole seconds and HTTP `Date`
-    /// headers carry whole-second precision, so two seconds covers both rounding steps. A session that
-    /// starts inside that narrow interval is indistinguishable in one response and can read "Not
-    /// started" until the next refresh; widening the tolerance would lengthen that stale state.
+    /// Tolerance for matching an untouched rolling session's `now + period` placeholder reset;
+    /// two seconds covers whole-second rounding on both the reset timestamp and HTTP `Date` header.
     static let placeholderResetTolerance: TimeInterval = 2
 
     /// `requestedAt` and `receivedAt` are the local times just before the request was sent and just
@@ -17,12 +14,8 @@ enum OpenCodeUsageMapper {
         guard let body = ProviderParse.jsonObject(response.body) else {
             throw OpenCodeUsageError.invalidResponse
         }
-        // Compare two server-authored instants when possible, which removes Mac clock skew from the
-        // placeholder test. HTTP allows a response without a usable `Date` header. Then the server
-        // computed the reset at some unknown instant while the request was in flight, so the whole
-        // request interval stands in for it. A slow response would otherwise put the placeholder
-        // outside the tolerance and show a five-hour countdown on an untouched session. The cost is
-        // that a session started during that request reads "Not started" until the next refresh.
+        // Prefer the server's `Date` header to avoid Mac clock skew; fall back to the request
+        // flight interval when `Date` is absent or unparseable.
         let serverDate = response.header("date")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap(HTTPDateFormatter.date(from:))
@@ -54,21 +47,10 @@ enum OpenCodeUsageMapper {
         return type
     }
 
-    /// One window. `isRollingSession` turns on the placeholder handling: with no calls inside the
-    /// window there is nothing to roll off, so the API answers `resetsAt = now + 5h` and re-derives it
-    /// on every request. That placeholder means "if you started now", so it is dropped to `nil` here
-    /// and the Session row reads "Not started" off the missing reset (`SessionStartSignal`). This runs
-    /// at capture time because the full-period comparison is exact only at the instant the snapshot is
-    /// taken and drifts every second afterwards.
-    ///
-    /// A window with real usage anchors its reset to the oldest call, so the reset sits inside the
-    /// period and keeps its countdown. That includes a session under 1% used, where the whole-percent
-    /// `percent` field reads 0. Weekly and monthly opt out: their resets are calendar and billing
-    /// instants that exist regardless of usage, and early in a cycle one sits nearly a full period out.
-    ///
-    /// The rolling session without a parseable `resetsAt` is an invalid response: accepting it would
-    /// make a malformed reset look like an untouched window. Weekly and monthly have no such state, so
-    /// they keep their meter without a countdown and log a warning.
+    /// Maps one usage window. For `isRollingSession`, a 0%-used window whose `resetsAt` sits one
+    /// full period after `serverTime` is an untouched placeholder and clears `resetsAt` to `nil`
+    /// ("Not started"). Rolling windows require a parseable `resetsAt`; weekly and monthly keep
+    /// their meter and warn if `resetsAt` is missing.
     private static func window(
         _ raw: Any?,
         label: String,

@@ -8,16 +8,13 @@ enum NonInteractiveKeychainRead: Equatable, Sendable {
     case unavailable
 }
 
-/// Read-only view of the Keychain. Stores that consume another app's credentials (Claude, Copilot,
-/// Codex, the default-account observer) receive ONLY this type, so writing a foreign
-/// credential store is unrepresentable there at compile time — the ownership rule "only the app
-/// that owns a credential may modify it", enforced by the type system.
+/// Read-only view of the Keychain. Stores that read another app's credentials receive only this
+/// protocol so writing a foreign credential store is unrepresentable at compile time.
 protocol KeychainReading: Sendable {
     func readGenericPassword(service: String) throws -> String?
     func readGenericPasswordForCurrentUser(service: String) throws -> String?
-    /// Interactive Security.framework reads used only after an explicit user action. These are
-    /// separate requirements from the historical `security`-CLI reads so another app's Keychain ACL
-    /// grants access to Runway itself, not to the `/usr/bin/security` helper process.
+    /// Interactive `Security.framework` reads used only after an explicit user action so Keychain
+    /// ACL grants attach to Runway itself rather than `/usr/bin/security`.
     func readGenericPasswordAllowingUserInteraction(service: String) throws -> String?
     func readGenericPasswordForCurrentUserAllowingUserInteraction(service: String) throws -> String?
     /// Returns a manually seeded in-memory value when its metadata is unchanged. Production never
@@ -40,19 +37,16 @@ protocol KeychainReading: Sendable {
     /// `nil` means the probe failed, not that the item is absent.
     func genericPasswordExists(service: String) -> Bool?
     func genericPasswordExists(service: String, account: String) -> Bool?
-    /// Existence probe for the CURRENT-USER item specifically. It shares the exact
-    /// `(service, currentUser)` identity that `readGenericPasswordForCurrentUserWithoutUserInteraction`
-    /// uses, so a recovery probe joins that read's flight and breaker instead of launching an
-    /// unrelated service-wide query that neither waits on it nor sees it fail.
+    /// Existence probe for the current-user item specifically, sharing the `(service, currentUser)`
+    /// flight and breaker used by `readGenericPasswordForCurrentUserWithoutUserInteraction`.
     func genericPasswordForCurrentUserExists(service: String) -> Bool?
-    /// Why this item's last read failed (`.manualReadDeferred` = the item exists and the automatic
-    /// path deliberately did not read its secret, `.permissionDenied` = an attempted read was
-    /// denied, `.unreadable` = its metadata could not be inspected), `nil` = no failure recorded.
+    /// Why this item's last read failed (`.manualReadDeferred`, `.permissionDenied`, or
+    /// `.unreadable`), or `nil` when no failure is recorded.
     func lastReadFailure(service: String, account: String) -> KeychainReadFailure?
-    /// The same verdict for a SERVICE-WIDE read (no account), which is a distinct coordinator key
-    /// from any account-scoped read of the same service.
+    /// Last failure for a service-wide read (no account), a distinct coordinator key from
+    /// account-scoped reads of the same service.
     func lastReadFailure(service: String) -> KeychainReadFailure?
-    /// The same verdict for the CURRENT-USER item, whose account name only the accessor knows.
+    /// Last failure for the current-user item, whose account name only the accessor knows.
     func lastReadFailureForCurrentUser(service: String) -> KeychainReadFailure?
     /// Opaque digest of an account-scoped item's non-secret attributes (including its modification
     /// date). Discovery binds a cached account identity to this so replacing a keyring item invalidates
@@ -60,9 +54,9 @@ protocol KeychainReading: Sendable {
     func genericPasswordAttributeFingerprint(service: String, account: String) -> String?
 }
 
-/// Every Keychain operation here goes through Security.framework in this process. There is no `/usr/bin/security`
-/// path any more: a subprocess's approval names the helper binary rather than Runway, so it could
-/// never turn into a durable Always Allow — which is how one approval became a recurring prompt.
+/// In-process `Security.framework` Keychain reader so ACL approvals attach directly to Runway
+/// rather than a helper binary. Falls back to `PartitionWallFallbackReader` only when an item's
+/// partition list blocks in-process quiet reads and its ACL proves silent helper access.
 struct SecurityKeychainAccessor: KeychainReading {
     private static let metadataTimestampResolution: TimeInterval = 1
     private static let metadataStabilizationLimit: TimeInterval = 2
@@ -238,21 +232,17 @@ struct SecurityKeychainAccessor: KeychainReading {
         account: String?,
         ticket: KeychainReadCoordinator.ReadTicket
     ) -> NonInteractiveKeychainRead {
-        // An automatic path may request secret data ONLY with keychain UI provably suppressed.
-        // `LAContext.interactionNotAllowed` does not suppress classic login-keychain ACL dialogs on
-        // macOS 26.6, but the process-global switch does (verified: an unauthorized read fails
-        // errSecAuthFailed in milliseconds, dialog-free). So a granted item loads silently on any
-        // background refresh — no per-session Connect click — while an unapproved one falls to the
-        // neutral deferral, and only an explicit user action may ever show the dialog.
+        // Automatic paths read secret data only with keychain UI suppressed via the process-global
+        // switch (`LAContext.interactionNotAllowed` does not suppress classic login-keychain ACL
+        // dialogs). Granted items load silently; unapproved ones defer neutrally until a user action.
         if let outcome = quietSecretRead(service: service, account: account, ticket: ticket) {
             return outcome
         }
         // The quiet window was unavailable (a dialog is open or queued, or the UI switch failed).
-        // Fall back to the metadata-only classification; the next cycle retries the quiet read.
+        // Fall back to metadata-only classification; the next cycle retries the quiet read.
         switch rawGenericPasswordExists(service: service, account: account) {
         case true:
-            // The item exists and was deliberately not read — a neutral deferral, NOT a denial:
-            // nothing asked securityd for the secret, so nothing can have been denied yet.
+            // The item exists and was not read: a neutral deferral rather than a denial.
             coordinator.recordFailureCategory(ticket, category: .manualReadDeferred)
             AppLog.debug(.keychain, "automatic secret read deferred for service '\(service)'; manual read required")
             return .unavailable
@@ -375,11 +365,9 @@ struct SecurityKeychainAccessor: KeychainReading {
         }
     }
 
-    /// Attributes-only fingerprint (no `kSecReturnData`, so the item's ACL is never evaluated):
-    /// prompt-free, in-process, microseconds. `nil` means the item is absent or the probe failed —
-    /// the coordinator treats both as "cannot cache". Deliberately RAW (not routed through
-    /// `coordinator.probe`): the coordinated read paths invoke it while already holding the item's
-    /// flight, which the probe gate would wait on.
+    /// Prompt-free attributes-only fingerprint (`kSecReturnData` is omitted so ACLs are not evaluated).
+    /// Runs raw rather than through `coordinator.probe` because read paths call it while already
+    /// holding the item's flight, which the probe gate would deadlock on.
     private func attributeFingerprint(service: String, account: String?) -> String? {
         guard let attributes = genericPasswordAttributes(service: service, account: account) else {
             return nil

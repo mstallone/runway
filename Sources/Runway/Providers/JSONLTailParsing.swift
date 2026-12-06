@@ -22,9 +22,7 @@ struct JSONLScanOutput<Item: Codable & Sendable>: Sendable {
     var revision: Int
 }
 
-/// How the scanner turns one changed file into items: parse the whole file with a stateless
-/// closure (the historical behavior), or resume from the previous parse's byte offset when the
-/// file only grew.
+/// How the scanner parses a changed file: full-file stateless parse, or tail resume from the last offset.
 enum JSONLParseStrategy<Item: Codable & Sendable>: Sendable {
     case wholeFile(@Sendable (Data) -> [Item]?)
     case tail(JSONLTailParser<Item>)
@@ -56,15 +54,8 @@ enum JSONLParseOutcome<Item: Codable & Sendable>: Sendable {
 
 /// The blocking read/verify/parse half of a scan, run inside the scanner's bounded parse tasks.
 enum JSONLTailIO {
-    /// How many trailing parsed bytes the resume fingerprint covers. Appends leave this window
-    /// intact; an in-place rewrite almost always disturbs it and falls back to a full parse.
-    ///
-    /// Deliberately a bounded trailing window, not a whole-prefix checksum: verifying the full
-    /// prefix would require re-reading it, which is the exact cost tail resumes exist to avoid.
-    /// The threat model is append-only session logs — a tool that rewrites one wholesale changes
-    /// the size, mtime, or trailing bytes and is caught; a targeted in-place edit that preserves
-    /// the file's length, its final 4 KB, and grows it in the same pass is outside that model and
-    /// would go unnoticed until the next full parse.
+    /// Trailing bytes covered by the resume fingerprint. Bounded to avoid re-reading the prefix
+    /// while still catching rewrites or truncations of append-only session logs.
     static let fingerprintWindow = 4096
 
     /// FNV-1a as a stable across-launch fingerprint (same construction as

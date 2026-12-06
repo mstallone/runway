@@ -10,15 +10,10 @@ extension ClaudeUsageMapper {
     ]
 }
 
-/// Last successful live-usage result and a rate-limit cooldown, carried across refreshes (the provider
-/// is a long-lived singleton). `/api/oauth/usage` rate-limits aggressively, so on a 429 the provider
-/// serves the last-good bars with a staleness note instead of blanking the dashboard, and skips the
-/// live call entirely until the cooldown expires so it doesn't keep hammering an endpoint that's
-/// already limiting it.
-///
-/// All of it is memory-only, so a relaunch starts with no last-good usage. `launchSnapshot` covers
-/// that gap: the limits painted from the on-disk snapshot cache stand in for the first 429, but only
-/// under the account gate in `launchCachedUsage`.
+/// In-memory cache of the last successful live-usage response and active 429 cooldown.
+/// On rate limit, serves the last-good bars with a staleness note and skips live calls until
+/// cooldown expires. Before the first live fetch after relaunch, `launchSnapshot` provides
+/// account-gated fallback limits.
 struct ClaudeLiveUsageCache {
     static let rateLimitCooldown: TimeInterval = 5 * 60
     static let resetGrantsCheckInterval: TimeInterval = 60 * 60
@@ -85,12 +80,9 @@ struct ClaudeLiveUsageCache {
         rateLimitedUntil = until
     }
 
-    /// Last-good usage with an appended staleness note when we have it; before the first successful
-    /// fetch of this run, the launch-cached limits when their account gate passes (see
-    /// `launchCachedUsage`); otherwise the plain rate-limited badge. Both sources
-    /// hold only clean live-limit lines (never a rate-limited snapshot), so the note is never
-    /// duplicated and no stale spend tiles ride along — the provider appends those fresh after this
-    /// returns.
+    /// Returns last-good usage (or account-gated launch-cached limits before the first live fetch)
+    /// with a staleness note appended, or a plain rate-limited badge. Fresh spend tiles are appended
+    /// by the provider afterward.
     func rateLimitedUsage(
         for state: ClaudeCredentialState,
         retryAfterSeconds: Int?,
@@ -122,26 +114,12 @@ struct ClaudeLiveUsageCache {
         return mapped
     }
 
-    /// The launch-cached limits a rate-limited refresh may show when there is no last-good usage,
-    /// or `nil` to fall back to the bare badge.
+    /// Returns launch-cached live limits for a rate-limited refresh when no last-good usage exists,
+    /// gated on `state.stateFileIdentityKey` matching the cached snapshot's launch identity.
     ///
-    /// Runway never asks Anthropic which account a token belongs to, so the gate is local evidence
-    /// that the login being rate-limited is the one that produced the cache:
-    /// - the store only hands over an entry whose account stamp equals the card's launch identity;
-    /// - `state` must be the login Claude Code's state file describes (`stateFileIdentityKey` is set
-    ///   on the highest-priority stored login only, never on a fallback, Desktop, or environment
-    ///   candidate), and the state file read with these credentials must still name that account.
-    ///
-    /// Only live-limit windows whose reset is still ahead are reused, so nothing outlives its own
-    /// window: a row with no reset time (Extra Usage values, a Session that has not started) is never
-    /// carried, and a window whose reset has passed is dropped rather than shown with its pre-reset
-    /// value. When the saved snapshot recorded Extra Usage as turned off via `applicableMetricIDs`,
-    /// that off state IS carried so the row stays hidden until a live fetch confirms otherwise (this
-    /// relies on `<providerID>.extra` being the only metric ID `ClaudeProvider` ever omits from
-    /// `applicableMetricIDs`). Rate Limit Resets follows the same rule per reset: only resets whose
-    /// deadline is still ahead are carried, and the row goes when none is left. Spend tiles are
-    /// recomputed by the provider and an old notice is not replayed. The result keeps the cached
-    /// snapshot's own time, never the time of the 429.
+    /// Only windows with a future reset deadline are carried (undated or lapsed windows are dropped).
+    /// Extra Usage's disabled state is preserved via `applicableMetricIDs` (`<providerID>.extra` is
+    /// the only metric ID `ClaudeProvider` omits). Keeps the cached snapshot's `refreshedAt` timestamp.
     func launchCachedUsage(for state: ClaudeCredentialState, now: Date) -> ClaudeMappedUsage? {
         guard let launchSnapshot,
               state.stateFileIdentityKey == launchSnapshot.identityKey

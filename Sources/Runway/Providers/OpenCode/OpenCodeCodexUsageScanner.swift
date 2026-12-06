@@ -140,9 +140,8 @@ struct OpenCodeCodexUsageScanner: Sendable {
         return payload.compactMap { element in
             guard let values = element as? [Any], values.count >= 10,
                   let milliseconds = ProviderParse.number(values[0]),
-                  // The built-in OpenCode Codex OAuth plugin deliberately sets every model rate to
-                  // zero. A positive recorded cost is OpenAI API-key traffic, including historic rows
-                  // left behind before a user switched the current credential to OAuth.
+                  // OpenCode's Codex OAuth plugin records zero cost; positive cost indicates
+                  // OpenAI API-key traffic (including rows predating a switch to OAuth).
                   ProviderParse.number(values[1]) == 0
             else { return nil }
             let input = ProviderParse.clampedTokenCount(values[4])

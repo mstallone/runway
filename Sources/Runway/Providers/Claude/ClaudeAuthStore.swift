@@ -22,7 +22,7 @@ struct ClaudeCredentialState: Hashable, Sendable {
         case desktop
         case environment
 
-        /// Log-safe source kind — NEVER the keychain service name or any token.
+        /// Log-safe source kind (never the keychain service name or any token).
         var label: String {
             switch self {
             case .file: "file"
@@ -37,10 +37,8 @@ struct ClaudeCredentialState: Hashable, Sendable {
     var oauth: ClaudeOAuth
     var source: Source
     var inferenceOnly: Bool
-    /// The account's CURRENT plan family and rate-limit tier from Claude Code's state file
-    /// (`.claude.json`), when the scope has one. The credential blob's copies are written at login and
-    /// never updated on a plan change, so after an upgrade the blob keeps saying e.g. `…_5x` (or `pro`)
-    /// while the profile Claude Code refetches regularly says `…_20x` (`claude_max`).
+    /// Current plan family and rate-limit tier from Claude Code's state file (`.claude.json`).
+    /// The credential blob's copies are written at login and stay stale after plan changes.
     var profileSubscriptionType: String? = nil
     var profileRateLimitTier: String? = nil
     /// The account Claude Code's state file named when this credential was loaded, as the launch
@@ -74,11 +72,8 @@ struct ClaudeCredentialState: Hashable, Sendable {
         oauth.accessToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 
-    /// A token-free, log-safe one-line descriptor for diagnosing auth failures from a default-level
-    /// (info) log: the source kind plus whether its access token is already expired (`expiresAt`,
-    /// epoch ms, vs `now`). NEVER includes any token value or the credential blob. An expired
-    /// candidate is used only if guarded renewal can rotate it (see `ClaudeTokenRenewal`), so
-    /// `expired=yes` explains why a candidate was skipped and the login-renewal notice shown.
+    /// Token-free, log-safe one-line descriptor (source kind and whether `expiresAt` has lapsed).
+    /// Never includes any token value or credential blob.
     func diagnosticsLabel(now: Date) -> String {
         let expired: String
         if let expiresAt = oauth.expiresAt {
@@ -201,10 +196,8 @@ enum ClaudeAuthError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Which login a `ClaudeAuthStore` is allowed to see. `.standard` is the default card —
-/// byte-identical to the store's historical behavior. `.configDir` backs an extra account card and
-/// deliberately has no cross-account, environment-token, or Desktop fallback: the card can only ever
-/// read the one login it was created for.
+/// Credential scope for `ClaudeAuthStore`. `.standard` is the default card; `.configDir` backs an
+/// extra account card with no cross-account, environment-token, or Desktop fallback.
 enum ClaudeCredentialScope: Hashable, Sendable {
     case standard
     /// One extra `CLAUDE_CONFIG_DIR` home. `keychainLiteral` is the literal string whose hash names
@@ -225,10 +218,8 @@ struct ClaudeAuthStore: Sendable {
     var desktop: ClaudeDesktopAuthStore
     var now: @Sendable () -> Date
     let scope: ClaudeCredentialScope
-    /// Whether the `.standard` store may fall back to Claude Desktop's credentials. On by default
-    /// (the historical behavior); the catalog turns it OFF once extra Claude account cards exist,
-    /// because the Desktop login could belong to any of them — borrowing it unpinned could fetch one
-    /// account's usage onto another account's card. Desktop-backed cards return properly in Phase 3.
+    /// Whether `.standard` may fall back to Claude Desktop credentials. Disabled when extra Claude
+    /// account cards exist so an unpinned Desktop login cannot cross into another account's card.
     let allowsDesktopFallback: Bool
 
     init(
@@ -263,21 +254,10 @@ struct ClaudeAuthStore: Sendable {
     ) -> ClaudeCredentialLoad {
         let storedLoad = orderedStoredCandidates(allowKeychainInteraction: allowKeychainInteraction)
         var stored = storedLoad.candidates
-        // The state file describes ONE login — the one Claude Code last wrote, which also lands in
-        // the highest-priority stored source (keychain first). Only that candidate gets the profile
-        // plan for its badge: a lower-priority fallback candidate can be a DIFFERENT account (the
-        // refresh fall-through exists for exactly that case) and must keep its own blob metadata
-        // rather than wear another account's plan. The Desktop candidate (inserted below) likewise
-        // keeps its own. A refresh landing between a re-login's two writes (credentials before state
-        // file) can pair them across accounts for ONE cycle; that transient is accepted — the blob
-        // carries no account id to verify against, and both stores converge once the login completes.
-        // If a re-login instead lands in the lower-priority FILE beside a still-valid keychain login,
-        // the state file (and with it the card's whole identity, per DefaultAccountObserver) already
-        // describes the file account while usage comes from the keychain — the badge matching the
-        // card label there is the consistent choice, and a failed keychain login falls through to the
-        // file account's own freshly-written blob. Generation snapshots opt out: their candidates
-        // keep only oauth + source, so the state-file read would be pure overhead there.
-        // The account identity the same read reports follows the same rule, for the same reason.
+        // Attach the state file's plan and identity only to the highest-priority stored candidate
+        // (and identity only when read from this home's own store). Lower-priority fallback or
+        // Desktop candidates may belong to another account and keep their own blob metadata.
+        // Generation snapshots pass `includeProfileTier: false` to skip the state-file read.
         if includeProfileTier, !stored.isEmpty,
            let profile = ClaudeProfilePlanReader(environment: environment, files: files, scope: scope).read()
         {
@@ -379,20 +359,14 @@ struct ClaudeAuthStore: Sendable {
     }
 
     private func applyingEnvironmentToken(to stored: [ClaudeCredentialState]) -> [ClaudeCredentialState] {
-        // An ambient env token describes the DEFAULT login's environment; a scoped card must never
-        // inherit it (that would leak one account's token into another account's card).
+        // Ambient env tokens apply only to the default card so scoped cards never inherit them.
         guard case .standard = scope else { return stored }
         guard let envAccessToken = envText("CLAUDE_CODE_OAUTH_TOKEN") else {
             return stored
         }
-        // An explicit `CLAUDE_CODE_OAUTH_TOKEN` is inference-only (typically a `claude setup-token`
-        // token): it can run the model but 403s on the usage endpoint. It also reaches us when the user
-        // only *ambiently* has it exported — Runway captures the login-shell environment — so it must
-        // not shadow a real interactive login that CAN read usage. Prefer any stored login able to fetch
-        // live usage (keychain-first, then file) for the usage call, with the env token kept as a
-        // trailing inference-only fallback for the refresh loop. With no live-capable stored login (a
-        // genuinely headless setup) the env token is the only candidate — unchanged: spend tiles still
-        // load. Nothing is silenced; only the credential SELECTED for the usage fetch changes.
+        // `CLAUDE_CODE_OAUTH_TOKEN` is inference-only and 403s on the usage endpoint. Prefer any
+        // live-capable stored login first and keep the env token as a trailing fallback (or the
+        // sole candidate in headless setups where spend tiles still load from local logs).
         let liveCapable = stored.filter { liveUsageAvailability($0) == .available }
         // Borrow plan metadata (subscription type / scopes) for display from the credential actually
         // preferred — the live-capable login when there is one, else the first stored login — so the
@@ -483,10 +457,9 @@ struct ClaudeAuthStore: Sendable {
         return ResolvedOAuthEndpoints(baseAPI: baseAPI, suffix: suffix)
     }
 
-    /// Where token renewal happens for this environment, mirroring Claude Code's own matrix (and
-    /// the legacy edition's `getOauthConfig`): production renews at platform.claude.com with Claude
-    /// Code's public client id; ant-user staging/local setups renew against their own hosts with
-    /// the non-prod client id; a custom OAuth base renews under that base.
+    /// Token-renewal endpoint matching Claude Code's environment matrix: production uses
+    /// `platform.claude.com` with the public client id; staging/local ant setups use their non-prod
+    /// client id; custom OAuth URLs override the base host.
     struct TokenRefreshEndpoint: Equatable, Sendable {
         var url: String
         var clientID: String
@@ -520,10 +493,8 @@ struct ClaudeAuthStore: Sendable {
         credentialsPath()
     }
 
-    /// The keychain service names as this environment's Claude Code writes them — the single source
-    /// both the scoped store and config-dir DISCOVERY build from, so a non-prod OAuth setup (local/
-    /// staging/custom, which suffixes the service) can never make discovery probe one name while
-    /// refresh reads another.
+    /// Keychain service name as Claude Code writes it for this environment, shared by the scoped
+    /// store and config-dir discovery so non-prod OAuth suffixes stay aligned.
     static func baseKeychainServiceName(environment: EnvironmentReading) -> String {
         "\(keychainServicePrefix)\(resolveOAuthEndpoints(environment: environment).suffix)-credentials"
     }
@@ -598,14 +569,9 @@ struct ClaudeAuthStore: Sendable {
         var keychainAccessStatus: ClaudeKeychainAccessStatus
     }
 
-    /// Keychain and file credentials in fixed keychain-before-file order. The keychain is Claude Code's
-    /// source of truth on macOS — recent versions keep the current session there and can leave a stale
-    /// `~/.claude/.credentials.json` behind — so it must win when valid; the file is only a fallback
-    /// (older installs / Linux-style layouts). The refresh loop still falls through to the file on an
-    /// auth-expiry error, so a fresh external `claude` re-login that landed in the other source is picked
-    /// up (#687) WITHOUT letting a stale file outrank the live keychain just because its token carries a
-    /// later expiry (the #738 regression from ranking purely by expiry). The source kind (never the
-    /// token) is logged so a "locked out" report can be diagnosed from which source was chosen.
+    /// Keychain and file credentials in fixed keychain-before-file order. Keychain is Claude Code's
+    /// primary store on macOS so a stale `.credentials.json` cannot outrank it by expiry; the
+    /// refresh loop still falls through to the file on auth-expiry errors. Logs only the source kind.
     private func orderedStoredCandidates(allowKeychainInteraction: Bool) -> StoredCandidateLoad {
         var candidates: [ClaudeCredentialState] = []
         let keychainLoad = loadKeychainCredentials(allowInteraction: allowKeychainInteraction)
@@ -642,7 +608,7 @@ struct ClaudeAuthStore: Sendable {
     }
 
     private func loadKeychainCredentials(allowInteraction: Bool) -> KeychainCredentialLoad {
-        // The service name is safe to log; NEVER log the returned credential blob / OAuth tokens.
+        // The service name is safe to log; never log the returned credential blob or OAuth tokens.
         var accessStatus: ClaudeKeychainAccessStatus = .resolved
         for service in keychainServiceCandidates() {
             var serviceReadUnavailable = false
@@ -667,13 +633,9 @@ struct ClaudeAuthStore: Sendable {
                 }
             }
             if serviceReadUnavailable {
-                // The read's own recorded category is authoritative and survives the breaker; a
-                // probe here would be answered locally (the failed read just tripped this item)
-                // and would wrongly downgrade a protected item to "keychain unreadable". The probe
-                // is only the fallback for when no category was recorded (UI-gate contention
-                // leaves none by design), and it targets the SAME item the read failed on so it
-                // joins that read's flight and breaker. An existing-but-unexamined item is a
-                // deferral, never a denial — nothing asked securityd for its secret.
+                // Prefer the read's recorded failure category (which survives the breaker). Fall
+                // back to an attributes-only existence probe on the same item only when no category
+                // was recorded (such as UI-gate contention). An existing unread item is a deferral.
                 let failure: KeychainReadFailure?
                 switch keychain.lastReadFailureForCurrentUser(service: service) {
                 case .some(let recorded):

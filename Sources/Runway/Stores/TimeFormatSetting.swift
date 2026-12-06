@@ -1,7 +1,6 @@
 import Foundation
 
-/// How wall-clock times read (the absolute reset labels): the system's 12/24-hour convention, or
-/// an explicit override — the same Auto/12h/24h choices as the Tauri edition.
+/// Wall-clock format for absolute reset times: system locale default or explicit 12h/24h override.
 enum TimeFormatSetting: String, Hashable, Sendable, CaseIterable, UserDefaultsBacked {
     case auto
     case twelveHour = "12h"

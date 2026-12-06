@@ -1,14 +1,7 @@
 import SwiftUI
 
-/// The one-time first-run hint card at the top of the dashboard. Fresh installs start with only the
-/// providers detected on the machine (see `FirstRunSeeder`), so this card tells the user why the list
-/// is short and where to change it. It appears only while `OnboardingStore.isCustomizeHintPending` is
-/// set — marked by the seeder on a fresh install, so existing installs never see it — and goes away
-/// for good only on its close button. Visiting Customize deliberately does NOT dismiss it: a quick
-/// look around shouldn't cost a new user the pointer.
-///
-/// A grouped content card (`cardSurface`), not chrome: it scrolls with the provider sections and uses
-/// the same surface they do.
+/// One-time first-run hint card shown while `OnboardingStore.isCustomizeHintPending` is set by
+/// `FirstRunSeeder`. Dismissed only via its close button (visiting Customize leaves it visible).
 struct CustomizeHintCard: View {
     @Environment(AppContainer.self) private var container
     @Environment(LayoutStore.self) private var layout

@@ -49,18 +49,11 @@ final class MemoryWindow: NSWindow {
     }
 }
 
-/// Owns the standalone Memory Explorer window — same lifecycle discipline as
-/// `SettingsWindowController`:
-/// - **Lazy**: nothing exists until the first open — launching the app allocates only this
-///   controller. The `MemoryStore` (and its scanned inventory) is built with the window.
-/// - **Torn down on close**: `windowWillClose` drops the window, the hosting controller, and the
-///   store, so a closed Memory window costs zero CPU and memory.
-/// - **Remembered geometry**: the window is resizable and its frame persists via
-///   `setFrameAutosaveName` — no manual height bookkeeping like Settings' fixed-width panes need.
+/// Owns the standalone Memory Explorer window.
 ///
-/// Close safety: memory files are edited explicitly (no autosave), so `windowShouldClose` prompts
-/// Save / Discard / Cancel while the editor holds unsaved changes, and `windowDidBecomeKey` nudges
-/// the editor to re-stat its file for external changes.
+/// Built lazily on first open and torn down completely in `windowWillClose` so a closed window holds
+/// no SwiftUI tree or `MemoryStore`. Resizable geometry persists via `setFrameAutosaveName`.
+/// `windowShouldClose` guards unsaved edits and `windowDidBecomeKey` re-stats for external changes.
 @MainActor
 final class MemoryWindowController: NSObject, NSWindowDelegate {
     private let activation: ActivationPolicyCoordinator
@@ -85,12 +78,9 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    /// Shows the window, creating it on first use.
-    ///
-    /// Same foreground story as Settings: plain `activate(ignoringOtherApps:)` is unreliable for
-    /// this dockless accessory app while another app is frontmost (sparkle-project/Sparkle#2889),
-    /// so the window holds a promotion via the shared `ActivationPolicyCoordinator` for its
-    /// lifetime; `windowWillClose` releases the hold.
+    /// Shows the window, creating it on first use. Promotes the dockless accessory app to `.regular`
+    /// via `ActivationPolicyCoordinator` so the window reliably comes to front while another app is
+    /// active; `windowWillClose` releases the hold.
     func show() {
         if window == nil {
             UIProfiler.measure("memoryOpen.buildWindow") { buildWindow() }
@@ -305,10 +295,9 @@ final class MemoryWindowController: NSObject, NSWindowDelegate {
         // surface (Settings, a live Sparkle update window) still holds the front.
         activation.release(.memoryWindow)
         window.delegate = nil
-        // Release outside the delegate callback — deallocating an NSWindow while AppKit is still
-        // unwinding its close is the classic over-release crash. Detach the content controller
-        // first: the AppKit↔SwiftUI bridge otherwise keeps the closed window (and the whole
-        // editor tree) alive, which is exactly the idle cost this window exists to avoid.
+        // Release asynchronously outside the delegate callback to avoid over-releasing an NSWindow
+        // mid-close, and detach `contentViewController` so the AppKit/SwiftUI bridge cannot retain
+        // the closed window or editor tree.
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.window?.contentViewController = nil

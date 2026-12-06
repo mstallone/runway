@@ -92,20 +92,9 @@ enum MetricLine: Hashable, Sendable, Codable {
     /// A small day-by-day bar chart (the Usage Trend row). Carries the raw per-day points plus an
     /// optional source note; the view formats and draws them. Unbounded, never pinned to the menu bar.
     case chart(label: String, points: [MetricChartPoint], note: String? = nil)
-    /// An unbounded row carrying one or more raw numbers (see `MetricValue`) — the preferred shape for
-    /// numeric rows. The number is the source of truth; formatting and which value(s) to show happen at
-    /// the display edge, so the menu bar never has to re-parse a finished string. `.text` stays only for
-    /// genuinely string-valued provider notices exposed through the local API; widgets do not parse it.
-    ///
-    /// `expiriesAt` carries zero or more future expiry instants the row surfaces in its hover tooltip —
-    /// used for Claude, Codex, Grok, and Z.ai rate-limit-reset rows ("2 available", with each credit's expiry listed
-    /// on hover). Carried as raw `Date`s (not baked strings) so they count down on the popover's clock
-    /// tick and honor the global relative/absolute reset mode, like a bounded row's reset countdown.
-    ///
-    /// `unknownModels` carries the names of models this period's spend used that the pricing sources
-    /// don't know. Their usage is left out of the displayed total, so the row shows a warning triangle
-    /// listing them on hover. `modelBreakdown` carries the period-scoped ranked model
-    /// list for spend rows; it is internal UI data, not part of the local HTTP API wire shape.
+    /// Unbounded numeric row carrying raw `MetricValue`s formatted at the display edge.
+    /// `expiriesAt` holds raw credit-expiry dates for live hover countdowns; `unknownModels` lists
+    /// unpriced models for spend warnings; `modelBreakdown` carries UI-only per-model spend data.
     case values(
         label: String,
         values: [MetricValue],

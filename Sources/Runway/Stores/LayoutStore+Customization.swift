@@ -21,18 +21,13 @@ extension LayoutStore {
             && placed.contains { $0.descriptorID == descriptorID }
     }
 
-    /// Whether any enabled provider ships the local spend tiles — the capability gate for the
-    /// Total Spend card. Keyed off the registry's descriptors, not off refreshed data, so the card
-    /// can show its "No spend data" state on a fresh morning instead of vanishing.
+    /// Capability gate for Total Spend, keyed off registered descriptors rather than fetched data.
     var hasSpendCapableProvider: Bool {
         !spendCapableProviders.isEmpty
     }
 
-    /// Enabled providers that ship the local spend tiles (`WidgetDescriptor.spendTiles`), in the
-    /// user's provider order — the exact set the Total Spend card aggregates. Deliberately *not*
-    /// `displayGroups`: a provider whose every metric is hidden in Customize still spends money and
-    /// must still count, and look-alike dollar rows from other providers (OpenRouter's API-spend
-    /// "Today") must not.
+    /// Enabled providers with local spend tiles (`WidgetDescriptor.isSpendTile`), in provider order.
+    /// Independent of `displayGroups` so hidden tiles still count in Total Spend.
     var spendCapableProviders: [Provider] {
         let capableIDs = Set(registry.descriptors.filter(\.isSpendTile).map(\.providerID))
         return orderedProviders().filter { capableIDs.contains($0.id) && isProviderEnabled($0.id) }
@@ -58,17 +53,13 @@ extension LayoutStore {
         let enabledProviderIDs = Set(providers.map(\.id))
         var widgetsByProvider: [String: [String: PlacedWidget]] = [:]
 
-        // Build the provider/descriptor lookup once. The previous implementation recomputed
-        // `visiblePlaced`, scanned every placed widget, and rebuilt a dictionary once per provider.
-        // Dashboard body evaluation happens frequently during window morphs, so that O(P × W) work
-        // became a transition hotspot even though the underlying layout had not changed.
+        // Build the provider/descriptor lookup once to avoid O(P × W) rescans during layout passes.
         for widget in placed {
             guard
                 let providerID = providerID(of: widget),
                 enabledProviderIDs.contains(providerID)
             else { continue }
-            // Preserve Dictionary(uniquingKeysWith: { first, _ in first }) semantics for any damaged
-            // persisted layout that happens to contain the same descriptor more than once.
+            // Keep the first occurrence if a persisted layout contains duplicate descriptors.
             if widgetsByProvider[providerID]?[widget.descriptorID] == nil {
                 widgetsByProvider[providerID, default: [:]][widget.descriptorID] = widget
             }
@@ -128,25 +119,19 @@ extension LayoutStore {
         }
     }
 
-    /// The L1 Customize list: every known provider in the user's saved order, regardless of enablement.
-    /// Disabled providers appear here (greyed in the UI) so the user can re-enable them or open their
-    /// detail — unlike the enabled-provider reorder list exposed by `customizeGroups`, which filters them
-    /// out. Each row carries the enablement flag and total metric count shown by the list.
+    /// L1 Customize rows for every known provider in saved order, including disabled providers.
     var customizeProviderRows: [ProviderRow] {
         orderedProviders().map { provider in
             ProviderRow(
                 provider: provider,
                 isEnabled: isProviderEnabled(provider.id),
-                // The registry descriptor count, independent of how many the user has enabled.
                 metricCount: registry.descriptors(for: provider.id).count
             )
         }
     }
 
-    /// The L2 Customize detail for one provider: every metric it supports, split across the
-    /// "Always Visible" / "On Demand" divider, in its saved metric order. Available even when the
-    /// provider is disabled so L2 can render dimmed-but-editable. nil for an unknown provider or one
-    /// with no metrics — the per-provider slice of `customizeGroups` without the enablement guard.
+    /// L2 Customize metrics for one provider (including disabled providers), split across the
+    /// Always Visible / On Demand sections.
     func customizeDetail(for providerID: String) -> ProviderMetrics? {
         guard let provider = registry.provider(id: providerID) else { return nil }
         let metrics = orderedSupportedMetrics(for: providerID)
@@ -204,13 +189,8 @@ extension LayoutStore {
         }
     }
 
-    /// Reorder whole providers when `dragged`'s header is dropped onto `target`'s. Works on the currently
-    /// shown (enabled) provider order; disabled providers keep their relative tail position.
-    /// Returns whether the order actually changed — the drag gestures key haptics off it.
-    ///
-    /// With `among`, only those cards trade places and every other card keeps its slot: the
-    /// dashboard's grouped view reorders a provider's accounts this way, so swapping two accounts
-    /// can never move the provider's card past its neighbors.
+    /// Reorders enabled providers when `dragged` drops onto `target`, keeping disabled providers in
+    /// place. When `among` is provided, only those members swap slots. Returns whether order changed.
     @discardableResult
     func reorderProvider(dragged: String, target: String, among members: [String]? = nil) -> Bool {
         recordingUndoStep {
@@ -256,14 +236,8 @@ extension LayoutStore {
         syncPlacedOrder()
     }
 
-    /// Reorder metrics within one provider when `dragged` is dropped onto `target` (both descriptor ids of
-    /// that provider). Operates on the provider's full metric order so disabled metrics keep their place too.
-    ///
-    /// Dropping onto a row in the *other* section moves `dragged` between Always Visible and On Demand:
-    /// its On Demand membership follows the target's, so dragging a metric under an On Demand one tucks it
-    /// away too (and vice versa). The stored order is rebuilt in those two sections, so it always matches
-    /// the partitioned layout the UI draws. Returns whether anything actually changed —
-    /// the drag gestures key haptics off it.
+    /// Reorders metrics within one provider, moving `dragged` across Always Visible / On Demand if
+    /// `target` is in the other section. Returns whether the order or section changed.
     @discardableResult
     func reorderMetric(dragged: String, target: String, in providerID: String) -> Bool {
         recordingUndoStep { reorderMetricImpl(dragged: dragged, target: target, in: providerID) }
@@ -357,11 +331,8 @@ extension LayoutStore {
         let providerExpanded = Set(expanded)
         let providerIDs = Set(validIDs)
         let nextExpanded = expandedMetricIDs.subtracting(providerIDs).union(providerExpanded)
-        // Only the dragged metric's expand-on-enable entry is consumed — an explicit placement.
-        // Clearing every metric in the list (the old `subtracting(seen)`) also cleared disabled
-        // optional metrics that the drag's full metric list includes but the user never moved,
-        // so they lost their below-caret default. Matches `reorderMetric`, which consumes only the
-        // dragged id.
+        // Consume expand-on-enable only for the explicitly dragged metric, preserving defaults for
+        // untouched disabled metrics included in `orderedIDsWithDivider`.
         var nextDefaultExpandedOnEnableIDs = defaultExpandedOnEnableIDs
         let consumedExpandOnEnable = nextDefaultExpandedOnEnableIDs.remove(dragged) != nil
         guard metricOrderByProvider[providerID] != nextOrder || expandedMetricIDs != nextExpanded || consumedExpandOnEnable else {
@@ -436,9 +407,8 @@ extension LayoutStore {
         return next.flatMap { $0 }
     }
 
-    /// Pure reorder: remove `dragged`, reinsert it adjacent to `target` (after it when moving down, before
-    /// it when moving up). Returns nil when either id is missing or they're identical. Mirrors the proven
-    /// macOS drag-reorder math from crafcat7/Peakmon (Apache-2.0).
+    /// Removes `dragged` and reinserts it adjacent to `target` (after when moving down, before when
+    /// moving up). Returns `nil` when either ID is missing or identical.
     static func reordered(_ ids: [String], dragged: String, target: String) -> [String]? {
         guard dragged != target,
               let from = ids.firstIndex(of: dragged),

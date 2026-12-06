@@ -1,28 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The dashboard footer's trailing control: a single **gear** menu button in Liquid Glass. An earlier
-/// split button ("Customize" + separate chevron) confused people, and the "Options ⌄" capsule that
-/// replaced it claimed more footer than one control deserved — so everything lives in one compact,
-/// obvious gear menu: Customize / Settings / Memory / Share Screenshot / Check for Updates / About /
-/// Quit.
-/// Customize leads the menu because it's the screen users reach for most; Settings stays one click
-/// away (and always via ⌘,).
-///
-/// The gear is a `.buttonStyle(.plain)` `Menu` with one `interactiveGlass(in: Circle())` treatment
-/// behind it — the system `.buttonStyle(.glass)` renders flat on a `Menu` (its own button chrome wins),
-/// so the treatment goes on the container. Increase Transparency adds an adaptive frosted base beneath
-/// the glass for contrast; macOS 15 uses that frosted circle as its fallback. The menu renders in its
-/// own `NSMenu`-backed window, which the panel's outside-click policy keeps the popover open for.
-///
-/// Only the dashboard's footer shows this (`PopoverFooter` renders nothing elsewhere); Customize
-/// carries its own top-leading back button (`PopoverTopBar`) to return home, and Settings lives in
-/// its own window.
-///
-/// Shortcuts survive: ⌘, (Settings window), ⌘M (Memory window), ⏎ (Customize) and Esc are handled
-/// by the always-on `PopoverKeyReader` monitor, so they fire from every screen. The menu items only
-/// carry their ⌘ key-equivalents as labels and fire while the menu is open, so the monitor and the
-/// items never double-fire. ⌘Q (Quit) is unowned elsewhere, so it rides its menu item directly.
+/// Dashboard footer's trailing gear menu button (Customize, Settings, Memory, Share Screenshot,
+/// Updates, About, Quit). Uses `.buttonStyle(.plain)` with `interactiveGlass(in: Circle())` on the
+/// container so custom chrome owns the circle. Shortcuts (`⌘,`, `⌘M`, `⏎`) are handled globally by
+/// `PopoverKeyReader` when the menu is closed and by the menu items while open; `⌘Q` is menu-only.
 struct HeaderView: View {
     @Environment(AppContainer.self) private var container
     @Environment(LayoutStore.self) private var layout
@@ -82,14 +64,8 @@ struct HeaderView: View {
         .accessibilityLabel("Options")
     }
 
-    /// The menu's items. Customize leads (the in-popover screen users reach for most), then Settings,
-    /// which opens the standalone Settings window (closing the popover on the way, via the installed
-    /// handler). `autoenablesItems` has no SwiftUI equivalent, so the Check for Updates item disables
-    /// itself when Sparkle can't currently check — e.g. dev builds with no feed, or while a check is
-    /// already in flight. Customize, Settings, and Memory carry their key equivalents so the menu
-    /// shows the shortcuts: when the menu is open the items handle them; when it's closed the
-    /// `PopoverKeyReader` monitor handles (and consumes) them first, so the equivalents can't
-    /// double-fire. Same split as the Quit ⌘Q item below.
+    /// Options menu items. Key equivalents display shortcuts and fire while the menu is open;
+    /// `PopoverKeyReader` handles and consumes them when closed so they do not double-fire.
     @ViewBuilder
     private var menuItems: some View {
         Button { withAnimation(Motion.modeSwitch) { layout.screen = .customize } } label: {
@@ -131,12 +107,7 @@ struct HeaderView: View {
         .keyboardShortcut("q") // ⌘Q — unowned elsewhere, so safe to register on the item.
     }
 
-    /// The footer's "Share Screenshot" submenu: one entry per provider currently showing on the
-    /// dashboard (`displayGroups` — enabled providers with at least one visible metric), so a screenshot
-    /// is reachable without right-clicking a card. Each entry runs the same render path as the per-provider
-    /// right-click "Share Screenshot": a branded PNG of that provider's card copied to the clipboard. The
-    /// menu renders in its own `NSMenu`-backed window, so firing an item doesn't close the popover the way
-    /// a navigation toggle would — the share card reads the same live stores the dashboard does.
+    /// Share Screenshot submenu listing each visible dashboard provider.
     @ViewBuilder
     private var shareScreenshotMenu: some View {
         let groups = layout.dashboardGroups(dataStore: dataStore)
@@ -156,11 +127,7 @@ struct HeaderView: View {
         }
     }
 
-    /// Renders the provider's branded share card and copies the PNG to the clipboard — the same action as
-    /// the dashboard's per-provider right-click "Share Screenshot". The appearance comes from the
-    /// popover's own `colorScheme`: the footer lives in the popover panel, whose appearance is
-    /// `AppearanceSetting.current` (explicit for Light/Dark, the menu bar for System), so the export
-    /// matches the card on screen instead of guessing from `NSApp.effectiveAppearance`.
+    /// Renders the provider's share card using the popover's `colorScheme` and copies it to the clipboard.
     private func shareCard(_ group: ProviderGroup) {
         ShareCardRenderer.share(
             group: group,

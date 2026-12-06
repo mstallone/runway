@@ -1,9 +1,7 @@
 import Foundation
 
-/// Reads which account is signed in at a family's DEFAULT home — the proven identity slice of the
-/// account-first model, with no candidate scanning. An account that can't name itself is reported
-/// `unresolved`, never guessed: identity keys only ever come from the provider's own account
-/// metadata, so a wrong-account attribution is structurally impossible.
+/// Reads which account is signed in at a family's default home without candidate scanning.
+/// An account that cannot name itself from provider metadata is reported `unresolved`.
 struct DefaultAccountObserver: Sendable {
     /// One family's default-home read this launch.
     enum Outcome: Equatable, Sendable {
@@ -62,9 +60,8 @@ struct DefaultAccountObserver: Sendable {
         var oauthAccount: OAuthAccount?
     }
 
-    /// Claude identity key: account UUID plus the org UUID when present. Plans are org-scoped — one
-    /// human commonly has a personal Max org and a company Team org under the SAME account, and those
-    /// are different usage pools that must stay different accounts, never merge.
+    /// Claude identity key: account UUID plus org UUID when present, because plans are org-scoped
+    /// (e.g. a personal Max org and a company Team org under the same account have distinct pools).
     static func claudeIdentityKey(_ account: ClaudeStateFile.OAuthAccount) -> String? {
         guard let uuid = account.accountUuid?.nilIfEmpty?.lowercased() else { return nil }
         guard let org = account.organizationUuid?.nilIfEmpty?.lowercased() else { return uuid }

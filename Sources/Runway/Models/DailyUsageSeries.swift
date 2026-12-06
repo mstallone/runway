@@ -1,15 +1,7 @@
 import Foundation
 
-/// A provider-neutral per-day token/cost series — the shared carrier every spend-tracking provider
-/// funnels through `SpendTileMapper` (the Today / Yesterday / Last 30 Days tiles and the Usage Trend
-/// chart).
-///
-/// Sources build it from very different inputs and hand `SpendTileMapper` the same shape so the tiles
-/// render identically regardless of origin: Claude/Codex/Grok from their native log scanners, Cursor
-/// from its usage CSV export.
-///
-/// These are internal types with no serialization impact: the local HTTP API serializes `MetricLine`,
-/// not these.
+/// Provider-neutral daily token/cost series consumed by `SpendTileMapper` for spend tiles and
+/// Usage Trend charts (internal model; the local HTTP API serializes `MetricLine`).
 struct DailyUsageEntry: Hashable, Sendable, Codable {
     var date: String
     var totalTokens: Int
@@ -34,14 +26,8 @@ enum UsageHistoryWindow {
     }
 }
 
-/// Token/cost totals for one model before a period collapses it into a spend row. Costs stay unrounded
-/// here; `SpendTileMapper` snaps them to cents once for the displayed Today / Yesterday / Last 30 Days
-/// breakdown, matching the spend-row totals.
-///
-/// `variants` carries the raw slugs folded into this entry when a provider groups by base model —
-/// Cursor's thinking-effort/fast CSV slugs (`claude-opus-4-8-thinking-max` under `claude-opus-4-8`) —
-/// and the models rolled into the `Other` row. Nil when the entry is exactly one raw model (the log
-/// scanners' entries), so the hover panel knows there is no finer breakdown to offer.
+/// Unrounded per-model token/cost totals (rounded once by `SpendTileMapper` for period rows).
+/// `variants` holds raw slugs rolled into grouped base models or `Other`; `nil` for single models.
 struct ModelUsageEntry: Hashable, Sendable, Codable {
     static let unattributedModelName = "Unattributed"
     static let otherModelName = "Other"

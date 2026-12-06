@@ -1,11 +1,9 @@
 import Foundation
 
-/// The login-shell facts identity resolution depends on (provider home overrides and OAuth endpoint
-/// switches), persisted after every successful shell capture. Shell exports change ~never between
-/// launches, so `ProcessEnvironmentReader` PINS these keys to the persisted facts for the whole
-/// session: every reader sees the same values no matter when the async login-shell capture lands,
-/// and a slow shell can't make an exported override read as "not set". A changed export applies
-/// from the next launch. Only a genuinely first launch (no snapshot yet) has nothing to pin.
+/// Persisted login-shell environment variables used by identity resolution (provider home overrides
+/// and OAuth endpoint switches). `ProcessEnvironmentReader` pins these keys to the launch snapshot
+/// for the whole session so every reader sees consistent values regardless of when async shell
+/// capture completes; changes apply on the next launch.
 struct ShellEnvironmentSnapshot: Codable, Equatable, Sendable {
     /// Identity-relevant, non-secret configuration variables. Secrets (API keys, tokens) must never
     /// be added here — the snapshot lives in UserDefaults as plain text.
@@ -17,8 +15,8 @@ struct ShellEnvironmentSnapshot: Codable, Equatable, Sendable {
         "CLAUDE_LOCAL_OAUTH_API_BASE", "CLAUDE_CODE_CUSTOM_OAUTH_URL",
     ]
 
-    /// Captured values. A key absent here was verifiably NOT exported at capture time — that absence
-    /// is a cached fact too: the reader stops here, so an absent key reads as "no override".
+    /// Captured values. Keys absent here were not exported at capture time, so readers treat
+    /// absence as "no override".
     var values: [String: String]
     var capturedAt: Date
 
@@ -43,10 +41,9 @@ struct ShellEnvironmentSnapshot: Codable, Equatable, Sendable {
 final class ShellEnvironmentSnapshotStore: @unchecked Sendable {
     static let storageKey = "runway.shellEnvSnapshot.v1"
 
-    /// The snapshot as it existed at process start, decoded once and memoized (a `static let` is
-    /// thread-safe lazy). `ProcessEnvironmentReader` consults this on every identity-key read, so it
-    /// must not re-hit UserDefaults each time. Deliberately frozen for the process lifetime — that
-    /// freeze IS the session pin; the refresh task's newer facts apply from the next launch.
+    /// Snapshot decoded once at process start and frozen for the process lifetime so
+    /// `ProcessEnvironmentReader` stays consistent without re-reading UserDefaults; refreshed
+    /// snapshots take effect on the next launch.
     static let launchSnapshot: ShellEnvironmentSnapshot? =
         ShellEnvironmentSnapshotStore(defaults: .standard).load()
 

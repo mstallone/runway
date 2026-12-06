@@ -1,12 +1,7 @@
 import Foundation
 
-/// An immutable capture of every piece of layout state a user action can change — the unit the undo
-/// stack stores. Rather than record a bespoke inverse per action type (remove vs. reorder vs. pin),
-/// undo snapshots this whole slice before each change and restores it wholesale, so every action kind
-/// is undoable through one code path and the restore is always exact (interlocking state — order,
-/// expanded membership, and pins all move together — can't drift out of sync).
-///
-/// Equatable so the store can skip pushing a snapshot when an action turned out to be a no-op.
+/// Immutable capture of user-editable layout state stored on the undo stack.
+/// Restoring the full snapshot keeps order, visibility, and pins in sync.
 struct LayoutSnapshot: Equatable {
     let placed: [PlacedWidget]
     let providerOrder: [String]
@@ -16,15 +11,8 @@ struct LayoutSnapshot: Equatable {
     let defaultExpandedOnEnableIDs: Set<String>
 }
 
-/// A small, bounded undo stack of `LayoutSnapshot`s — the machinery behind `LayoutStore`'s app-wide
-/// ⌘Z. Kept as its own type so the history logic doesn't push `LayoutStore` past the ~500 LOC
-/// guideline. Session-scoped (the store never persists it). Covers every customization action that
-/// flows through the store's user-facing mutations; reverting reorder, pin/unpin, show/hide all reduce
-/// to restoring an earlier snapshot.
+/// Bounded, session-scoped undo stack of `LayoutSnapshot` values backing ⌘Z in `LayoutStore`.
 struct LayoutUndoHistory {
-    /// How many steps ⌘Z can walk back. Deep enough to cover a real editing session (prune a few rows,
-    /// reorder, pin) without growing unbounded; snapshots are small value types so the memory cost is
-    /// negligible at this depth.
     static let maxDepth = 40
 
     private(set) var snapshots: [LayoutSnapshot] = []
@@ -44,8 +32,7 @@ struct LayoutUndoHistory {
         snapshots.popLast()
     }
 
-    /// Forget every recorded step — used when the layout is reset, where prior snapshots describe a
-    /// pre-reset arrangement that undoing into would resurrect.
+    /// Clears all recorded undo steps (for example after resetting the layout).
     mutating func clear() {
         snapshots.removeAll()
     }

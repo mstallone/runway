@@ -131,21 +131,11 @@ enum PaceNotificationLogic {
         }
     }
 
-    /// Decide which milestones to fire for one metric this pass, and the state to persist.
+    /// Evaluates milestone transitions for one metric and returns the updated deduplication state.
     ///
-    /// Rules:
-    /// - A new reset window (a meaningfully later `resetsAt`) clears the fired set so milestones can fire
-    ///   again. Provider timestamps can jitter by milliseconds between refreshes, so tiny differences are
-    ///   treated as the same reset window for notification dedupe.
-    /// - `healthyToClose` / `closeToRunningOut` fire only on a worsening *edge* between adjacent
-    ///   buckets, only if not already fired this window, and only if their toggle is on.
-    /// - `underTenPercent` fires the first time remaining crosses under 10% this window; recovering
-    ///   above 10% re-arms it so a later dip re-fires.
-    /// - `untracked` states carry no trustworthy pace and therefore suppress pace milestones. No data
-    ///   suppresses everything; `.level` can still fire Almost Out from its remaining share. Neither
-    ///   disturbs the recorded pace signals, so a momentary gap does not spuriously re-fire when real
-    ///   pace data returns.
-    /// - Improving pace clears the relevant fired flags so a later worsening re-fires.
+    /// Resets dedupe when `resetsAt` advances past the prior reset (with jitter tolerance); fires
+    /// pace milestones on worsening edges and `underTenPercent` on crossing below 10% remaining;
+    /// re-arms fired flags when pace or remaining share recovers; leaves state untouched on `.noData`.
     static func transitions(
         state: WidgetData.MeterState,
         /// Remaining share of the limit, 0...1 — must mean "remaining" regardless of display mode
@@ -192,12 +182,8 @@ enum PaceNotificationLogic {
 
         var fire: [PaceMilestone] = []
 
-        // Pace-verdict edges — only for live-pace states (`.level` has no pace projection, so no pace
-        // milestones for it). Severity order: untracked(-1) < healthy(0) < close(1) < runningOut(2).
-        // "Cutting It Close" is the yellow state itself: it fires only when the metric is *currently*
-        // in `.close` having been below it. "Will Run Out" fires when severity reaches `.runningOut`
-        // having been below it. A jump straight from blue to red fires *Will Run Out only* — the metric
-        // skipped yellow, so the user gets the single, more urgent alert, never both at once.
+        // Pace-verdict edges (severity: untracked < healthy < close < runningOut). Jumping directly
+        // from healthy to runningOut fires only `.closeToRunningOut`.
         if currentBucket != .untracked {
             let previousSeverity = severity(next.previousBucket)
             let currentSeverity = severity(currentBucket)
@@ -222,10 +208,8 @@ enum PaceNotificationLogic {
             }
         }
 
-        // Under-10%-remaining edge, tracked independently of the pace verdict. Runs for any state with
-        // data (pace OR `.level`), since "Almost Out" is about remaining share, not pace projection.
-        // Same consume-guard: a crossing no enabled trigger caught leaves `wasUnderTenPercent` un-advanced,
-        // so re-enabling "Almost Out" while still under 10% still alerts.
+        // Remaining < 10% edge (applies to both pace and `.level` states). Only advance
+        // `wasUnderTenPercent` when alerted so enabling the toggle later still catches it.
         let underNow = fraction < 0.10
         let underCrossed = underNow && !next.wasUnderTenPercent
         var underFired = false
@@ -266,9 +250,8 @@ enum PaceNotificationLogic {
             && Int((data.remainingFraction * 100).rounded()) > 50
     }
 
-    /// Returns whether a milestone is a candidate to fire this pass (toggle on, not already fired this
-    /// window) and appends it to `fire`. It does NOT mark the milestone fired — the caller commits the
-    /// dedup mark only after delivery succeeds, so a skipped/failed delivery doesn't consume the edge.
+    /// Appends `milestone` to `fire` if enabled and not yet fired this window. Callers commit
+    /// `firedMilestones` only after delivery succeeds so failed deliveries do not consume the edge.
     @discardableResult
     private static func maybeFire(
         _ milestone: PaceMilestone,

@@ -1,16 +1,9 @@
 import Foundation
 
-/// Launch-time scan for EXTRA Claude logins in custom config dirs — the homes a user points
-/// `CLAUDE_CONFIG_DIR` at besides the default (`~/.claude` / `$XDG_CONFIG_HOME/claude`).
-///
-/// Runs synchronously inside the launch account pass under a small time budget, and reads **no
-/// keychain secrets** — credential presence is checked from file existence and attributes-only
-/// keychain probes, so discovery can never raise a macOS permission dialog or block launch.
-///
-/// Shape rules: candidates are dot-dirs at `~` and dirs under `~/.config` — bounded, never temp dirs
-/// or project trees. A candidate only counts when it carries Claude's exact credential shape AND
-/// names its account (identity read from the home itself). Identity-extraction-is-validation: that
-/// routing, not name matching, is what keeps toys, forks, and sandbox homes out.
+/// Launch-time scan for extra Claude logins in custom `CLAUDE_CONFIG_DIR` homes (dot-dirs at `~`
+/// and dirs under `~/.config`). Runs synchronously under a short time budget using only file
+/// existence and attributes-only keychain probes so it never triggers permission dialogs.
+/// Candidates must carry Claude's credential shape and resolve an account identity from the home.
 struct ClaudeConfigDirDiscovery {
     /// One accepted custom-config-dir login. Whether it becomes its own card or attaches to an
     /// existing account's record is the assembly's call, not discovery's.

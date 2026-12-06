@@ -1,23 +1,7 @@
 import SwiftUI
 
-/// Availability-gated wrappers for the handful of macOS 26 (Tahoe) Liquid Glass APIs the popover
-/// uses, so the rest of the UI can call them declaratively and the app still builds and runs on
-/// macOS 15 (Sequoia).
-///
-/// These are purely cosmetic fallbacks — they swap Liquid Glass styling for the established
-/// pre-Tahoe controls (`.bordered` button styles, `.safeAreaInset`, no scroll-edge blur). Function
-/// is preserved on every supported OS: the footer still pins, the buttons keep their active/inactive
-/// distinction, the scroll view still scrolls. Nothing here hides a runtime error — each branch is a
-/// compile-time `#available` check, which is the intended way to back-deploy newer-SDK APIs.
-///
-/// These gate purely on OS version. The popover backdrop is opaque by default (`PopoverBackdropView`'s
-/// opaque tray, matching `Theme.traySurface`); the opt-in Increase Transparency mode crossfades it to a
-/// behind-window vibrancy view so the desktop shows through, and the cards swap to a frosted standard
-/// material. Either way glass stays reserved for the footer chrome — its `.bar`/glass bar plus the
-/// interactive glass controls — never the content cards.
-///
-/// Keeping every `#available(macOS 26, *)` check in this one file means the views (`HeaderView`,
-/// `DashboardView`, the Settings window panes) stay free of inline availability branches.
+/// Availability-gated wrappers for macOS 26 (Tahoe) Liquid Glass APIs with cosmetic macOS 15
+/// (Sequoia) fallbacks. Centralizes `#available(macOS 26, *)` checks so views stay branch-free.
 extension View {
     /// Liquid Glass button style on macOS 26, the matching bordered style on macOS 15.
     ///
@@ -41,15 +25,9 @@ extension View {
         }
     }
 
-    /// A single interactive Liquid Glass surface (in the given shape) drawn behind a *whole control* —
-    /// the footer's gear options menu button wraps its plain-styled label in one
-    /// `interactiveGlass(in: Capsule())` so it sits on one continuous capsule. Apply it to the
-    /// container, and keep the control `.buttonStyle(.plain)` so this modifier owns the surface — the
-    /// system `.buttonStyle(.glass)` renders flat on a `Menu` (its own button chrome wins), and per-segment
-    /// glass would split the capsule. `.interactive()` adds the hover/press shimmer + scale that reads
-    /// as Liquid Glass. In the readable translucent modes, `reinforced` adds that same adaptive frosted
-    /// material and hairline under Liquid Glass so a light desktop cannot erase the capsule boundary.
-    /// macOS 15 always gets the frosted material shape with a hairline border (no glass there).
+    /// Interactive Liquid Glass surface behind a `.buttonStyle(.plain)` container on macOS 26+,
+    /// or frosted material with a hairline border on macOS 15. Set `reinforced` over translucent
+    /// backdrops to add a frosted backing beneath the glass for legibility.
     @ViewBuilder
     func interactiveGlass(in shape: some InsettableShape, reinforced: Bool = false) -> some View {
         if #available(macOS 26, *) {
@@ -66,12 +44,7 @@ extension View {
         }
     }
 
-    /// Liquid Glass surface for a full chrome bar (the footer / top bar) on macOS 26+, a frosted
-    /// material on macOS 15. `glassEffect` is the content-aware Liquid Glass: it lenses the in-app
-    /// content scrolling beneath the bar (and stays consistent regardless of what's behind the window),
-    /// which reads as real glass — verified rendering in the NSPanel-hosted popover on the macOS 27
-    /// (Golden Gate) beta. (A behind-window `NSVisualEffectView` is an alternative if `glassEffect` ever
-    /// regresses, but it samples the *desktop* rather than the app's own content; see git history.)
+    /// Content-aware Liquid Glass chrome bar on macOS 26+, or `.bar` material on macOS 15.
     @ViewBuilder
     func barGlass() -> some View {
         if #available(macOS 26, *) {
@@ -139,11 +112,7 @@ extension View {
         }
     }
 
-    /// Applies the soft *bottom* scroll-edge effect on macOS 26 — the subtle blurred fade of content
-    /// passing under the pinned footer (Apple's `.soft` `ScrollEdgeEffectStyle`, vs the `.hard`/default
-    /// "linear, nearly opaque" bar). This is the native way to get the early-0.7 fade-into-footer look;
-    /// no custom gradient or material bar. On macOS 15 there's no equivalent, so it's a no-op — the
-    /// footer still pins via `safeAreaInset`, content just scrolls flush to it.
+    /// Soft bottom scroll-edge fade under the pinned footer on macOS 26+; no-op on macOS 15.
     @ViewBuilder
     func softBottomScrollEdge() -> some View {
         if #available(macOS 26, *) {

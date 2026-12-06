@@ -8,16 +8,12 @@ struct GrokRemainingResets: Equatable, Sendable {
     var expiries: [Date]
 }
 
-/// Decode grok.com's `prod_mc_billing.ConsumerUiSvc/GetRemainingResets` gRPC-web response.
+/// Decodes grok.com's `prod_mc_billing.ConsumerUiSvc/GetRemainingResets` gRPC-web response.
+/// `consumer_ui.proto` fields: `tokens` (10), each carrying `token_id` (10, string) and
+/// `validity_end` (30, Timestamp). Tokens without an id or past `validity_end` are skipped.
 ///
-/// Field numbers match `consumer_ui.proto` as shipped by grok.com (verified live 2026-08-23):
-/// `ConsumerGetRemainingResetsResp.tokens` is field 10, each `ConsumerResetToken` carries
-/// `token_id` (field 10, string) and `validity_end` (field 30, `google.protobuf.Timestamp`).
-/// Tokens missing an id or whose end is in the past are ignored, matching grok.com's own filter.
-///
-/// A known zero is an empty gRPC-web data frame (optionally with `grpc-status: 0`). Trailer
-/// errors, unframed bodies, truncated proto, and messages with no `tokens` field stay unknown
-/// rather than 0 — a failed fetch must not render as "0 available".
+/// An empty gRPC-web data frame (with optional `grpc-status: 0`) decodes as 0; trailer errors,
+/// unframed bodies, truncated protos, and messages without `tokens` return `nil`.
 enum GrokRemainingResetsDecoder {
     static let tokenField: UInt64 = 10
     static let tokenIDField: UInt64 = 10

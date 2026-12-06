@@ -1,13 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// Central palette + surface styles. Surfaces stay adaptive (light/dark).
-///
-/// By default the popover is a solid, opaque panel; the opt-in Increase Transparency mode (and the
-/// secret-code egg) make it translucent. Dashboard sections use a hairline outline (`cardOutline`)
-/// directly on the page tray, while settings cards and lifted drag previews use the subtle
-/// `.fill.quaternary` fill (`cardSurface`). Under the translucent treatment both surfaces take a
-/// frosted standard material so text stays legible over whatever shows behind the window.
+/// Central adaptive color palette and card surface styles.
+/// Cards sit on an opaque tray by default (`cardOutline` on the dashboard, `cardSurface` for
+/// settings and lifted drag previews) and adopt `.regularMaterial` under translucent treatments.
 enum Theme {
     /// Hierarchical secondary tint for the provider marks.
     static let iconGray = AnyShapeStyle(.secondary)
@@ -37,20 +33,11 @@ enum Theme {
 
     // MARK: - Surfaces
 
-    /// The popover's opaque backdrop ("tray") behind the grouped cards — `textBackgroundColor`, the
-    /// bright page surface document/Notes views use (white in light, near-black in dark; it does not
-    /// pick up desktop wallpaper tint). Exposed as an `NSColor` so the panel's AppKit backdrop
-    /// (`StatusItemController`) and the SwiftUI surface (`DashboardView.PopoverSurface`) are one color.
-    /// The footer's frosted glass bar samples this opaque tray (in-window), so it reads as glass chrome
-    /// over solid content, never a hole to the desktop. The grouped cards sit on it (see `cardSurface`).
+    /// Opaque popover backdrop (`textBackgroundColor`), shared by `StatusItemController` and SwiftUI.
     static let trayNSColor: NSColor = .textBackgroundColor
     static var traySurface: Color { Color(nsColor: trayNSColor) }
 
-    /// The semantic fill that lifts a grouped card off the `traySurface` page — `.fill.quaternary`, the
-    /// system's own subtle grouped fill (≈ the macOS System Settings grouped box: `#F9F9F9` over white
-    /// in light, a step lighter than the page in dark). No hand-tuned values; it tracks light/dark and
-    /// Increase Contrast. Composited over the opaque page in `cardSurface`, so the card is opaque (a
-    /// lifted drag preview stays solid while it floats).
+    /// Adaptive grouped-card fill (`.fill.quaternary`) composited over the card base.
     static let cardFill = AnyShapeStyle(.fill.quaternary)
 
     /// The single corner radius for every metric/settings card surface and its lifted twin, so the
@@ -68,19 +55,13 @@ enum Theme {
 }
 
 extension View {
-    /// The grouped-card surface used for provider/settings cards, in the shared rounded shape: the
-    /// bright page base lifted by the system's `.fill.quaternary` (the System Settings grouped-box
-    /// look), borderless — the subtle fill carries the grouping the way Settings does, in both light
-    /// and dark. Drawing the opaque page base first keeps a lifted drag preview solid while it floats;
-    /// the preview's depth comes from `ReorderLiftPreview`'s shadow, not a different card surface.
+    /// Borderless grouped-card surface (`traySurface` + `cardFill` when opaque; `.regularMaterial` +
+    /// `cardFill` when translucent). Drawing the base keeps lifted drag previews solid while floating.
     func cardSurface() -> some View {
         modifier(CardSurfaceModifier())
     }
 
-    /// The dashboard's section surface: a hairline outline with no fill, shared by the provider
-    /// cards and Total Spend so the popover reads as one list of sections. Under the translucent
-    /// treatment the tray is see-through, so the section takes the frosted material the filled
-    /// cards carry to keep its text legible over whatever shows behind the window.
+    /// Hairline-outlined dashboard section surface, backed by `.regularMaterial` when translucent.
     func cardOutline() -> some View {
         modifier(CardOutlineModifier())
     }
@@ -102,15 +83,6 @@ extension View {
     }
 }
 
-/// Backs `cardSurface`. The grouped card surface: the opaque page base (`traySurface`) with the
-/// system's `.fill.quaternary` composited on top — borderless, matching the macOS System Settings
-/// grouped box in both light and dark. The opaque base means a lifted drag preview stays solid while
-/// it floats; the page base under a live card is the same color as the tray behind it, so it's
-/// invisible there. Live cards and drag previews share the same surface.
-///
-/// Under the translucent surface treatment (Increase Transparency / the secret-code egg) the opaque page base
-/// is dropped so the behind-window vibrancy backdrop shows through, while the system grouped fill stays
-/// so cards still read as grouped boxes over the desktop.
 private struct CardSurfaceModifier: ViewModifier {
     @Environment(\.popoverSurfaceTreatment) private var treatment
 
@@ -122,13 +94,8 @@ private struct CardSurfaceModifier: ViewModifier {
                     .fill(Theme.traySurface)
                     .overlay { Theme.cardShape.fill(Theme.cardFill) }
             case .translucent:
-                // Increase Transparency, party, and drunk: the card carries its own frosted
-                // `.regularMaterial` so metric text stays legible over whatever shows through the
-                // behind-window backdrop (the desktop, or the party tint over it), with `.fill.quaternary`
-                // on top preserving the grouped-card hierarchy. HIG: back content-layer surfaces with a
-                // standard material — a bare low-opacity fill over the desktop is the "washed out"
-                // anti-pattern. This is a standard material, not `glassEffect`: Liquid Glass stays in the
-                // chrome layer, not the content cards.
+                // Standard `.regularMaterial` (not `glassEffect`) keeps content cards legible over
+                // translucent backdrops while reserving Liquid Glass for chrome.
                 Theme.cardShape
                     .fill(.regularMaterial)
                     .overlay { Theme.cardShape.fill(Theme.cardFill) }

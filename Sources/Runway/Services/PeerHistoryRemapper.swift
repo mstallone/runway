@@ -1,16 +1,13 @@
 import Foundation
 
-/// Matches synced peer histories to this Mac's cards by ACCOUNT identity instead of by card id.
+/// Matches synced peer histories to this Mac's cards by account identity instead of card id.
 ///
-/// The same account can be the default card on one Mac and an extra account card on another (which
-/// login holds a family's default home differs per machine), so card ids don't travel: a peer's
-/// `claude` entry may belong to the account this Mac shows as `claude@ab12cd34`, and vice versa. v2
-/// documents carry a per-card identity map that makes the match exact; v1 documents (no identities)
-/// keep the legacy same-card-id merge for bare ids. Peer accounts with no card on this Mac at all
-/// become `remoteOnly` entries — surfaced in Total Spend only, never as ghost cards.
+/// Because the default home can hold different accounts on different Macs, v2 documents carry a
+/// per-card identity map for exact matching while v1 documents fall back to same-card-id merging
+/// for bare ids. Peer accounts with no card on this Mac become `remoteOnly` slices for Total Spend.
 enum PeerHistoryRemapper {
     struct Remapped {
-        /// Peer histories addressed to a LOCAL card id, ready for the same-id day merge.
+        /// Peer histories addressed to a local card id, ready for the same-id day merge.
         var histories: [(cardID: String, history: ProviderUsageHistory)] = []
         /// Peer accounts with no local card, keyed by identity.
         var remoteOnly: [RemoteOnlyHistory] = []
@@ -19,9 +16,7 @@ enum PeerHistoryRemapper {
     struct RemoteOnlyHistory {
         var identityKey: String
         var family: String
-        /// The account's identity-derived card id (`claude@ab12cd34`) — the same id the account
-        /// gets as a card on any Mac it's signed in on. Names the Total Spend slice; which Mac the
-        /// spend came from is deliberately not part of the name (irrelevant to the total).
+        /// Identity-derived card id (`claude@ab12cd34`) naming the Total Spend slice (machine-agnostic).
         var cardID: String
         var histories: [ProviderUsageHistory]
     }
@@ -66,11 +61,9 @@ enum PeerHistoryRemapper {
                     } else if !ProviderAccountID.isAccountCard(peerCardID),
                               localCardIDs.contains(peerCardID),
                               localIdentityByCardID[peerCardID] == nil {
-                        // The peer named its bare card's account, but this Mac's own bare card has
-                        // an UNRESOLVED identity this launch — we can't prove a mismatch, so keep
-                        // the legacy same-card-id merge rather than splitting what is most likely
-                        // the same account into a separate Total Spend slice. A genuinely different
-                        // account separates on the next launch that resolves the local identity.
+                        // The peer named its bare card's account, but this Mac's bare card has an
+                        // unresolved identity this launch: keep the same-card-id merge rather than
+                        // splitting what is likely the same account into a separate Total Spend slice.
                         result.histories.append((peerCardID, history))
                     } else {
                         collectRemoteOnly(

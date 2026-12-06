@@ -1,19 +1,9 @@
 import CoreGraphics
 
-/// The caret co-animation's first-toggle height guess, split out of `DashboardView` (which keeps
-/// only the animation clock): everything here is deterministic row math, unit-tested in
-/// `ExpansionHeightEstimatorTests`.
-///
-/// The guess must mirror the live card's render path (`ResolvedCard.rows`) exactly:
-/// - only applicability-filtered rows render (a Copilot seat's other-plan metrics never appear);
-/// - when that filtering empties the Always Visible side, the card PROMOTES the applicable
-///   On Demand rows above the caret, leaving the expansion metric-less (links only);
-/// - each revealed row is priced by its rendered anatomy, with adjacent text rows condensing
-///   (per side — the expansion never condenses across the caret).
-/// Counting raw saved widgets at a flat per-row constant instead made the panel spring past the
-/// real height on a provider's first toggle — and, because the settle's learn step discards
-/// implausible values, replay that overshoot on every toggle for providers whose saved rows
-/// diverge from their rendered ones.
+/// Deterministic height estimation for a provider card's first caret expansion. Mirrors
+/// `ResolvedCard.rows` exactly: applies metric applicability filtering, promotes On Demand rows when
+/// Always Visible is empty after filtering, and sums per-row anatomy heights with per-side text-row
+/// condensing.
 enum ExpansionHeightEstimator {
     /// One saved widget resolved against the live account: its descriptor id, the row data the
     /// dashboard would render, and whether the account's plan lets it render at all.
@@ -79,8 +69,7 @@ enum ExpansionHeightEstimator {
         let labelLine: CGFloat = 15
         let supportingLine: CGFloat = 14
         if data.isChart, data.hasData {
-            // The sparkline lays its label BESIDE the bars (`UsageSparkline` is an HStack), so the
-            // row's content height is the taller of the two, not their sum.
+            // `UsageSparkline` places its label beside the bars (`HStack`), so height is the max.
             return density.textRowPadding * 2 + max(labelLine, density.trendChartHeight)
         }
         if data.exhaustedWeeklyTitle != nil {

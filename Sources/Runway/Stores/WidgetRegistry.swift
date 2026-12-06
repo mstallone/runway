@@ -1,29 +1,15 @@
 import Foundation
 
-/// Read-only catalog of providers and the widgets they register, built from the live
-/// `ProviderRuntime`s at launch.
-///
-/// The registry is immutable once built, and its lookups are read on every render through
-/// `LayoutStore`'s `@Observable` computed properties (display groups, metric order, pin counts).
-/// So the three accessors are backed by lookup maps precomputed once at construction — O(1)/O(k)
-/// instead of linear scans of every descriptor on every call.
+/// Immutable catalog of installed providers and descriptors with precomputed lookup maps.
 struct WidgetRegistry: Sendable {
     let providers: [Provider]
     let descriptors: [WidgetDescriptor]
 
-    /// Descriptor by id — backs `descriptor(id:)`.
     private let descriptorsByID: [String: WidgetDescriptor]
-    /// Provider by id — backs `provider(id:)`.
     private let providersByID: [String: Provider]
-    /// Per-provider descriptor lists, preserving the original `descriptors` order within each provider
-    /// (a stable `filter` walk), so `descriptors(for:)` returns the exact sequence the UI metric order
-    /// depends on.
+    /// Per-provider descriptors in declaration order (drives default UI metric order).
     private let descriptorsByProvider: [String: [WidgetDescriptor]]
-    /// Limit-carrying descriptors per provider, precomputed like the other lookup maps — this is
-    /// read per provider refresh and on every local HTTP API request.
     let limitDescriptorsByProvider: [String: [WidgetDescriptor]]
-    /// Each provider's usage-history descriptor, precomputed for the same reason — the snapshot
-    /// rebuild path reads it once per merged provider per pass.
     let historyDescriptorsByProvider: [String: UsageHistoryDescriptor]
 
     init(providers: [Provider], descriptors: [WidgetDescriptor]) {

@@ -1,14 +1,9 @@
 import Foundation
 
-/// Turns on providers that arrived with an update — but only the ones the user actually has.
+/// Probes newly shipped providers once on their first launch and enables any with local credentials.
 ///
-/// `FirstRunSeeder` handles the very first launch; this is its every-later-launch sibling. It diffs the
-/// registry against the store's known-provider set: anything never seen before gets the same local-only
-/// `hasLocalCredentials()` probe as first-run detection, and is enabled on a hit. Providers the install
-/// has already seen are never touched, so a user's choice to keep one off is never overridden.
-///
-/// One-shot semantics: new IDs are marked known synchronously, before the probe. A new provider without
-/// credentials stays off and is never probed again — enabling it later is the user's call.
+/// Marks newly seen IDs as known synchronously before probing so providers without credentials stay
+/// off and are never probed again; already-known providers are untouched to preserve user choices.
 @MainActor
 enum NewProviderSeeder {
     /// Returns the detection task (for tests to await), or `nil` when there is nothing to do — the
@@ -22,10 +17,8 @@ enum NewProviderSeeder {
         guard enablement.enabledIDs != nil else { return nil }
 
         let currentIDs = Set(providers.map(\.provider.id))
-        // An enabled-list store with no known set predates the tracking (an unbundled `swift run`
-        // seeded before this shipped — bundled installs get it from the v2 settings migration or
-        // `FirstRunSeeder`). Baseline it to the current registry without probing: we can't tell "new"
-        // from "user turned it off", so auto-enabling anything here could override a real choice.
+        // If an enabled-list store has no known set yet, baseline it without probing because we
+        // cannot distinguish newly added providers from ones the user explicitly turned off.
         guard !enablement.knownIDs.isEmpty else {
             enablement.registerKnownProviders(currentIDs)
             return nil

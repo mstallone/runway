@@ -1,28 +1,19 @@
 import Foundation
 
-/// Renews an expired Claude OAuth token the way the legacy edition did — and the way CodexBar's
-/// desync bug (steipete/CodexBar#1161) proved it must be done: by writing the rotated credential
-/// back to the exact store Claude Code reads, so there is only ever ONE token chain.
+/// Renews an expired Claude OAuth token and writes the rotated credential back to the exact store
+/// Claude Code reads so only one token chain exists.
 ///
-/// Anthropic's refresh tokens are single-use and rotating: whoever presents the current refresh
-/// token consumes it and receives the next one. A second rotator that keeps its result to itself
-/// strands Claude Code on a consumed token and forces a re-login (the #1161 failure); a rotation
-/// attempted while Claude Code is active races its own proactive renewal (the `refresh_token_reused`
-/// class of failure, issue #516 on the Codex side). Every guard here exists to close one of those:
+/// Anthropic refresh tokens are single-use and rotating; breaking the shared chain strands Claude
+/// Code on a consumed token and forces a re-login. Four guards protect the chain:
+/// - Reactive only: runs only after the token has been expired for at least `expiryGrace`
+///   (Claude Code refreshes ~5 minutes before expiry, so an older expiry implies no live session).
+/// - Pre-network re-read: re-reads the store right before refreshing; if the refresh token already
+///   changed, adopts the fresher credential instead of racing the other writer.
+/// - Verified write-back: for Keychain items, verifies silent helper write access before consuming
+///   the refresh token; without a verified write path, skips renewal.
+/// - Terminal `invalid_grant`: a revoked chain requires a fresh `claude` login, so the caller backs off.
 ///
-/// - **Reactive only.** Renewal runs when the stored token is already expired by at least
-///   `expiryGrace`. Claude Code refreshes ~5 minutes BEFORE expiry, so a token that stayed expired
-///   this long proves no live session owns the chain.
-/// - **Single chain.** The current store is re-read immediately before the network call; if it no
-///   longer holds the refresh token about to be consumed, the OTHER writer rotated first and its
-///   fresher credential is adopted instead of racing it.
-/// - **Write-back is a precondition, not a hope.** For keychain sources the write path is
-///   verified (the security helper's silent authorization) BEFORE the refresh token is consumed;
-///   if no write path exists, no rotation happens and today's renewal notice stands.
-/// - **`invalid_grant` is terminal.** The chain is gone; only a real `claude` login mints a new
-///   one. The provider backs off instead of retrying.
-///
-/// The kill switch: `defaults write com.mattstallone.runway runway.claude.disableTokenRefresh -bool true`.
+/// Kill switch: `defaults write com.mattstallone.runway runway.claude.disableTokenRefresh -bool true`.
 struct ClaudeTokenRenewal: Sendable {
     static let expiryGrace: TimeInterval = 10 * 60
     /// After a failed attempt the provider waits this long before trying again.
@@ -70,8 +61,8 @@ struct ClaudeTokenRenewal: Sendable {
             return .skipped
         }
 
-        // Resolve the store this credential came from; only stores Runway can write back to are
-        // eligible, and that ability is verified BEFORE the refresh token is consumed.
+        // Only stores Runway can write back to are eligible; verify write access before consuming
+        // the refresh token.
         let store: RenewalStore
         switch state.source {
         case .keychainCurrentUser(let service):
@@ -187,7 +178,7 @@ struct ClaudeTokenRefresher: Sendable {
         case failed
     }
 
-    /// Claude Code's own scope set (from the legacy edition, which shipped this for years).
+    /// Claude Code's OAuth scope set.
     static let scopes = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
 
     var httpClient: any HTTPClient = URLSessionHTTPClient()

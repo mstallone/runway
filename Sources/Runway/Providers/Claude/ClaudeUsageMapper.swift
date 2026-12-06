@@ -120,9 +120,8 @@ enum ClaudeUsageMapper {
         else {
             return nil
         }
-        // The base is NEVER inferred from the tier string: rate-limit buckets don't have to track the
-        // subscription family (a Team seat can ride a `claude_max_*` bucket). Family freshness comes
-        // from the state file's explicit `organizationType` instead, via `displayOAuth`.
+        // Never infer the base plan from the tier string: rate-limit buckets don't always match the
+        // subscription family (e.g. a Team seat on a `claude_max_*` bucket).
         let base = raw.titleCased(separator: { $0 == " " }, lowercasingTail: true)
         let tier = (rateLimitTier ?? "").lowercased()
         if base == "Ultra" || (base == "Max" && (tier.contains("ultra") || tier.contains("20x"))) {
@@ -232,15 +231,9 @@ enum ClaudeUsageMapper {
         return lines.first
     }
 
-    /// Usage-limit reset grants from the `cedar_ember` block (e.g. a model launch's "one usage-limit
-    /// reset for Pro and Max"), shown read-only like Codex's and Grok's reset rows: the row reads
-    /// "N available" and each remaining reset's grant deadline (`ends_at`) rides along in `expiriesAt`
-    /// for the resets popover and the expiry reminders. A grant with several resets left contributes
-    /// one expiry per reset, up to `maxResetGrants` in total. Grants already past their deadline or with
-    /// none left are skipped. An
-    /// ineligible account (`eligible: false`) reads "0 available"; a missing or `null` block (plans
-    /// outside the program) emits no row. Paused grants still count: they are owned, just not usable
-    /// this instant.
+    /// Maps `cedar_ember` reset grants ("N available" plus per-reset deadlines in `expiriesAt`,
+    /// capped at `maxResetGrants`). Skips expired or empty grants, emits "0 available" when
+    /// `eligible == false`, emits nothing when absent/null, and keeps paused grants counted.
     private static func appendResetGrants(_ value: Any?, now: Date, to lines: inout [MetricLine]) {
         guard let object = value as? [String: Any] else { return }
         var count = 0
@@ -251,8 +244,7 @@ enum ClaudeUsageMapper {
                 guard let left = ProviderParse.number(grant["resets_left"]), left >= 1 else { continue }
                 let endsAt = grantDeadline(grant["ends_at"])
                 if let endsAt, endsAt <= now { continue }
-                // Compared as a Double BEFORE converting: the field is external and unbounded, and
-                // `Int(1e19)` traps while a merely huge value would build a huge expiry list.
+                // Compare as Double before converting to Int to avoid trapping on huge external values.
                 let room = maxResetGrants - count
                 let resets = left > Double(room) ? room : Int(left.rounded(.down))
                 overCap = overCap || left > Double(room)

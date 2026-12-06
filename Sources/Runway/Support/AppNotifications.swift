@@ -2,13 +2,9 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// The single entry point for posting macOS user notifications. Quota alerts go through `post`;
-/// authorization is requested when the user first enables a trigger (all default off), while `post`
-/// also checks authorization before delivery.
-///
-/// Concurrent authorization checks share one task. Later deliveries read live settings, so a
-/// permission change never consumes an undelivered milestone. The class is the delegate so
-/// banners still show while the app is frontmost (a menu-bar accessory usually is).
+/// Entry point for macOS user notifications and `UNUserNotificationCenterDelegate` (so banners
+/// present while this menu-bar app is frontmost). Coalesces concurrent authorization checks without
+/// caching results across deliveries.
 @MainActor
 final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AppNotifications()
@@ -78,13 +74,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Post one immediate notification. `idPrefix` names the source (e.g. a metric key) for the log line;
-    /// the actual identifier is made unique unless `replacingIdentifier` supplies a reset credit's
-    /// stable identifier, which lets macOS replace its previous delivered alert. `title`
-    /// is the alert headline, `subtitle` carries provider + metric, and `body` is the verdict. Returns
-    /// whether it was actually delivered — false under tests, when not authorized, or when scheduling
-    /// errors, so the caller can retry. Content and eligibility are evaluated after authorization,
-    /// which may suspend while the user answers a permission prompt.
+    /// Posts an immediate notification (or updates an existing one when `replacingIdentifier` is set).
+    /// Re-checks `shouldPost` and evaluates `body` after authorization; returns whether delivery succeeded.
     func post(
         idPrefix: String, title: String, subtitle: String, body: @autoclosure @MainActor () -> String,
         soundEnabled: Bool = true, replacingIdentifier: String? = nil,

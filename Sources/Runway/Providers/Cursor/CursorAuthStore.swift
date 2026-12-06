@@ -158,10 +158,8 @@ struct CursorAuthStore: Sendable {
                 }
             }
 
-            // Read-only means a lapsed selected token ends the refresh, so prefer a usable token
-            // from the other source when it provably belongs to the SAME account. Requiring both
-            // subjects to be known and equal keeps this from ever crossing accounts — which source
-            // wins between DIFFERENT accounts stays governed by the membership rule above.
+            // Prefer a usable token from the other source when both JWT subjects match the same
+            // account; cross-account selection stays governed by the membership rule above.
             if let sqliteAccessToken,
                let keychainAccessToken,
                isExpired(sqliteAccessToken),
@@ -203,10 +201,8 @@ struct CursorAuthStore: Sendable {
         return stateReadFailed ? .stateDatabaseUnreadable : .none
     }
 
-    /// A live token for the SAME account from whichever source was not selected. Runway cannot
-    /// refresh a rejected Cursor token, but the app and the `agent` CLI keep separate copies and one
-    /// can outlive the other — so a revoked-but-unexpired selection should not strand a working
-    /// credential. Subject equality is required, so this can never cross accounts.
+    /// Returns a live token for the same account from the unselected source (app vs `agent` CLI),
+    /// requiring matching JWT subjects so it never crosses accounts.
     func sameAccountAlternative(
         to state: CursorAuthState,
         allowKeychainInteraction: Bool = false
@@ -223,7 +219,7 @@ struct CursorAuthStore: Sendable {
                 Self.keychainAccessTokenService,
                 allowInteraction: allowKeychainInteraction
             )
-            // An unreadable alternative is NOT "no alternative": the rejected selection may well be
+            // An unreadable alternative is not "no alternative": the rejected selection may be
             // dead while this protected item holds the live token, so ask for approval rather than
             // telling the user to sign in again.
             if let load = unreadableItemLoad(read, service: Self.keychainAccessTokenService) {

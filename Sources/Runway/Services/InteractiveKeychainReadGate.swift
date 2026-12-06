@@ -2,20 +2,13 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Serializes every Keychain operation that may show — or must forbid — keychain UI: the
-/// prompt-capable reads started by explicit user actions (`withTurn`), and the background "quiet"
-/// reads that run with the process-global UI switch off (`withQuietTurn`). A manual Refresh All
-/// starts providers concurrently, but macOS approval dialogs must appear one at a time — and no
-/// quiet read may overlap a dialog-capable one, because the switch is process-global and would
-/// silently fail the dialog the user is waiting on. Queued work remains cancellation-aware so an
-/// abandoned refresh never opens a stale dialog later.
+/// Serializes Keychain operations that may show (`withTurn`) or must suppress (`withQuietTurn`) UI.
 ///
-/// Suppression uses the deprecated process-global switch (confined to `LegacyKeychainUISwitch`,
-/// see its doc) because `LAContext.interactionNotAllowed` still fails to suppress classic
-/// login-keychain ACL dialogs on macOS 26.6. The switch's hazard — staying disabled around an
-/// unbounded synchronous `SecItemCopyMatching` call — is what this gate's quiet turn contains:
-/// the switch is only ever off inside a held quiet turn, and dialog-capable waiters bail out of a
-/// stuck one after `quietHolderBailout`.
+/// Ensures approval dialogs appear one at a time, queued interactive reads stay cancellation-aware,
+/// and no quiet read overlaps a dialog-capable read while the process-global UI switch
+/// (`LegacyKeychainUISwitch`, needed because `LAContext.interactionNotAllowed` does not suppress
+/// classic login-keychain ACL dialogs) is disabled. Interactive waiters bail out after
+/// `quietHolderBailout` if a quiet holder wedges in `securityd`.
 enum InteractiveKeychainReadGate {
     private static let cancellationPollInterval: TimeInterval = 0.1
     private static let condition = NSCondition()
@@ -37,27 +30,20 @@ enum InteractiveKeychainReadGate {
         case ephemeralSignature
     }
 
-    /// How long a quiet read may wait behind OTHER quiet reads. They are ms-scale (no UI can
-    /// appear), so this only bites when securityd is wedged — then every waiter falls back to the
-    /// metadata-only path instead of stacking up.
+    /// How long a quiet read may wait behind other quiet reads before falling back to metadata-only
+    /// (only hit when `securityd` is wedged).
     private static let quietWait: TimeInterval = 2
-    /// How long a MANUAL read may wait behind a stuck quiet holder before bailing out as a
-    /// cancellation. Longer than `quietWait` — a user click deserves more patience — but bounded,
-    /// because the hold is unattended and may never release. Var only as a test seam.
+    /// How long a manual read waits behind a stuck quiet holder before bailing out as cancelled.
+    /// Var only as a test seam.
     nonisolated(unsafe) static var quietHolderBailout: TimeInterval = 5
     /// Whether the gate's current holder is a quiet (suppressed-UI) turn rather than a
     /// dialog-capable one. Guarded by `condition`'s lock.
     nonisolated(unsafe) private static var quietHolder = false
 
-    /// Turn for a background read that runs with keychain UI globally suppressed. Returns `nil` —
-    /// no gate taken, `body` not run — whenever a dialog-capable operation is queued or in flight:
-    /// the UI switch is process-global, so a quiet read overlapping a user-attended read would
-    /// silently fail the dialog the user is waiting on. Behind another QUIET holder it briefly
-    /// waits instead — at launch every keychain provider races here at once, and skipping would
-    /// park the losers on the Connect state for a full refresh cycle. While a quiet read holds the
-    /// gate (milliseconds — no UI can appear), a manual read queues behind it exactly like behind
-    /// another dialog. Quiet turns skip the durable-signature check: with UI provably off there is
-    /// no approval to squander, so even an ad-hoc build may read silently.
+    /// Acquires a quiet (UI-suppressed) turn, returning `nil` immediately if a dialog-capable read
+    /// is queued or active so the process-global UI switch cannot disrupt an approval prompt. Waits
+    /// up to `quietWait` behind another quiet holder, and skips the durable-signature check because
+    /// no approval dialog can appear.
     static func withQuietTurn<T>(_ body: () throws -> T) rethrows -> T? {
         condition.lock()
         let deadline = Date().addingTimeInterval(quietWait)
@@ -90,11 +76,9 @@ enum InteractiveKeychainReadGate {
         let ticket = nextInteractiveTicket
         nextInteractiveTicket &+= 1
         interactiveQueue.append(ticket)
-        // Waiting behind a user-attended dialog is unbounded by design — the user is looking at
-        // it. Waiting behind an unattended QUIET holder is not: quiet reads are ms-scale, so a
-        // long hold means securityd is wedged, and a manual read hanging forever behind it would
-        // turn Connect into a spinner that never resolves. Bail out as a cancellation — the read
-        // never reached securityd, so it stores no evidence and the user can simply retry.
+        // Waiting behind a user-attended dialog is unbounded, but waiting behind a quiet holder is
+        // capped at `quietHolderBailout` so a wedged `securityd` cannot hang manual Connect forever.
+        // Bailing out returns `.cancelled` without recording failure evidence.
         var quietDeadline: Date?
         while inFlight || interactiveQueue.first != ticket {
             if Task.isCancelled {
@@ -138,23 +122,18 @@ enum InteractiveKeychainReadGate {
     }
 }
 
-/// The single call site of the deprecated process-global keychain UI switch. Deprecated since
-/// macOS 12, but still Apple's documented answer for keychain requests that target ANOTHER app's
-/// items (developer.apple.com/forums/thread/693148) — the modern `kSecUseAuthenticationUI` only
-/// governs your own data-protection items, and `LAContext.interactionNotAllowed` provably fails to
-/// suppress classic login-keychain ACL dialogs (verified on macOS 26.6: with this switch off, an
-/// unauthorized secret read fails errSecAuthFailed in milliseconds, dialog-free).
+/// Single call site for `SecKeychainSetUserInteractionAllowed`. Deprecated since macOS 12, but still
+/// required to suppress classic login-keychain ACL dialogs for another app's items (neither
+/// `kSecUseAuthenticationUI` nor `LAContext.interactionNotAllowed` suppresses them).
 enum LegacyKeychainUISwitch {
     static func set(_ allowed: Bool) -> OSStatus {
         SecKeychainSetUserInteractionAllowed(allowed)
     }
 }
 
-/// The shared core of every background "quiet" secret read: takes the gate's quiet turn, flips the
-/// process-global UI switch off for the duration (restored — loudly checked — before the turn is
-/// released), runs ONE copy-matching call, and classifies the status identically for every caller.
-/// Centralized so the classification, the restore check, and the locked-keychain diagnosis cannot
-/// drift between the accessor and the Safe Storage readers.
+/// Shared core of background quiet secret reads: acquires a quiet turn, disables the process-global
+/// UI switch (logging loudly if restore fails), runs one `SecItemCopyMatching` call, and classifies
+/// the resulting status consistently across callers.
 enum QuietKeychainSecretRead {
     enum Outcome {
         /// `errSecSuccess` — the raw secret data (decoding belongs to the caller).
@@ -209,11 +188,9 @@ enum QuietKeychainSecretRead {
     }
 }
 
-/// Per-query UI suppression for metadata-only Keychain checks. The macOS 26.6 experiment showed
-/// that this context does not suppress a classic item's ACL dialog when secret data is requested,
-/// so automatic paths never use it for secrets. Metadata checks do not evaluate that item ACL, but
-/// a locked login keychain can still ask to authenticate; this context makes that check fail locally
-/// with `errSecInteractionNotAllowed` instead of presenting an unattended unlock dialog.
+/// Per-query UI suppression for metadata-only Keychain checks. Does not suppress classic item ACL
+/// dialogs for secret reads, but prevents a locked login keychain from prompting during metadata
+/// queries by failing locally with `errSecInteractionNotAllowed`.
 enum NonInteractiveKeychainMetadataQuery {
     static func applying(to query: [String: Any]) -> [String: Any] {
         var query = query

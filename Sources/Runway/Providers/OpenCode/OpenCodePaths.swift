@@ -20,17 +20,9 @@ enum OpenCodePaths {
         dataDirectory.trimmingTrailingSlashes + "/auth.json"
     }
 
-    /// Every `opencode*.db` file in the data dir. OpenCode partitions its database by release channel —
-    /// `opencode.db` for stable (latest/beta/prod) and `opencode-<channel>.db` for others (e.g.
-    /// `opencode-next.db` for the `next`/preview line). Globbing all of them (rather than hardcoding
-    /// `opencode.db`) means a user on the `next` channel is still tracked. The `.db` suffix excludes the
-    /// `-wal`/`-shm` sidecars. The stable `opencode.db` comes first and the other channels follow in
-    /// name order, so wherever the first match wins (the Go key, a message copied between channels)
-    /// the stable channel is the one that wins.
-    ///
-    /// A missing directory is the normal "never used OpenCode" case and returns `[]`; a directory that
-    /// exists but can't be enumerated (permissions, I/O) rethrows so the caller can't mistake broken
-    /// access for absence.
+    /// All `opencode*.db` release-channel databases in `dataDirectory` (excluding `-wal`/`-shm`),
+    /// with stable `opencode.db` ordered first so first-match lookups prefer stable.
+    /// Returns `[]` when the directory does not exist; rethrows enumeration errors on existing dirs.
     static func databaseFiles(in dataDirectory: String) throws -> [String] {
         let dir = expandHome(dataDirectory)
         let names: [String]

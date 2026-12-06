@@ -24,12 +24,12 @@ struct SettingsMigration: Sendable {
     }
 }
 
-/// The settings schema: its current version and the ordered migrations that build up to it. This enum is
-/// the ONLY thing to edit when a setting changes shape — append a `SettingsMigration` and bump `current`
-/// to match. The engine (`SettingsMigrator`) never needs to change.
+/// The settings schema: its current version and the ordered migrations that build up to it. Edit
+/// this enum when a setting changes shape by appending a `SettingsMigration` and bumping `current`
+/// to match; `SettingsMigrator` stays unchanged.
 enum SettingsSchema {
-    /// Current schema version. Keep equal to the highest migration `version` below (or the baseline when
-    /// there are none). This is NOT the app version — bump it only alongside a migration you add.
+    /// Current schema version. Keep equal to the highest migration `version` below (or the baseline
+    /// when there are none). Independent of the app version; bump only alongside a migration.
     static let current = 8
 
     /// The provider IDs that existed when the v2 migration shipped, frozen forever. A migration is a
@@ -40,10 +40,9 @@ enum SettingsSchema {
         "antigravity", "claude", "codex", "copilot", "cursor", "devin", "grok", "openrouter", "zai"
     ]
 
-    /// Ordered migrations, each taking the domain one version higher. v1 is the baseline — the settings
-    /// shape at the moment this system replaced the beta-era "wipe on every update" behavior — so it
-    /// needs no transform. Migrations reference storage keys as string literals on purpose: they are
-    /// frozen transforms and must keep working even if a store renames its key constant later.
+    /// Ordered migrations, each advancing the domain by one version (v1 is the unmigrated baseline).
+    /// Storage keys stay as string literals so frozen migrations keep working if a store renames its
+    /// key constant later.
     static let migrations: [SettingsMigration] = [
         // v2 unifies every install onto enabled-list mode (see `ProviderEnablementStore`) and records
         // which providers the install has seen (`NewProviderSeeder` probes only never-seen ones):
@@ -164,19 +163,13 @@ enum SettingsSchema {
     ]
 }
 
-/// Versioned, cascading settings migration — the replacement for the beta-era domain wipe. Runs once at
-/// launch, BEFORE any store reads `UserDefaults`, so migrated values are already in place when stores
-/// load and a true fresh install can still be told apart from an upgrade (its domain is empty).
+/// Versioned, cascading settings migration. Runs once at launch before any store reads
+/// `UserDefaults` so migrated values are ready and a fresh install still has an empty domain.
+/// App-version changes never wipe unrelated settings.
 ///
-/// The stored schema version (`schemaVersionKey`, an integer) drives everything:
-///   - **Existing install:** run every migration whose `version` is above the stored one, in ascending
-///     order, persisting the new version after EACH step — so an interrupted or failed upgrade resumes
-///     where it left off next launch instead of replaying completed steps.
-///   - **Fresh install:** stamp `current` and run nothing; the stores seed their own current-shape
-///     defaults right after.
-///   - **Legacy install (predates this key):** treated as version 0 and migrated forward from there.
-///
-/// Crucially there is NO domain wipe: an app-version change never discards unrelated settings.
+/// Uses `schemaVersionKey` to decide what to run: existing installs apply pending steps in ascending
+/// order (persisting the version after each step so interrupted upgrades resume where they left off),
+/// fresh installs stamp `current` without running migrations, and unversioned installs migrate from v0.
 enum SettingsMigrator {
     /// Where the applied schema version is recorded, in the same standard domain as the settings it
     /// guards. Integer; absent means "never migrated" — a fresh or legacy install, disambiguated at runtime.
@@ -219,7 +212,7 @@ enum SettingsMigrator {
                 return version  // keep the last success; resume here next launch
             }
             version = step.version
-            defaults.set(version, forKey: schemaVersionKey)  // persist after EACH step (resumable cascade)
+            defaults.set(version, forKey: schemaVersionKey)  // persist after each step (resumable cascade)
             AppLog.info(.config, "migrated settings to schema v\(version)")
         }
 
@@ -254,13 +247,8 @@ enum SettingsMigrator {
         defaults.removeObject(forKey: firstRunSeedPendingKey)
     }
 
-    /// A genuine first launch has nothing persisted yet. The migrator runs before any store writes
-    /// defaults, so an empty domain means fresh; existing keys with no schema version mean a legacy
-    /// install to migrate forward. An empty `domainName` (unbundled `swift run`) has no domain to
-    /// inspect — treat it as fresh, since there is nothing to migrate.
-    ///
-    /// Internal because `prepareFirstRunSeed()` reads it BEFORE calling `migrate()` — stamping the
-    /// schema version makes the domain non-empty, so first-run work must be marked as pending first.
+    /// Returns true when the defaults domain is empty (or `domainName` is empty, as under `swift run`).
+    /// Must be checked before `migrate()` stamps the schema version, which makes the domain non-empty.
     static func isFreshInstall(
         defaults: UserDefaults = .standard,
         domainName: String = Bundle.main.bundleIdentifier ?? ""

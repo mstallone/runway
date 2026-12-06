@@ -3,18 +3,12 @@ import Darwin
 import Foundation
 import os
 
-/// Answers "is anything watching the screen right now?" — the live signal behind the menu bar's
-/// Hide From Screen Share setting (`MenuBarPrivacyStore`).
+/// Detects active screen sharing or capture for `MenuBarPrivacyStore`.
 ///
-/// The window server tracks every attached capture stream — Zoom/Meet/Teams screen shares, QuickTime
-/// and `screencapture` recordings, OBS, macOS Screen Sharing — but macOS gives AppKit apps no public
-/// "someone is capturing" API (SwiftUI's `isSceneCaptured` is iOS/Catalyst-only, and
-/// `NSWindow.sharingType = .none` stopped hiding windows from ScreenCaptureKit on macOS 15). The one
-/// reliable signal is the window server's own watcher flag, so it's resolved at runtime via `dlsym`
-/// (SkyLight's `SLSIsScreenWatcherPresent`, with the older CoreGraphics `CGS` spelling as a fallback)
-/// rather than linked, and its absence degrades instead of crashing: the probe logs the gap loudly once
-/// and falls back to the public session dictionary, which still reports macOS Screen Sharing and remote
-/// sessions (but not in-app captures).
+/// AppKit has no public "screen is being captured" API, so this resolves SkyLight's
+/// `SLSIsScreenWatcherPresent` (falling back to `CGSIsScreenWatcherPresent`) via `dlsym` at
+/// runtime. If unavailable, it logs once and falls back to `CGSessionCopyCurrentDictionary` (which
+/// covers macOS Screen Sharing / remote sessions, though not in-app captures).
 enum ScreenCaptureProbe {
     /// `SLSIsScreenWatcherPresent()` — true while any process holds a capture stream on the screen.
     private typealias IsWatcherPresent = @convention(c) () -> Bool

@@ -1,20 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The dashboard's cross-provider Total Spend section: a header naming it, over a card in one of
-/// three styles chosen in Settings (`TotalSpendLayout`). **Table** shows providers down and the
-/// three periods across. **Bar** and **Pie** lead with three period tiles (Today / Yesterday /
-/// 30 Days) that each carry that period's combined total and double as the period switch, over a
-/// share bar or ring with a ranked legend for the selected one. The tiles sit bare on the popover;
-/// the selected tile and its breakdown share one surface (`JoinedTabShape`), so the section never
-/// reads as one more provider card. Clicking the selected tile again collapses the card to the
-/// tiles alone, with no surface at all. Every style groups accounts under their provider, and a
-/// provider with several accounts opens to list them. The metric (Cost / Cost/MTok / Tokens)
-/// changes rarely, so it is a quiet pull-down at the header's trailing end. Data comes from
-/// `TotalSpendAggregator` over the same snapshots the provider cards render. Shown whenever any
-/// enabled provider tracks spend (`LayoutStore.hasSpendCapableProvider`) and the toggle at the top
-/// of Settings is on; a period (or metric) with nothing to show uses a quiet empty state instead of
-/// hiding the card.
+/// Cross-provider Total Spend dashboard section backed by `TotalSpendAggregator`. Renders in the
+/// Settings-selected `TotalSpendLayout` style (Table, Bar, or Pie) with a header metric menu
+/// (Cost / Cost/MTok / Tokens) and expandable multi-account provider rows. In Bar and Pie styles,
+/// clicking the selected period tile collapses the breakdown via `JoinedTabShape`.
 struct TotalSpendCard: View {
     @Environment(LayoutStore.self) private var layout
     @Environment(WidgetDataStore.self) private var dataStore
@@ -77,8 +67,7 @@ struct TotalSpendCard: View {
             aggregatedProviders.append(entry.provider)
             aggregatedSnapshots[entry.provider.id] = entry.snapshot
         }
-        // Titles resolve here — the one place with registry access — so the legend AND the share
-        // export (rendered outside the environment) carry live renames.
+        // Resolve titles once with registry access so the legend and share export reflect live renames.
         let titles = Dictionary(
             aggregatedProviders.map { ($0.id, container.displayName(for: $0)) },
             uniquingKeysWith: { first, _ in first }
@@ -397,12 +386,9 @@ struct TotalSpendCard: View {
     }
 }
 
-/// Stable per-provider brand tints for the Total Spend share bar and legend — the one place the app maps
-/// a provider to a color, so the chart, legend, and share card always agree. Colors are keyed by
-/// provider ID only (never by rank or position), so a provider keeps its color across period
-/// switches, re-sorts, and launches. Hexes come from the legacy edition's per-plugin `brandColor`
-/// values; brands whose color is plain black (Cursor, Grok) get adaptive near-black/near-white
-/// dynamic colors so they read on both appearances without both landing on the same gray.
+/// Stable per-provider brand colors for the Total Spend chart, legend, and share card. Keyed by
+/// provider ID so colors remain consistent across period switches, sorts, and launches; monochrome
+/// brands use dynamic light/dark shades to stay legible and distinct on both appearances.
 enum TotalSpendPalette {
     private static let byProviderID: [String: Color] = [
         "claude": hex(0xDE7356),                             // Claude terracotta

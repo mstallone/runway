@@ -1,15 +1,10 @@
 import Foundation
 
-/// Seeds a fresh install's enabled providers so the first launch shows only the tools the user
-/// actually has, instead of every provider Runway knows about.
+/// Seeds a fresh install's enabled providers so first launch shows only locally installed tools.
 ///
-/// Two steps, both on the first launch only (existing installs keep their all-on legacy default and
-/// are never touched):
-/// 1. **Synchronously** switch `ProviderEnablementStore` into enabled-list mode with the established
-///    fallback set (Claude, Codex, Cursor), so the dashboard and menu bar never flash all providers.
-/// 2. **Asynchronously** probe every provider's `hasLocalCredentials()` (local files/keychain only, no
-///    network) and replace the fallback with exactly the detected set — unless nothing was detected
-///    (keep the fallback) or the user already touched the toggles while the probe ran (their choice wins).
+/// Synchronously enables `fallbackProviderIDs` (Claude, Codex, Cursor), then asynchronously probes
+/// every provider's `hasLocalCredentials()` (local-only, no network) and updates the set to the
+/// detected providers unless nothing was detected or the user already changed a toggle.
 @MainActor
 enum FirstRunSeeder {
     /// The established providers (see AGENTS.md "## Providers"), shown when detection finds nothing.
@@ -34,13 +29,9 @@ enum FirstRunSeeder {
         return seedFallbackThenDetect(providers: providers, enablement: enablement, logPrefix: "first run")
     }
 
-    /// Re-runs first-launch detection on demand for the Customize "Reset All" action. Unlike first-run
-    /// and update-time seeding, this is a deliberate user reset, so it *does* overwrite the current
-    /// on/off choices: it snaps the enabled set to the Claude/Codex/Cursor fallback synchronously (so the
-    /// dashboard reflects the reset without waiting on the probe), then replaces it with exactly the
-    /// providers detected on this machine once the local credential probe finishes — keeping the fallback
-    /// when nothing is detected. A toggle the user flips during the (brief, local-only) probe still wins.
-    /// Returns the detection task so tests and callers can await it.
+    /// Re-runs local credential detection for Customize "Reset All", snapping synchronously to the
+    /// fallback set and updating to the detected set when the probe finishes (keeping any toggle the
+    /// user flips mid-probe, or the fallback if nothing is detected).
     @discardableResult
     static func reseed(
         providers: [ProviderRuntime],
@@ -50,12 +41,8 @@ enum FirstRunSeeder {
                                logPrefix: "reset all", probeVerb: "re-probing")
     }
 
-    /// The shared seed→probe→replace sequence behind both first-run seeding and the "Reset All" reseed:
-    /// synchronously snap the enabled set to the `fallbackProviderIDs` intersected with the known
-    /// providers (so the UI never waits on the probe), then off the main actor detect installed tools and
-    /// replace the fallback with exactly the detected set. The guard encodes two policies that must stay
-    /// together: a toggle the user flipped during the (brief, local-only) probe wins over detection, and
-    /// an empty detection keeps the fallback. Returns the detection task so callers/tests can await it.
+    /// Shared seed-probe-update flow for first-run seeding and Reset All. Keeps the fallback if
+    /// nothing is detected, and leaves the store alone if the user changed toggles during the probe.
     private static func seedFallbackThenDetect(
         providers: [ProviderRuntime],
         enablement: ProviderEnablementStore,
@@ -73,15 +60,9 @@ enum FirstRunSeeder {
         }
     }
 
-    /// Local-only credential probe across every provider: the set whose `hasLocalCredentials()` (config
-    /// files/keychain, never the network) reports a login on this machine. Shared by first-run seeding,
-    /// `NewProviderSeeder`, and the Customize "Reset All" reseed so all detect installed tools the same way.
-    ///
-    /// Probes run concurrently — the same MainActor-safe fan-out as `WidgetDataStore.refreshAll` (one
-    /// `Task {}` per provider; the overlap happens at the off-main-actor loads inside each probe). A
-    /// single probe can shell out to `security`/`sqlite3` with waits of up to ~5s, so probing the whole
-    /// registry sequentially made detection take the *sum* of those waits — long enough that detected
-    /// providers visibly trickled in on first launch.
+    /// Probes `hasLocalCredentials()` concurrently across all providers (local files/keychain only,
+    /// no network). Running probes in parallel avoids summing per-provider `security`/`sqlite3`
+    /// subprocess waits.
     static func detectLocalProviders(_ providers: [ProviderRuntime]) async -> Set<String> {
         let probes = providers.map { provider in
             (provider.provider.id, Task { await provider.hasLocalCredentials() })

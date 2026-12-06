@@ -1,15 +1,8 @@
 import Foundation
 
-/// Reads the plan values the badge should trust from Claude Code's state file (`.claude.json`),
-/// which its regular profile refetch keeps current — unlike the credential blob's copies, written
-/// once at login and stale after a plan change. `read()` returns `nil` (no file, no account,
-/// nothing usable) to keep the blob's values. A file that exists but can't be read or parsed also
-/// falls back — the badge must never fail a refresh — but is logged so a stale badge stays
-/// diagnosable.
-///
-/// The same read also reports which account the state file names right now, with the launch
-/// account pass's own key derivation, so a refresh can tell whether the login it just loaded is
-/// still the account the card was built for.
+/// Reads the current plan and account identity from Claude Code's state file (`.claude.json`),
+/// which stays fresher than login-time credential blobs. Returns `nil` on missing, unreadable, or
+/// malformed files (logging read/parse errors) so callers fall back to the credential blob.
 struct ClaudeProfilePlanReader: Sendable {
     struct Profile: Sendable {
         /// `DefaultAccountObserver.claudeIdentityKey` of the state file's account.
@@ -46,10 +39,8 @@ struct ClaudeProfilePlanReader: Sendable {
             guard orgType.hasPrefix("claude_") else { return nil }
             return String(orgType.dropFirst("claude_".count)).nilIfEmpty
         }
-        // An empty plan is deliberately NOT treated as "subscription cleared": absent keys are
-        // indistinguishable from a pre-plan-fields Claude Code state file, and unknown org shapes
-        // (Team/enterprise) land here too. The blob's login-time values stand; a truly lapsed
-        // subscription surfaces through the failing usage fetch, not the badge.
+        // Keep the blob's login-time values when plan fields are absent or unrecognized (such as
+        // Team/Enterprise org shapes); a lapsed subscription surfaces through the usage fetch.
         let plan: (subscriptionType: String?, rateLimitTier: String?)? =
             tier != nil || subscription != nil ? (subscription, tier) : nil
         let identityKey = DefaultAccountObserver.claudeIdentityKey(account)

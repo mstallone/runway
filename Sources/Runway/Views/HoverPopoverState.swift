@@ -1,10 +1,8 @@
 import Foundation
 
-/// Drives a hover-revealed popover (the usage-trend chart on sparkline rows, the model breakdown on
-/// spend rows): opens after a short dwell while the inline row is hovered, and closes once the cursor
-/// has left BOTH the row and the popover (a brief grace lets the cursor travel between them). An
-/// `@Observable` reference type so a SwiftUI `View` can hold it in `@State` and bind `isPresented` to
-/// the popover — value-type closure capture can't track this state reliably.
+/// Coordinates a hover-revealed popover (usage trend, model breakdown, rate-limit resets): opens
+/// after a short dwell over the inline row and closes after a brief grace once the cursor leaves
+/// both row and popover. Reference type so a SwiftUI view can bind `isPresented` from `@State`.
 @MainActor
 @Observable
 final class HoverPopoverState {
@@ -19,20 +17,12 @@ final class HoverPopoverState {
         for state in live.allObjects { state.dismiss() }
     }
 
-    /// Whether the pointer is over the inline row/value. Unlike the rest of the hover bookkeeping this
-    /// is observed and readable, so a view can drive a hover affordance (the value's highlight chip) off
-    /// it. Crucially, `dismiss()` clears it, so `dismissAll()` on panel close clears the affordance too —
-    /// the dashboard view tree (and a view's own `@State`) survives the panel's `orderOut`, so a plain
-    /// `@State` flag would strand `true` and light the chip with no pointer over the value on reopen.
+    /// Observed inline-hover flag for driving hover highlights. Cleared in `dismiss()` so panel
+    /// `orderOut` (which retains the SwiftUI tree) never leaves a chip highlighted on reopen.
     private(set) var overInline = false
     @ObservationIgnored private var overDetail = false
-    /// While pinned, the popover stays open regardless of cursor position — set during a multi-step
-    /// interaction inside the popover (the resets claim confirm/in-flight flow) where a cursor slip
-    /// outside must not tear the flow down. `dismiss()` still wins (panel close), and clearing it
-    /// re-arms the normal hover-out hide. Readable (`isPinned`) so data-driven dismissals — the row's
-    /// "credits changed under the popover" onChange — can stand down while the claim flow owns the
-    /// popover: the claim itself changes the credits, and dismissing on that change would tear the
-    /// popover down before its result ever renders.
+    /// Pins the popover open across multi-step interactions (such as reset claims) so cursor slips
+    /// and intermediate data refreshes do not tear it down; `dismiss()` on panel close still wins.
     @ObservationIgnored private var pinned = false
     var isPinned: Bool { pinned }
     @ObservationIgnored private var showTask: Task<Void, Never>?

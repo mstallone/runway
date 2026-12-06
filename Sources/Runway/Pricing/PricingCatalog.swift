@@ -1,9 +1,9 @@
 import Foundation
 
-/// One pricing source (LiteLLM or models.dev) as a flat model-key -> rates table with ccusage's
-/// lookup semantics: exact key first, then a boundary-aware fuzzy match that tolerates provider
-/// prefixes (`xai/grok-4.3`), separator variants (`.` / `@` vs `-`), and date suffixes
-/// (`claude-sonnet-4` -> `claude-sonnet-4-20250514`) without conflating numeric versions
+/// One pricing source (LiteLLM or models.dev) as a flat model-key -> rates table.
+/// Lookup checks exact keys first, then boundary-aware fuzzy matching across provider prefixes
+/// (`xai/grok-4.3`), separator variants (`.` / `@` vs `-`), and date suffixes
+/// (`claude-sonnet-4` -> `claude-sonnet-4-20250514`), without conflating numeric versions
 /// (`claude-sonnet-4` never matches `claude-sonnet-4-5`).
 struct PricingCatalog: Sendable, Equatable {
     var entries: [String: ModelRates]
@@ -57,7 +57,7 @@ struct PricingCatalog: Sendable, Equatable {
     }
 }
 
-// MARK: - Fuzzy matching (port of ccusage pricing.rs)
+// MARK: - Fuzzy matching
 
 extension PricingCatalog {
     /// Normalizes separator variants: `.` and `@` become `-` (`grok-4.3` -> `grok-4-3`).

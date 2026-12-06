@@ -3,9 +3,8 @@ import Foundation
 enum UsageHistoryAggregator {
     /// Combines only providers explicitly declared machine-local. Account-wide histories such as
     /// Cursor are left out even if a malformed or future file contains them. Peers arrive as
-    /// (LOCAL card id, history) pairs — see `PeerHistoryRemapper` — so the same account merges into
-    /// the same card regardless of which Mac calls it the default and which shows it as an extra
-    /// account card.
+    /// (local card id, history) pairs (see `PeerHistoryRemapper`) so the same account merges into
+    /// the same card regardless of which Mac calls it the default or an extra account card.
     static func merged(
         localSnapshots: [String: ProviderSnapshot],
         peerHistories: [(String, ProviderUsageHistory)],

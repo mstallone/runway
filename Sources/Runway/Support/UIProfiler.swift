@@ -2,20 +2,10 @@ import AppKit
 import SwiftUI
 import os
 
-// The UI performance harness. Env-gated behind RUNWAY_UI_PROFILE=1 and inert otherwise: `enabled`
-// is read once, every entry point guards on it, and a release user never pays more than that check.
-// Run it with `script/profile_ui.sh`, which builds, drives the scripted phases below, and prints a
-// stats summary to compare against the recorded baseline (see docs/debugging.md).
-//
-// Three pieces:
-//  - measure/mark: wall-clock phase timing logged to the app log, mirrored as os_signpost intervals
-//    so an Instruments capture can line them up with Time Profiler samples.
-//  - a main-thread stall watchdog: an 8ms main-actor heartbeat that logs any gap > 50ms. Note this
-//    measures main-QUEUE latency (how long an async main-actor task waits), not dropped frames —
-//    the runloop can starve the dispatch queue during animations while frames still land.
-//  - a scripted driver that walks the UI through labeled phases (cold open, warm open/close cycles,
-//    screen switches, card expands, forced refresh with the panel open, idle-open) so external
-//    `sample` captures can be timed against the log markers.
+// Env-gated UI performance harness (`RUNWAY_UI_PROFILE=1` / `RUNWAY_UI_PROFILE_MEMORY=1`, inert
+// otherwise; run via `script/profile_ui.sh` or `script/profile_memory_ui.sh`). Emits wall-clock
+// phase timings and `os_signpost` intervals, monitors main-queue scheduling stalls (>50ms), and
+// runs scripted UI benchmark phases.
 @MainActor
 enum UIProfiler {
     /// The popover harness (`startDriverIfEnabled`) gates on RUNWAY_UI_PROFILE=1; the Memory-window
@@ -183,12 +173,7 @@ enum UIProfiler {
 
     // MARK: - Memory-window scripted driver
 
-    /// Drives the Memory Explorer window through labeled phases (cold open with the initial scan,
-    /// warm open/close cycles — each a full store rebuild by design — selection switches over
-    /// file-backed documents, database-row loads, re-scans, an idle soak). `open`/`close` are the
-    /// real `StatusItemController`/`MemoryWindowController` chokepoints; selection goes through
-    /// `MemoryStore.selectedDocumentID` exactly like a sidebar click. Run with
-    /// `script/profile_memory_ui.sh`.
+    /// Drives the Memory Explorer window through labeled benchmark phases via `script/profile_memory_ui.sh`.
     static func startMemoryDriverIfEnabled(
         open: @escaping () -> Void,
         close: @escaping () -> Void,

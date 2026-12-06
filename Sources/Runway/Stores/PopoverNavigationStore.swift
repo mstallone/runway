@@ -1,15 +1,11 @@
 import Observation
 
-/// The screen showing inside the menu-bar popover. Customize replaces the dashboard in place (the
-/// popover has no window stack); Esc backs out to the dashboard first. Settings is NOT a popover
-/// screen — it lives in its own standalone window (`SettingsWindowController`).
+/// Active screen inside the menu-bar popover. Settings lives in `SettingsWindowController`.
 enum PopoverScreen: Hashable, Sendable {
     case dashboard
     case customize
 
-    /// Left-to-right order for the popover's horizontal screen-switch slide: the dashboard is home on
-    /// the left, with Customize to its right. The slide reads its direction from these ranks — a
-    /// higher-ranked target enters from the trailing edge, a lower one from the leading edge.
+    /// Horizontal order for screen transitions (higher rank enters from the trailing edge).
     var slideRank: Int {
         switch self {
         case .dashboard: 0
@@ -18,35 +14,23 @@ enum PopoverScreen: Hashable, Sendable {
     }
 }
 
-/// In-popover navigation: which screen is showing, the master/detail route inside Customize, and the
-/// horizontal screen-switch slide bookkeeping. Split out of `LayoutStore` (which owns the *layout* —
-/// enabled widgets, order, pins) so screen routing is its own concern; `LayoutStore` forwards its
-/// `screen`/`customizeProviderID`/`screenSlide*` surface to this store.
+/// In-popover screen routing, Customize master/detail state, and slide transition bookkeeping.
 @MainActor
 @Observable
 final class PopoverNavigationStore {
-    /// Which in-popover screen is showing. Drives the footer buttons, the Esc handler, and the
-    /// popover-closed reset alike.
     var screen = PopoverScreen.dashboard {
         didSet {
             guard screen != oldValue else { return }
-            // Recorded synchronously with the change — not via SwiftUI's `onChange`, which fires a
-            // frame later and would let the popover paint the destination before the slide begins.
-            // DashboardView reads these on its very next render to slide in from the screen being left.
+            // Update synchronously so the next render slides from the outgoing screen without a flash.
             screenSlideFrom = oldValue
             screenSlideID += 1
-            // Leaving Customize drops the L2 detail selection so reopening Customize shows the list,
-            // never a stranded detail screen. The popover-closed reset sets `screen = .dashboard`, so
-            // this also covers close/reopen.
+            // Reset Customize detail selection when leaving Customize or closing the popover.
             if screen != .customize { customizeProviderID = nil }
         }
     }
-    /// Supports DashboardView's horizontal screen-switch slide: the screen being left, plus a counter
-    /// that ticks on every switch so the view can detect and animate each transition. UI-only; not persisted.
+    /// Outgoing screen and monotonic counter driving horizontal transitions (not persisted).
     private(set) var screenSlideFrom = PopoverScreen.dashboard
     private(set) var screenSlideID = 0
-    /// The provider whose Customize detail (L2) is showing. nil shows the provider list (L1); a set id
-    /// shows that provider's metric sections and API key. UI-only (not persisted): cleared when leaving
-    /// Customize (see `screen`'s didSet) and on popover close.
+    /// Selected provider ID for the Customize detail view (`nil` shows the provider list; not persisted).
     var customizeProviderID: String?
 }

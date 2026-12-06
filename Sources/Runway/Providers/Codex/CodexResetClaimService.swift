@@ -12,17 +12,9 @@ enum ResetClaimOutcome: Equatable, Sendable {
     case failed
 }
 
-/// Claims a Codex rate-limit reset credit — the app's only provider-API write, so it is deliberately
-/// narrow: one credit per call, always by explicit credit id, guarded by the caller's idempotency key.
-/// The protocol was reverse-engineered from the open-source Codex CLI and verified live once; see
-/// docs/research/codex-reset-credit-claim.md.
-///
-/// The claim re-fetches the credit list at claim time and matches the target credit by its expiry
-/// instant (the identity the popover timeline carries), rather than trusting a cached id: the list is a
-/// safe GET, the id is guaranteed fresh, and a credit that raced away (claimed from the CLI or web in
-/// the meantime) simply fails to match → `.noCredit`, exactly the truth. A successful claim awaits a
-/// forced Codex refresh before returning, so by the time the popover shows its result banner the
-/// Session/Weekly meters and the credit count already tell the post-reset story.
+/// Claims one Codex rate-limit reset credit by explicit credit id with a caller idempotency key.
+/// Re-fetches the credit list at claim time to match by expiry instant (avoiding stale ids and
+/// reporting `.noCredit` if claimed elsewhere), then awaits a forced Codex refresh on success.
 @MainActor
 final class CodexResetClaimService {
     typealias Credentials = (accessToken: String, accountID: String?)
@@ -122,9 +114,7 @@ final class CodexResetClaimService {
             redeemRequestID: redeemRequestID,
             candidates: candidates
         )
-        // ONLY auth exhaustion justifies a dialog. A timeout or a 5xx says nothing about whether a
-        // credential Runway can't read would have worked, and prompting through an outage would be
-        // a dialog the user cannot act on.
+        // Only auth exhaustion justifies a Keychain dialog; timeouts and 5xx responses do not.
         guard attempt.allRejected else { return attempt.outcome }
 
         // Every local credential was refused. A file token can be structurally fine and still be
@@ -149,12 +139,9 @@ final class CodexResetClaimService {
         ).outcome
     }
 
-    /// A claim is not owned by `WidgetDataStore`'s provider watchdog. Give its interactive
-    /// credential read the same ceiling so a claim queued behind an abandoned approval dialog
-    /// cannot leave the reset row pinned forever. The credential task is deliberately not awaited
-    /// after losing the race: cancellation reaches `loadOffMainActor`, which removes a queued
-    /// Keychain read without touching Security.framework; an already-active system dialog remains
-    /// the one exclusive dialog and finishes harmlessly into the discarded task.
+    /// Applies the provider timeout ceiling to an interactive credential read so a claim queued
+    /// behind an abandoned approval dialog cannot hang forever. Cancellation reaches
+    /// `loadOffMainActor` to drop queued reads; the task is not awaited after losing the race.
     private func interactiveCredentialCandidates() async -> [Credentials]? {
         await withCheckedContinuation { continuation in
             final class RaceState {

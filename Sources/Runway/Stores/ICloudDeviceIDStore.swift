@@ -3,11 +3,9 @@ import Foundation
 protocol ICloudDeviceIDStoring: Sendable {
     func readDeviceID() throws -> String?
     func writeDeviceID(_ deviceID: String) throws
-    /// Recover the device id from a legacy login-keychain location and persist it in the
-    /// current one, or return nil when there is nothing to migrate. Callers reach for this LAST —
-    /// only when both the current store and the saved preference are empty — because the legacy
-    /// location may sit behind a prompt-capable Keychain path. `allowInteraction` is true only when
-    /// the user explicitly asks Runway to recover an unresolved legacy identity.
+    /// Recovers the device ID from a legacy login-keychain item and writes it to the current store,
+    /// returning `nil` if none exists. Called only when both the current store and saved preference
+    /// are empty; `allowInteraction` is `true` only for explicit user recovery.
     func migrateLegacyDeviceID(allowInteraction: Bool) throws -> String?
 }
 
@@ -38,20 +36,14 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
         try ownedStore.write(service: service, value: deviceID)
     }
 
-    /// One-time recovery from either prior login-keychain location: v2 was owned by Runway, while
-    /// v1 was created through `/usr/bin/security`. A saved preference normally seeds the current
-    /// private file without touching either item; these reads are only needed after a preferences
-    /// reset. Automatic attempts inspect metadata/cache only, while Restore Sync Access may read the
-    /// old value interactively. Copying it keeps this device's existing iCloud record instead of
-    /// minting a duplicate. The old items remain orphaned once the current file exists; Runway does
-    /// not modify or silently delete them.
+    /// One-time recovery from legacy login-keychain items (`v2` owned by Runway, `v1` via
+    /// `/usr/bin/security`) when both the current private file and saved preference are absent.
+    /// Automatic calls stay non-interactive; interactive recovery runs only from Restore Sync Access.
+    /// Legacy items are left untouched once copied.
     func migrateLegacyDeviceID(allowInteraction: Bool) throws -> String? {
         if allowInteraction {
-            // Go straight through the coordinator's interactive path. The automatic attempt that
-            // made this identity provisional deliberately tripped the item's breaker; routing a
-            // public existence probe through that breaker would answer `nil` locally and prevent
-            // the user-requested recovery read from ever running. A missing item is reported by
-            // the interactive read itself without presenting an ACL prompt.
+            // Bypass the existence probe so a breaker tripped by an earlier non-interactive read
+            // does not block explicit user recovery.
             if let legacy = try legacyKeychain.readGenericPasswordAllowingUserInteraction(
                 service: legacyOwnedService,
                 account: "runway"
@@ -90,11 +82,8 @@ struct KeychainICloudDeviceIDStore: ICloudDeviceIDStoring {
             }
         }
 
-        // Tri-state on purpose. `false` is a confirmed fresh install — nothing to migrate, and the
-        // secret read never runs. `nil` means the probe could not answer (locked keychain, a tripped
-        // breaker, or a stuck flight): treating that as "absent" would mint a NEW id for a Mac that
-        // already has one and publish a duplicate device to iCloud, so fail instead and let the
-        // caller surface its existing warning.
+        // Tri-state: `false` confirms a fresh install; `nil` means the probe could not answer, so
+        // fail instead of minting a duplicate device ID.
         switch legacyKeychain.genericPasswordForCurrentUserExists(service: legacyService) {
         case false:
             return nil

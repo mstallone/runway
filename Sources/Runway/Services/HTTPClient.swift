@@ -22,11 +22,9 @@ protocol HTTPClient: Sendable {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse
 }
 
-// NOTE: headers and successful-response bodies are NEVER logged — `Authorization`, `Cookie`, `Bearer`
-// headers and token-bearing bodies would leak. The Debug line carries the method, the redacted URL, and
-// the status code. On an HTTP error (>= 400) a redacted, truncated (<= 500 byte) preview of the body is
-// added at Debug to aid diagnosis — never the full body, and always run through `LogRedaction.bodyPreview`
-// first (which strips JWTs, api keys, and sensitive JSON values).
+// Never log headers or successful-response bodies (`Authorization`, `Cookie`, `Bearer`, tokens).
+// Debug logs carry only method, redacted URL, status code, and on HTTP errors (>= 400) a redacted,
+// truncated (<= 500 byte) preview via `LogRedaction.bodyPreview`.
 
 struct URLSessionHTTPClient: HTTPClient {
     /// One ephemeral session for every provider request, built once with the optional

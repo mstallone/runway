@@ -1,44 +1,21 @@
 import SwiftUI
 import AppKit
 
-/// Handles the popover's two bare navigation keys via a local key monitor. SwiftUI
-/// `.keyboardShortcut` is unreliable here — a hidden/zero-size shortcut button never registers, and
-/// even a visible default button only fires when the popover is the key window — so the popover's
-/// keyboard navigation rides this low-level monitor instead, which sees the raw keyDown the moment
-/// the app processes it.
-///
-/// - **Esc**: `onEscape` gets first refusal (e.g. backing out of Customize); when it declines, the
-///   popover is dismissed through `MenuBarPopover.dismiss`, the same path a status-item click takes
-///   — so it stays in sync, reopens in one click, and trips the controller's visibility reset
-///   (cancelling edit mode + the jiggle).
-/// - **Return**: `onReturn` navigates into or back out of Customize (the same affordance the footer's
-///   gear options menu's Customize item carries). Consuming the key here is also what stops a bare
-///   Return from falling through and dismissing the popover.
+/// Local `keyDown` monitor for popover navigation (Esc, Return, ⌘,, ⌘M, ⌘Z), used instead of
+/// SwiftUI `.keyboardShortcut` so shortcuts work reliably in the non-activating panel.
 struct PopoverKeyReader: NSViewRepresentable {
-    /// Called on Esc BEFORE the `NSText` focus guard so an in-panel modal (like Rename Card, whose
-    /// text field is first responder) still cancels cleanly on Esc. Skipped while an IME has active
-    /// marked text so composition can cancel first. Return `true` when a modal consumed Esc.
+    /// Called on Esc before the `NSText` focus guard so in-panel modals cancel even while a text
+    /// field is focused (skipped during active IME composition). Return `true` if handled.
     var onModalEscape: @MainActor () -> Bool = { false }
-    /// Called first on Esc. Return `true` when the press was handled in-popover (Esc then does
-    /// NOT close); return `false` to let the popover dismiss.
+    /// Called first on Esc; return `true` to handle in-popover, or `false` to dismiss the popover.
     var onEscape: @MainActor () -> Bool = { false }
-    /// Called on plain (unmodified) Return. Return `true` to consume it (e.g. toggling Customize);
-    /// `false` lets the key fall through to a focused control.
+    /// Called on unmodified Return; return `true` to consume it, or `false` to pass to a control.
     var onReturn: @MainActor () -> Bool = { false }
-    /// Called on ⌘, (opens the standalone Settings window). Handled on this always-on monitor — the
-    /// same one as Esc/Return — so it works from every screen. The gear options menu's Settings item
-    /// carries ⌘, only as a *label*: while that menu is open the item handles it, while it's closed
-    /// this monitor does, so they never both fire.
+    /// Called on ⌘, to open Settings (the gear menu item handles ⌘, while open; this handles it closed).
     var onSettings: @MainActor () -> Bool = { false }
-    /// Called on ⌘M (opens the standalone Memory window). Same arrangement as `onSettings`: this
-    /// always-on monitor handles it from every screen, and the gear options menu's Memory item
-    /// carries ⌘M only as a label, so the two can never both fire.
+    /// Called on ⌘M to open Memory Explorer (mirrors `onSettings`).
     var onMemory: @MainActor () -> Bool = { false }
-    /// Called on plain ⌘Z (undo). Rides this monitor — same reasons as Esc/Return: a hidden SwiftUI
-    /// shortcut only fires when the popover is the key window, which the panel isn't always for. By the
-    /// time this runs the monitor has already confirmed the panel owns the keystroke and no text field is
-    /// editing (those keep their own ⌘Z), so callers should return `true` and consume it whether or not an
-    /// undo happened — returning `false` only lets AppKit beep on an empty undo.
+    /// Called on plain ⌘Z when no text field is editing; return `true` to avoid an AppKit beep.
     var onUndo: @MainActor () -> Bool = { false }
 
     func makeNSView(context: Context) -> NSView {
@@ -62,15 +39,10 @@ struct PopoverKeyReader: NSViewRepresentable {
         view.onUndo = onUndo
     }
 
-    /// Whether a bare-key keyDown belongs to the popover: its key window must *be* the panel. The
-    /// panel is a non-activating key window that takes focus the instant it opens, so a foreign key
-    /// window (an open About panel, a tracking `NSMenu` from the gear options menu or a Settings picker) — or
-    /// no key window at all — is correctly *not* the popover's, and Esc/Return leave it alone instead
-    /// of hijacking it. (An earlier build also claimed a nil key window, to paper over `NSPopover`'s
-    /// activation race; the `NSPanel` removed that race, so the strict match is correct and safer.)
-    // `nonisolated`: a pure comparison of two Sendable `ObjectIdentifier`s. The enclosing struct is
-    // implicitly @MainActor (it stores @MainActor closures), which would otherwise wall this helper off
-    // from non-MainActor callers — including its own tests (3 verified [#ActorIsolatedCall] warnings).
+    /// Returns `true` only when the event's key window matches the panel itself, leaving menus,
+    /// modals, and other windows untouched.
+    /// `nonisolated` so non-MainActor callers (and unit tests) can call this pure `ObjectIdentifier`
+    /// comparison without hopping to the main actor.
     nonisolated static func keyTargetsPopover(eventWindowID: ObjectIdentifier?, popoverWindowID: ObjectIdentifier) -> Bool {
         eventWindowID == popoverWindowID
     }
@@ -177,32 +149,20 @@ enum MenuBarPopover {
     /// quota pace notification banner).
     static var showHandler: (() -> Void)?
 
-    /// Auto-fit bridge — the "single clock". SwiftUI owns the animated visual height (the window is a
-    /// fixed-size transparent canvas and never resizes while open): a SwiftUI `Animatable` modifier
-    /// pushes each interpolated height through `PanelHeightBridge`, which invokes `applyHeight`
-    /// synchronously on the main thread so the AppKit backdrop and shadow commit in the same
-    /// transaction as the SwiftUI frame they match (see `PanelHeightBridge`). `clampHeight` lets
-    /// SwiftUI clamp its target to the same [min, screen-max] range the panel will actually sit at,
-    /// so the spring settles exactly on-frame.
+    /// Single-clock height bridge: SwiftUI drives interpolated height updates through `applyHeight`
+    /// on the main thread so the AppKit backdrop and shadow commit on the same frame; `clampHeight`
+    /// aligns SwiftUI's target with the panel's `[min, screenMax]` bounds.
     static var applyHeight: ((CGFloat) -> Void)?
     static var clampHeight: ((CGFloat) -> CGFloat)?
-    /// Installed by `PanelHeightController`: the visual height the panel opened at (the remembered
-    /// per-screen guess). `DashboardView` renders the panel at this height until the first content
-    /// measurement establishes the real one — the window itself is a fixed-size transparent canvas
-    /// (see `PanelHeightController`), so without this the pre-measurement panel would fill it whole.
+    /// Remembered per-screen opening height used until the first content measurement completes.
     static var openingHeight: (() -> CGFloat)?
 
-    /// Installed by `DashboardView`: retargets the panel height for a provider card's expand/collapse
-    /// caret. Call it INSIDE the same `withAnimation` as the `setProviderExpanded` change — the whole
-    /// point is that rows, panel edge, and footer then ride one spring clock. Waiting for the content
-    /// measurement instead starts a second spring ~2 frames later, which makes SwiftUI sample the
-    /// overlapping animations off-vsync and the footer visibly jitters behind the unfolding rows.
+    /// Retargets panel height for a provider expand/collapse toggle; call inside the same
+    /// `withAnimation` block as `setProviderExpanded` so rows, edge, and footer share one spring.
     static var coAnimateExpansion: ((_ providerID: String, _ expanding: Bool) -> Void)?
 
-    /// The same single-clock retarget for dashboard content that knows its own height change — the
-    /// Total Spend card opening a provider's accounts, switching period, or collapsing to its
-    /// headline. Call inside the `withAnimation` that changes the content, with the expected
-    /// change in points (positive grows). The settled measurement corrects any estimate error.
+    /// Retargets panel height for content with a known point delta (positive grows); call inside
+    /// the same `withAnimation` block as the state change.
     static var coAnimateHeightDelta: ((_ delta: CGFloat) -> Void)?
 
     /// Closes the popover. Falls back to ordering the given window out if no owner has installed

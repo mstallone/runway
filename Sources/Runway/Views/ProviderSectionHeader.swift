@@ -1,16 +1,8 @@
 import SwiftUI
 
-/// Shared provider section header used by the dashboard and its lifted provider-reorder preview.
-/// The provider mark and name lead; the optional plan is pinned to the trailing edge. Callers can
-/// supply an optional `warning` — the latest refresh error, rendered as a small amber triangle at the
-/// header's trailing edge whose hover tooltip carries the
-/// message (e.g. "Not logged in. Run `codex` to authenticate."). With `onWarningRefresh` supplied that
-/// triangle is also a button: clicking it refreshes just that provider, so the notice sits on the
-/// action that clears it — supplied only for notices a refresh can move, never for one that asks the
-/// user to wait. The
-/// optional `staleness` is the dashboard-only hint that the values shown are an aged snapshot still
-/// revalidating: a short "Outdated" tag whose hover tooltip carries the precise age ("Last updated 3h
-/// 12m ago"), so fossilized plan/limits never pass for current data.
+/// Shared provider section header used by the dashboard and reorder previews: leading provider mark
+/// and name, optional staleness tag or refresh spinner, trailing plan label, optional warning/connect
+/// glyph (clickable to refresh when `onWarningRefresh` is provided), and optional expand chevron.
 struct ProviderSectionHeader: View {
     let provider: Provider
     var plan: String?
@@ -28,10 +20,8 @@ struct ProviderSectionHeader: View {
     /// (dashboard only; `nil` in the reorder preview, which never surfaces staleness). Its tooltip carries
     /// the precise age.
     var staleness: StalenessHint?
-    /// Forced refresh of this provider, run when the warning triangle is clicked. `nil` leaves the
-    /// triangle the plain status glyph it has always been — the reorder preview (inert by
-    /// construction), and any notice a refresh cannot move, which the dashboard decides via
-    /// `WidgetDataStore.headerNoticeAction(for:)`.
+    /// Forced refresh action when the notice glyph is clicked; `nil` renders an inert status glyph
+    /// (used for reorder previews and non-refreshable notices).
     var onWarningRefresh: (() -> Void)?
     /// Set when this header names one account inside a grouped provider card (see
     /// `AccountCardGrouping`): the provider's mark and name sit once on the `ProviderFamilyHeader`
@@ -122,8 +112,7 @@ struct ProviderSectionHeader: View {
         // the glyphs (provider mark, spinner, notice) have no baseline of their own, so each is
         // centered on the name's cap height instead — see `centeredOnHeaderCapHeight`.
         HStack(alignment: .firstTextBaseline, spacing: Self.itemSpacing) {
-            // The provider mark replaces the dashboard's visual drag grip. Reordering still belongs
-            // to the whole header at the caller, so the logo itself stays presentational.
+            // Presentational mark; drag-to-reorder attaches to the full header at the call site.
             if accountTitle == nil {
                 ProviderIcon(source: provider.icon, inset: Self.markInset)
                     .frame(width: density.headerIconSize, height: density.headerIconSize)
@@ -145,16 +134,8 @@ struct ProviderSectionHeader: View {
             .foregroundStyle(.primary)
             .opacity(nameOpacity)
             .layoutPriority(1)
-            // Tertiary, below the plan in hierarchy: outdated content, not something the user acts on.
-            // Short by design ("Outdated") — the precise age rides in the hover tooltip. Hidden while
-            // a refresh is in flight: the spinner already says "working on it". It stays beside the
-            // name it qualifies rather than joining the plan at the trailing edge. `fixedSize` keeps
-            // the tag whole under width pressure: as the lowest-priority element it used to absorb the
-            // squeeze from a long account name and render as a clipped glyph fragment (half an "O"
-            // reading as a stray "(" after the name). It must stay legible rather than sliver or
-            // vanish — staleness can occur with no warning triangle (wake-from-sleep aging), making
-            // this the only signal that the values are fossilized (upstream #582) — so the name yields
-            // instead; its tail stays recoverable through the hover marquee.
+            // Keep the "Outdated" tag whole (`fixedSize`) so width pressure truncates the
+            // marquee-enabled name instead; staleness may be the only indicator without a warning glyph.
             if let staleness, !refreshing {
                 Text(staleness.label)
                     .font(.system(size: density.planBadgePointSize))
@@ -243,12 +224,9 @@ struct ProviderSectionHeader: View {
         }
     }
 
-    /// The amber notice glyph. When the caller supplies a refresh action the glyph becomes a button:
-    /// most of these notices (a login awaiting Keychain approval, an expired token the user just
-    /// renewed in their terminal) are cleared by exactly one thing — a manual refresh — and clicking
-    /// the symbol that reports the problem is the shortest path to it. That click is an explicit user
-    /// gesture, so it is allowed to raise a Keychain approval prompt; background refreshes are not.
-    /// Without an action (the reorder preview) it stays the plain status glyph it was.
+    /// Notice glyph (amber warning triangle or muted key for connect prompts). Becomes a button when
+    /// `onWarningRefresh` is supplied so explicit clicks can trigger an interactive refresh (including
+    /// Keychain approval prompts).
     @ViewBuilder
     private func warningTriangle(_ warning: String) -> some View {
         // The connect prompt shares the slot and the click behavior but not the alarm: a muted key
@@ -263,9 +241,7 @@ struct ProviderSectionHeader: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            // A 10pt glyph is a poor click target, so the button owns a 28pt hit rectangle while
-            // the negative padding collapses its LAYOUT footprint back to the fixed slot, leaving
-            // the row's height and spacing unchanged.
+            // Expand the 10pt glyph to a 28pt hit target while negative padding preserves its layout slot.
             .padding(-((Self.glyphHitSize - Self.warningSlotWidth) / 2))
             .hoverTooltip(Self.warningTooltip(for: warning, refreshable: true, connectPrompt: noticeIsConnectPrompt))
             .accessibilityLabel(warning)

@@ -1,16 +1,9 @@
 import CoreGraphics
 import Observation
 
-/// The popover's auto-fit height *computation*, split out of `DashboardView`: per-screen measured
-/// scroll content plus the fixed chrome heights summed into each screen's ideal window height (the
-/// morph target), clamped to the panel's allowed range. The view keeps the animation itself —
-/// `animatedHeight`, the screen-switch slide, and the `withAnimation` spring — so this holds only the
-/// deterministic measurement/target logic (which is now unit-testable), not the timing-sensitive
-/// animation clock.
-///
-/// Held as `@State` by the view; `@Observable` so `measuredIdeal` changes drive the view's morph
-/// `onChange`. The measured part is written from the view's geometry callback via the setter; the top
-/// bar and footer are fixed-height chrome, so they're init constants rather than measurements.
+/// Computes each popover screen's ideal height from measured scroll content plus fixed chrome
+/// heights, clamped to the panel's allowed range. Held as `@State` by `DashboardView`, which observes
+/// `measuredIdeal` to drive panel height animations.
 @MainActor
 @Observable
 final class PanelHeightCoordinator {

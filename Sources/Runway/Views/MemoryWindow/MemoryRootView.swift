@@ -86,17 +86,10 @@ struct MemoryRootView: View {
 
     // MARK: - Columns
 
-    /// The sidebar rows painted straight onto the window backdrop, with the traffic lights floating
-    /// above the first rows and the Refresh control pinned at the bottom like a status strip.
-    ///
-    /// Each edge fades scrolled rows out instead of letting them draw hard-edged behind the chrome,
-    /// via a different mechanism per edge:
-    /// - **Bottom**: the footer is a safe-area bar (`pinnedFooter`), which on macOS 26 feeds the
-    ///   native soft scroll-edge effect (`softBottomScrollEdge`).
-    /// - **Top**: there is no bar content to anchor that effect — the traffic lights are AppKit
-    ///   chrome floating above the SwiftUI tree, and the system never renders a scroll-edge effect
-    ///   for an empty/clear safe-area bar (Apple Forums thread 787796). So the clearance is plain
-    ///   safe-area padding, and `SidebarTitlebarFade` paints the fade instead.
+    /// Sidebar painted directly onto the vibrancy backdrop with a pinned bottom refresh bar.
+    /// Bottom scroll fade uses the native `softBottomScrollEdge` on the footer safe-area bar; top
+    /// fade uses `SidebarTitlebarFade` because the floating AppKit traffic lights have no SwiftUI
+    /// safe-area bar content to anchor the native effect.
     private var sidebar: some View {
         MemorySidebarView()
             .softBottomScrollEdge()

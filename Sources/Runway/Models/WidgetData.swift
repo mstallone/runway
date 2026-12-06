@@ -36,11 +36,8 @@ struct WidgetData: Hashable {
     /// Kept as raw `Date`s so the tooltip formats live and follows the global relative/absolute mode
     /// (see `expiryTooltip`).
     var expiriesAt: [Date] = []
-    /// Descriptor opt-in marking this as a rate-limit-reset-credits row. When set, the value
-    /// column reveals the resets popover on hover (a timeline of each credit's expiry, or an empty
-    /// state when none are available) and lights up like the spend rows — so it stays reachable even
-    /// at "0 available", where `expiriesAt` is empty. Off for every other row. Codex can claim from
-    /// that popover; Claude, Grok, and Z.ai are list-only.
+    /// Descriptor opt-in marking a rate-limit-reset-credits row so hover opens the resets popover
+    /// even when `expiriesAt` is empty (Codex can claim from it; Claude, Grok, and Z.ai are list-only).
     var showsResetExpiries: Bool = false
     /// Names of models this period's spend used that the pricing sources can't price. Their usage is
     /// left out of the displayed total, so the period's figures can be understated.
@@ -74,21 +71,12 @@ struct WidgetData: Hashable {
     /// primary value still comes from `selection`; this is a compact breakdown for related values
     /// carried by the same normalized metric line.
     var subtitleValueLabels: [String] = []
-    /// True only for the Today / Yesterday / Last 30 Days spend tiles, where the row's values accumulate
-    /// over a time window so an all-zero reading means "nothing was used." Balance/availability rows
-    /// (Codex Rate Limit Resets, an exhausted Extra Usage credit) read zero when *depleted*, not idle, so
-    /// they leave this false and never get the "No usage in this period" note. Set by the spend-tile
-    /// factory; rides the descriptor sample through `WidgetDataStore.resolve`.
+    /// True for Today / Yesterday / Last 30 Days spend tiles, where an all-zero reading means idle
+    /// ("No usage in this period") rather than a depleted balance.
     var isUsagePeriod: Bool = false
-    /// A tray-only unit word appended after this tile's menu-bar value for an unbounded count (e.g. Codex
-    /// Rate Limit Resets → "2 resets"). Set by the descriptor, so renaming the tile can't silently drop
-    /// the suffix — replaces matching on the tile's title. `nil` for tiles that show the bare value.
+    /// Optional tray-only unit suffix appended to unbounded counts in the menu bar (e.g. `"resets"`).
     var traySuffix: String?
-    /// Session-window meters (rolling 5-hour pools) that read "Not started" while the window hasn't
-    /// begun. The value names the signal that detects that state, because providers report an untouched
-    /// window differently (see `SessionStartSignal`). Set by those descriptors and carried through
-    /// `WidgetDataStore.resolve`, so the "fresh window" treatment is a descriptor opt-in rather than a
-    /// hardcoded widget-ID list in the model. `nil` for every other row.
+    /// Descriptor opt-in for rolling session meters that display "Not started" before first use.
     var sessionStartSignal: SessionStartSignal?
     /// Dashboard-only replacement for an exhausted Always Visible weekly meter.
     var exhaustedWeeklyTitle: String? = nil
@@ -146,22 +134,12 @@ struct WidgetData: Hashable {
         /// "0" at the headline's precision ("0% left", "$0.00", "0 credits"). Red, flame + "Limit
         /// reached". Outranks the pace verdict — a visibly empty bar is never a calmer color.
         case spent
-        /// Projected to run out before the reset, or to land right at the limit with no cushion to
-        /// speak of. Red, flame + the run-out time ("Limit in 3h 45m"). `eta` is `nil` at the float
-        /// edge where the run-out lands essentially at the reset, and whenever the projected cushion
-        /// rounds to 0%
-        /// (≤ limit, so there's no run-out time) — in both cases the flame shows alone rather than a
-        /// misleading "0s" or a "~0% spare" amber bar. `projectedFraction` (projected end-of-period
-        /// usage ÷ limit) backs the tooltip's overage / "lands at the limit" copy.
+        /// Projected to exhaust before reset or land at the limit with <1% cushion (`eta` is `nil`
+        /// when there is no distinct run-out time before reset).
         case runningOut(eta: String?, projectedFraction: Double)
-        /// Projected to land inside the last 10% — cutting it close — but still with a cushion of at
-        /// least 1%. (A cushion that rounds to 0% promotes to `runningOut` instead, so amber never
-        /// shows "~0% spare".) Amber, a "~N% spare" note. `projectedFraction` backs the tooltip's
-        /// "% used at reset" copy.
+        /// Projected inside the last 10% with at least a 1% cushion (amber, `"~N% spare"`).
         case closeToLimit(spare: String, projectedFraction: Double)
-        /// On course to finish with ≥10% to spare. Blue. By default it carries no decoration; when
-        /// "always show pacing" is on it surfaces the projection copy ("~N% left at reset").
-        /// `projectedFraction` backs the tooltip's "% left at reset" cushion copy.
+        /// Projected to finish with >=10% to spare (blue; surfaces projection only with `alwaysShowPacing`).
         case healthy(projectedFraction: Double)
         /// No reset window to pace against: color from absolute level bands on the share used, no copy.
         case level(MeterSeverity)
@@ -364,11 +342,8 @@ struct WidgetData: Hashable {
         Int((selectedValues.first?.number ?? 0).rounded(.down))
     }
 
-    /// Hover tooltip for a row carrying expiry instants (the Codex reset-credit row, "2 available"):
-    /// when each credit's reset will expire, following the global relative/absolute mode. One credit →
-    /// "Reset expires in 12d 18h" (relative) / "Reset expires Feb 15 at 3:45 PM" (absolute); several →
-    /// a numbered list under a "Resets expire in:" / "Resets expire:" header. `nil` when the row carries
-    /// no expiries, so non-reset rows fall through to their figures tooltip.
+    /// Hover tooltip listing each credit's expiry in the active relative/absolute mode, or `nil`
+    /// when `expiriesAt` is empty.
     var expiryTooltip: String? {
         guard hasData, !expiriesAt.isEmpty else { return nil }
         let now = Date()
@@ -469,12 +444,8 @@ struct WidgetData: Hashable {
 }
 
 extension WidgetData {
-    /// The neighbor-aware condensing rule, in one place: within a single run of rows (a run never spans
-    /// the expand caret — callers segment at that boundary and scan each segment separately), the offsets
-    /// of single-line text rows that sit directly under another single-line text row. A qualifying row
-    /// has no meter fill (`!isBounded`) and no subtitle; a run of them (Today / Yesterday / Last 30 Days)
-    /// pulls up into one cluster. A two-line row keeps the normal gap below its subtitle. The dashboard
-    /// maps these offsets back to descriptor IDs; the share-card export maps them to flat indices.
+    /// Returns indices of single-line unbounded rows (no meter, no subtitle) directly following
+    /// another single-line row within one segment, so consecutive one-liners tighten into a cluster.
     static func condensedTextRowOffsets(in rows: [WidgetData]) -> Set<Int> {
         var offsets = Set<Int>()
         for index in rows.indices.dropFirst()

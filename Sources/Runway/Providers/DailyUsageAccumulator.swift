@@ -1,15 +1,9 @@
 import Foundation
 
-/// Accumulates priced per-day usage — tokens, cost, and the per-model breakdown — then assembles a
-/// `LogUsageScan`. Shared by the log scanners (Claude, Codex, Grok, Muse) so the "accumulate then assemble"
-/// tail lives in one place instead of a byte-identical copy per provider; each scanner keeps only its
-/// format-specific parse/pricing loop.
+/// Accumulates priced per-day tokens, cost, and per-model breakdowns into a `LogUsageScan`.
 ///
-/// Days are keyed by the shared local-calendar `dayKey`, matching `SpendTileMapper`'s Today / Yesterday
-/// lookup — the day-key contract is one function, not five copies (drift here is the class of bug behind
-/// the ccusage false-zero fix). Only priced rows are added (every scanner skips unpriceable rows before
-/// counting), so every counted day carries a real cost; unpriceable models are tracked separately for
-/// the tile's warning triangle.
+/// Days use the shared local-calendar `dayKey` matching `SpendTileMapper`. Only priced rows are
+/// counted; unpriceable models are recorded separately for the tile's warning indicator.
 struct DailyUsageAccumulator {
     private var tokensByDay: [String: Int] = [:]
     private var costByDay: [String: Double] = [:]
@@ -26,8 +20,7 @@ struct DailyUsageAccumulator {
             + "-" + pad(components.day ?? 0, to: 2)
     }
 
-    /// Zero-padded decimal without `String(format:)` — the CVarArg/NSString formatting path costs
-    /// microseconds per call, which used to dominate aggregation passes.
+    /// Zero-padded decimal without `String(format:)` to avoid CVarArg/NSString overhead in hot loops.
     private static func pad(_ value: Int, to width: Int) -> String {
         let digits = String(value)
         guard digits.count < width else { return digits }

@@ -1,21 +1,9 @@
 import SwiftUI
 
-/// Hover detail for a rate-limit-resets row: a vertical timeline of each still-available reset
-/// credit, one node per credit, ordered soonest-expiry first. Each node is a single line — a numbered,
-/// severity-colored dot (the number IS the reset number; blue > 7 days, yellow within a week, red
-/// within 48 hours — the same `expirySeverity` bands as the row's status dot), the exact expiry time,
-/// and the countdown to it on the trailing edge. When no credits are available it shows a centered
-/// empty state. Mirrors `ModelUsageDetail` / `UsageTrendDetail`'s calm, presented via `.popover` —
-/// but deliberately without their title header (an owner call: the timeline is self-explanatory and
-/// the header cost a full row of the small popover).
-///
-/// When a `claim` closure is supplied (the Codex resets row), each node also becomes claimable: hovering
-/// a node reveals a "Use" affordance, clicking it expands that node in place into an inline confirm, and
-/// confirming runs the claim and shows the outcome. `claim` is `nil` for any non-claimable row (Claude,
-/// Grok, Z.ai, previews, share-card renders), which renders exactly the read-only timeline. Each credit's claim
-/// carries an idempotency key (a UUID minted the first time that credit enters confirm and reused for
-/// any retry), so a retried claim can never double-spend — the server answers `already_redeemed`,
-/// which counts as success.
+/// Hover detail popover for a rate-limit-resets row: shows a soonest-first vertical timeline of
+/// available reset credits (numbered severity dot, expiry time, and countdown), or an empty/unknown
+/// state. When `claim` is supplied, hovering a node reveals an inline "Use" -> confirm -> claim flow
+/// keyed by a per-credit idempotency UUID so retries cannot double-spend.
 struct RateLimitResetsDetail: View {
     /// The row's "N available" count. Only used to disambiguate an empty `expiries` list: 0 → genuinely
     /// no credits (empty state); > 0 → credits we have but whose expiry times weren't fetched.
@@ -46,12 +34,8 @@ struct RateLimitResetsDetail: View {
     @State private var redeemRequestIDs: [Date: String] = [:]
     /// The result banner shown above the timeline after a claim resolves.
     @State private var banner: Banner?
-    /// True once this popover session learned there's nothing left to reset — either a claim just
-    /// reset usage, or the server refused one with `nothing_to_reset` (which spends no credit). The
-    /// remaining "Use" buttons disable with a tooltip: another claim right now would be refused the
-    /// same way. Deliberately NOT "usage is at 0%" — after a refusal we only know the server's verdict,
-    /// not the meter reading. Cleared when the popover closes (fresh @State) — by then real usage may
-    /// have resumed, and the server refuses a pointless claim without spending the credit anyway.
+    /// Set after a successful reset or `nothing_to_reset` server verdict in this popover session;
+    /// disables remaining "Use" buttons until the popover closes and resets `@State`.
     @State private var nothingToReset = false
 
     private static let width: CGFloat = 250
@@ -180,12 +164,9 @@ struct RateLimitResetsDetail: View {
         confirmingExpiry == entry.date ? confirmCardPadding + 9 : nodeHeight / 2
     }
 
-    /// The connector rail: a hairline in two segments — a fixed-height top segment (row top → dot
-    /// center) and a stretchy bottom segment (dot center → row bottom) — so it runs unbroken through the
-    /// dot and, on a tall confirm node, all the way down to the next node. The first node hides its top
-    /// segment and the last its bottom (nothing to connect to beyond the ends). Segments, not a
-    /// GeometryReader path: `maxHeight: .infinity` rectangles reliably stretch to the row's full height
-    /// inside the HStack, where a GeometryReader collapses to its 10pt default and cuts the line short.
+    /// Two-segment hairline rail (fixed top to `dotCenterY`, flexible bottom to row bottom) with the
+    /// numbered dot overlaid. Uses flexible `Rectangle` segments rather than `GeometryReader` so the
+    /// rail reliably stretches to tall confirm cards inside the `HStack`.
     private func rail(for entry: Entry, isFirst: Bool, isLast: Bool, dotCenterY: CGFloat) -> some View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
@@ -237,9 +218,7 @@ struct RateLimitResetsDetail: View {
         }
     }
 
-    /// Fixed height for a resting/claimable node so swapping the trailing countdown for the "Use"
-    /// button on hover can't change the row's height (which made the rows jump). The confirm node is
-    /// deliberately taller — that's a click away, not a hover.
+    /// Fixed height for resting nodes so swapping the countdown for "Use" on hover does not shift rows.
     private var nodeHeight: CGFloat { density.supportingPointSize + 18 }
     /// Inner padding of the confirm card, shared with `dotCenterY` so the rail dot lines up with the
     /// card's first line.
@@ -462,12 +441,8 @@ struct RateLimitResetsDetail: View {
         }
     }
 
-    /// Build the timeline entries from raw expiry instants: sort soonest-first, number from 1, and pair
-    /// each exact expiry time with its countdown. A past-due or ≤5-minute expiry can't print a useful
-    /// exact time or countdown, so it reads "Expiring soon" with no trailing countdown. Imminence keys
-    /// off the *relative* window — `Formatters.whenLabel(.relative)` collapses to `soon` at ≤5 minutes,
-    /// while `.absolute` only collapses once past-due — so both formats agree instead of the exact time
-    /// printing a wall-clock while the countdown reads "soon".
+    /// Builds soonest-first timeline entries from expiry instants. Imminence (<=5m or past-due) keys
+    /// off the relative formatter so both absolute and countdown text agree on "Expiring soon".
     static func entries(from expiries: [Date], now: Date = Date()) -> [Entry] {
         var seen: [Date: Int] = [:]
         return expiries.sorted().enumerated().map { index, date in

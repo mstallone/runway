@@ -1,16 +1,9 @@
 import Foundation
 
-/// Builds metric lines from the Z.ai `/api/monitor/usage/quota/limit` payload and the plan name from
-/// `/api/biz/subscription/list`. The quota mapping:
-/// - a `CREDIT_LIMIT` (or legacy `TOKENS_LIMIT`) entry whose window is sub-daily (`unit: 3`, hours)
-///   is the 5-hour session meter,
-/// - a `CREDIT_LIMIT` (or legacy `TOKENS_LIMIT`) entry whose window is multi-day (`unit: 6`, weeks)
-///   is the weekly meter,
-/// - a `TIME_LIMIT` entry (`unit: 5`, monthly) is the web-search/reader count meter (used / limit).
-///
-/// Both endpoints are undocumented internal APIs used by Z.ai's own subscription UI; the response
-/// shapes are stable in practice. The mapper is pure (no I/O) so it tests cleanly against sample
-/// payloads.
+/// Maps Z.ai `/api/monitor/usage/quota/limit` and `/api/biz/subscription/list` payloads:
+/// - `CREDIT_LIMIT` (or legacy `TOKENS_LIMIT`) with sub-daily window (`unit: 3`, hours) -> Session
+/// - `CREDIT_LIMIT` (or legacy `TOKENS_LIMIT`) with multi-day window (`unit: 6`, weeks) -> Weekly
+/// - `TIME_LIMIT` (`unit: 5`, monthly) -> web-search/reader count meter (used / limit)
 enum ZAIUsageMapper {
     /// One monthly web-search cycle, in milliseconds (Z.ai reports `unit: 5, number: 1`). The session
     /// and weekly meters instead carry the *payload's* actual window (see `classifyTokenWindow`), so

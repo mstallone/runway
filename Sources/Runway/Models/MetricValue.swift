@@ -1,12 +1,8 @@
 import Foundation
 
-/// One measured number on a metric row, carried raw so that formatting happens only at the display
-/// edge (see `MetricFormatter`) instead of being baked into a string the way `.text` rows used to.
-///
-/// A single row can hold several values — a daily-spend row carries dollars *and* tokens, a Codex
-/// credits row carries dollars *and* a credit count — and each widget chooses which to render via
-/// `ValueSelection`. That's what lets one row back a cost-only tile, a tokens-only tile, and a
-/// combined tile without the mapper emitting the data three times.
+/// Raw measured number on an unbounded metric row, formatted at the display edge (`MetricFormatter`).
+/// A row can carry multiple values (e.g., dollars and tokens) and widgets pick which to render via
+/// `ValueSelection`.
 struct MetricValue: Hashable, Sendable, Codable {
     /// The raw magnitude: USD for `.dollars`, 0...100 for `.percent`, an absolute count otherwise.
     var number: Double

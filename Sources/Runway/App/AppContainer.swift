@@ -25,9 +25,7 @@ final class AppContainer {
     /// ephemeral secret-code easter-egg state, and the system accessibility flags it yields to. Read by both
     /// the SwiftUI surface and the AppKit panel (`StatusItemController`).
     let transparency: PopoverTransparencyStore
-    /// Shared wall clock for the popover's time-relative text (footer countdown, row reset dates).
-    /// Started/stopped from the panel show/hide chokepoints; see `DashboardClock` for why this
-    /// replaces per-view `TimelineView`s.
+    /// Shared wall clock for time-relative popover text, started and stopped on panel show/hide.
     let clock = DashboardClock()
     /// The menu bar's screen-share privacy mode: the persisted Hide From Screen Share toggle
     /// plus the live capture signal. Read by `StatusItemImageUpdater` to swap the strip for the
@@ -71,8 +69,8 @@ final class AppContainer {
         } else {
             LoginShellEnvironment.shared.prewarm()
         }
-        // Once the capture lands, persist its identity-relevant facts so the NEXT launch has them
-        // even if that launch's own capture is slow (see `ShellEnvironmentSnapshot`).
+        // Persist identity-relevant facts once capture lands so the next launch has them even if
+        // its own capture is slow (see `ShellEnvironmentSnapshot`).
         self.shellEnvironmentSnapshotTask = ShellEnvironmentSnapshotStore(defaults: .standard).startRefreshTask()
         // The launch account pass: which account is signed in at each family's default home, plus
         // the config-dir scan for extra Claude logins. Feeds the snapshot cache's account stamp,
@@ -157,21 +155,11 @@ final class AppContainer {
                 authStore: codex.authStore,
                 usageClient: codex.usageClient,
                 refreshAfterClaim: { [weak dataStore] in
-                    // The bound must outlast the provider's slowest refresh: usage fetch (10s timeout)
-                    // + token refresh (15s) + usage retry (10s) + reset-credit fetch (10s) ≈ 45s. The
-                    // common race (the periodic timer's probe) clears in a couple of seconds; the
-                    // pathological one keeps the popover's honest "Resetting…" up rather than showing
-                    // a success banner over pre-claim meters. A `.failed` probe is retried a few times
-                    // too — a transient flake right after the claim must not strand pre-claim meters
-                    // behind a success banner — before giving up loudly (the provider error already
-                    // shows on the card, so the staleness isn't silent).
+                    // 300 1s waits outlast both Codex's request chain (~45s) and the store's 150s
+                    // refresh deadline plus any hung-refresh straggler hold (where probes return
+                    // `.skipped`). Retry up to 3 transient `.failed` probes before logging loudly so
+                    // post-claim meters do not silently stay stale behind a success banner.
                     var failures = 0
-                    // 300 one-second waits: must outlast not just the provider's slowest refresh
-                    // (~45s of request budgets) but also the store's refresh deadline
-                    // (`defaultProviderRefreshTimeout`, 150s) PLUS a timed-out attempt's straggler
-                    // hold (`hungRefreshProviderIDs`), during which every probe returns `.skipped`
-                    // — giving up sooner would strand pre-claim meters behind a success banner
-                    // exactly when Codex was already struggling.
                     for attempt in 0..<300 {
                         guard let dataStore else { return }
                         switch await dataStore.refresh(providerID: providerID, force: true) {
@@ -251,24 +239,12 @@ final class AppContainer {
         FirstRunSeeder.reseed(providers: providers, enablement: enablement)
     }
 
-    /// Drives live updates: refresh on launch, then again every refresh interval. Each pass honors the
-    /// cache, so it only hits the network once a snapshot has actually expired. `@Observable` propagates
-    /// the resulting snapshot changes to the menu-bar label and any open widgets, so the UI refreshes on
-    /// its own instead of only when the popover opens.
+    /// Refreshes on launch and then on `RefreshSetting.interval`, honoring cache and failure backoff.
     ///
-    /// Between passes the loop sleeps via `RefreshWakeSignal`, which wakes it early when the user
-    /// enables/disables a provider so a newly-enabled provider is fetched promptly instead of waiting out
-    /// the full interval. The signal subscribes BEFORE the first pass and buffers, so an enablement change
-    /// landing while a pass is still running (first-run credential detection, `NewProviderSeeder`, the
-    /// Customize "Reset All" reseed — all of which typically finish faster than the network fetches) is
-    /// never lost. Each pass still honors the cache (and the per-provider failure backoff), so an early
-    /// wake only hits the network for a provider whose snapshot has actually expired.
-    ///
-    /// The wake is deliberately scoped to `ProviderEnablementStore.didChangeNotification` — NOT the
-    /// firehose `UserDefaults.didChangeNotification`, which fires for the app's own snapshot-cache writes,
-    /// Sparkle's update bookkeeping, and unrelated global-domain changes from other processes. Waking on
-    /// that, with no minimum interval before re-refreshing, collapsed the fixed 5-minute cadence into a
-    /// refresh storm.
+    /// Subscribes to `RefreshWakeSignal` before the first pass so enablement changes landing mid-pass
+    /// are buffered and wake the loop immediately. The signal observes only
+    /// `ProviderEnablementStore.didChangeNotification` (not `UserDefaults.didChangeNotification`) so
+    /// unrelated cache or Sparkle writes never trigger extra passes.
     private static func startPeriodicRefresh(dataStore: WidgetDataStore) -> Task<Void, Never> {
         Task {
             let wakeSignal = RefreshWakeSignal()

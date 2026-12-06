@@ -188,9 +188,8 @@ struct LegendRowWidthAllocation {
     }
 }
 
-/// One of the two final title/value layouts. `reclaimedWidth` is deliberately not animatable: hover
-/// crossfades between a resting instance and an already-expanded instance instead of changing a
-/// Text proposal frame by frame.
+/// One of the two final title/value layouts; `reclaimedWidth` is non-animatable because hover
+/// crossfades between resting and expanded instances rather than animating text width per frame.
 private struct LegendRowTextLayout: Layout {
     let reclaimedWidth: CGFloat
     let spacing: CGFloat

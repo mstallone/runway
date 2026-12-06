@@ -1,17 +1,8 @@
 import SwiftUI
 
 extension View {
-    /// The "too much transparency" easter-egg treatment, applied as one stable modifier so enabling and
-    /// disabling **crossfade** (a ~0.55s ease) instead of snapping.
-    ///
-    /// - `.party`: the secret code's main state — a loud but **readable** party. A vivid churning
-    ///   gradient fills the popover behind the content and a glowing rim rotates around the edge, while
-    ///   the content stays crisp on frosted cards (no blur over text). Meter bars and provider marks join
-    ///   in via the `popoverPartyMode` environment flag.
-    /// - `.drunk`: the "Drunk Mode" escalation — properly tipsy: the deliberately barely-readable
-    ///   pink-glass chaos layered *over* the content (blur, pink wash, a woozy sway) with the window
-    ///   going see-through.
-    /// - `.opaque` / `.increased`: nothing — just the normal look.
+    /// Applies the party or drunk transparency easter-egg layers under one stable modifier so mode
+    /// transitions crossfade over 0.55s.
     func tooMuchTransparency(_ style: PopoverTransparencyStyle) -> some View {
         modifier(TooMuchTransparencyModifier(style: style))
     }
@@ -54,15 +45,10 @@ private struct TooMuchTransparencyModifier: ViewModifier {
 
 // MARK: - Party (loud but readable)
 
-/// A vivid, slowly churning gradient that **tints** the popover, sitting behind the (frosted, readable)
-/// content. Built on the same translucent foundation as Increase Transparency: it's deliberately
-/// semi-transparent so the behind-window vibrancy backdrop — the blurred desktop — shows through and
-/// blends with the party colors, rather than an opaque wall that hides it. (A SwiftUI `blendMode` can't
-/// composite against the AppKit vibrancy view behind the host, so the desktop only blends through via
-/// alpha — hence the reduced opacity rather than a blend mode.)
+/// Animated gradient tint behind frosted party cards. Uses alpha opacity rather than a SwiftUI
+/// blend mode so the AppKit behind-window vibrancy backdrop blends through.
 private struct PartyBackdrop: View {
     var body: some View {
-        // Churning clock mounts only while the popover is on-screen (see `VisibilityGatedTimeline`).
         VisibilityGatedTimeline { t in gradient(at: t) }
     }
 
@@ -99,22 +85,14 @@ private struct PartyRim: View {
 
 // MARK: - Drunk (the woozy, barely-readable escalation)
 
-/// Blurs, hue-wobbles, and woozily sways the content — the "had one too many" part. Identity when
-/// inactive (no `TimelineView`, no effect), so it costs nothing outside the egg. While Drunk is active the
-/// sway clock is mounted only with the popover on-screen (a fresh mount on in-place activation starts it
-/// immediately, unlike the reverted `.animation(paused:)` overload); when Drunk is active but the popover
-/// is hidden it freezes the distortion at a static frame rather than dropping it, so the look doesn't snap
-/// off on close. The three branches are deliberate — collapsing active-but-hidden into the inactive branch
-/// would visibly remove the blur the instant the popover closes.
+/// Applies blur, hue wobble, and sway while Drunk Mode is active; identity when inactive.
+/// Uses `VisibilityGatedTimeline`'s structural `if shown` mount so hidden popovers fully unmount the
+/// animation timeline while keeping a static blurred frame instead of snapping off on close.
 private struct DrunkDistortion: ViewModifier {
     let active: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        // Three effective states, deliberately kept distinct: active + popover shown → live distortion;
-        // active + hidden → frozen at a static frame (collapsing this into the inactive branch would
-        // visibly strip the blur the instant the popover closes); inactive → untouched content (no
-        // `TimelineView`, no cost). The shown/hidden split lives in `VisibilityGatedTimeline`.
         if active {
             VisibilityGatedTimeline { t in distort(content, at: t) }
         } else {
@@ -132,8 +110,7 @@ private struct DrunkDistortion: ViewModifier {
     }
 }
 
-/// The pink-glass haze layered over the content: a clear-glass lens (the deliberate Liquid Glass abuse)
-/// and a slowly churning pink wash — double-vision territory.
+/// Translucent glass lens and rotating pink wash layered over content in Drunk Mode.
 private struct DrunkOverlays: View {
     var body: some View {
         VisibilityGatedTimeline { t in haze(at: t) }

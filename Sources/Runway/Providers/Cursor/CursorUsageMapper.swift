@@ -6,10 +6,8 @@ struct CursorMappedUsage: Equatable, Sendable {
     var lineTitles: [String: String] = [:]
 }
 
-/// The handful of facts the three plan-usage decisions read off Cursor's untyped `usage` payload —
-/// the map guards, the request-based fallback, and the generic fallback. Decoded once here so those
-/// predicates can't drift apart (they steer one flow and previously spelled the same checks out
-/// independently across two files).
+/// Plan-usage facts extracted once from Cursor's untyped `usage` payload so the map guards,
+/// request-based fallback, and generic fallback share identical predicates.
 struct CursorPlanUsageFacts {
     /// `usage.enabled` is only "off" when explicitly `false`; absent reads as enabled.
     let isEnabled: Bool
@@ -343,19 +341,11 @@ enum CursorUsageMapper {
         return (false, "")
     }
 
-    /// Append the shared Today / Yesterday / Last 30 Days spend tiles from Cursor's CSV rows. The rows
-    /// are aggregated into one local-calendar-day `DailyUsageSeries` and handed to `SpendTileMapper`
-    /// — the same builder the Claude/Codex/Grok tiles use — so the output is identical apart from the
-    /// source note. Cursor's costs are calculated locally from the exported token counts, so the dollar
-    /// values carry the estimate icon. Callers only invoke this when the CSV fetched and parsed, so a
-    /// failure appends nothing and the tiles read "No data".
+    /// Appends Today / Yesterday / Last 30 Days spend tiles and the usage trend from Cursor CSV rows
+    /// via `SpendTileMapper`. Costs are locally imputed from token counts (marked estimated).
     ///
-    /// Model breakdown rows group by base model, not raw CSV slug: Cursor exports one slug per thinking
-    /// effort / fast combination (`claude-opus-4-8-thinking-max`, `gpt-5.5-extra-high-fast`, …), and a
-    /// panel of near-duplicate rows hides the actual ranking. The supplement's alias rules already
-    /// collapse those slugs to a canonical pricing key, and `-fast` canonicals fold into their base, so
-    /// the family comes from the same machinery that prices the row. The raw slugs survive as
-    /// `variants` — the per-effort breakdown the row's tooltip shows.
+    /// Model breakdowns group by canonical base model (via supplement aliases with `-fast` folded in)
+    /// while preserving raw per-effort CSV slugs as `variants` for the tooltip.
     static func appendSpendLines(
         rows: [CursorUsageCSVRow],
         now: Date,

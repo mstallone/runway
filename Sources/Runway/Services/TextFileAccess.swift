@@ -139,10 +139,9 @@ struct LocalTextFileAccessor: TextFileAccessing {
 
     func createTextFileExclusively(_ path: String, _ text: String) throws -> Bool {
         var expanded = URL(fileURLWithPath: expandHome(path)).resolvingSymlinksInPath().path
-        // A DANGLING symlink resolves to itself (there is no target inode to land on), and the
-        // exclusive rename would see the link entry and report EEXIST forever — a silent no-op
-        // Create. Follow the link text manually so creation lands where the link points, exactly
-        // like a write-through of an intact link.
+        // A dangling symlink resolves to itself (no target inode), so `RENAME_EXCL` would report
+        // `EEXIST` against the link entry. Follow the link text manually so creation lands at its
+        // target, matching writes through an intact link.
         var hops = 0
         while hops < 8,
               let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: expanded) {

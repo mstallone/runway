@@ -1,15 +1,8 @@
 import Foundation
 import Observation
 
-/// Single source of truth for the menu bar's screen-share privacy mode: the persisted "Hide From
-/// Screen Share" preference plus the live is-the-screen-captured signal behind it.
-/// `StatusItemImageUpdater` reads `concealUsage` inside its observation loop, so the strip swaps to
-/// the wordmark the moment a capture starts and back when it ends; Settings binds the toggle and
-/// shows a live "concealing right now" notice.
-///
-/// Monitoring runs only while the setting is on: a short poll (the guarantee) plus the window
-/// server's watcher notifications (the fast path — private and best-effort, so never relied on
-/// alone). With the setting off the store does no periodic work at all.
+/// Screen-share privacy mode: persists the setting and tracks live capture state while enabled.
+/// Combines window-server notifications with a short fallback poll; does no work when disabled.
 @MainActor
 @Observable
 final class MenuBarPrivacyStore {

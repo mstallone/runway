@@ -1,20 +1,15 @@
 import Foundation
 import os
 
-/// An immutable pricing snapshot: the supplement plus the two public catalogs, with the resolution
-/// order ported from ccusage. `ModelPricingStore` builds one; scanners and mappers use it
-/// synchronously for a whole parse pass.
+/// Immutable pricing snapshot combining the supplement with the LiteLLM and models.dev catalogs.
 ///
-/// Resolution for a model name:
+/// Lookup order:
 /// 1. Supplement alias rules rewrite the slug to a canonical key (raw name kept as fallback).
-/// 2. Supplement pricing (exact) — Cursor-native models live here.
+/// 2. Supplement exact pricing (Cursor-native models).
 /// 3. LiteLLM exact.
-/// 4. `-fast` suffix: price the base model and scale by its fast multiplier; if no multiplier or
-///    exact fast entry exists, leave it unpriced instead of silently using standard-speed rates.
-/// 5. LiteLLM fuzzy (boundary-aware substring matching, for non-fast slugs only).
-/// 6. models.dev exact — id-level gap-filler only. models.dev aggregates resellers under near-
-///    identical bare ids (`glm-5-2` vs `glm-5.2`) with diverging rates, so fuzzy matching against
-///    it risks wrong dollars; unknown slug variants stay unpriced (and visibly flagged) instead.
+/// 4. `-fast` suffix: scale the base model by its fast multiplier, or leave unpriced if unknown.
+/// 5. LiteLLM fuzzy (boundary-aware substring matching, non-fast slugs only).
+/// 6. models.dev exact only (no fuzzy matching: resellers share near-identical ids with different rates).
 final class ModelPricing: Sendable {
     let supplement: PricingSupplement
     /// LiteLLM `model_prices_and_context_window.json` (bundled snapshot merged with fetched data).
@@ -68,9 +63,7 @@ final class ModelPricing: Sendable {
         return rates
     }
 
-    /// The secondary catalog is consulted only after the whole primary lookup misses, like ccusage —
-    /// models.dev aggregates resellers whose rates can differ, so LiteLLM wins whenever it knows the
-    /// model at all, and models.dev answers exact ids only (see the fuzzy note on the type).
+    /// Consults models.dev only after the full LiteLLM lookup misses, and only by exact id.
     private func lookup(_ name: String) -> ModelRates? {
         if let entry = supplement.pricing[name] { return entry }
         if let exact = primary.findExact(name) { return exact.rates }

@@ -85,13 +85,9 @@ struct ProviderAccountRecord: Codable, Equatable, Sendable {
     /// Set by a future "Remove Account…". A tombstoned account is never resurrected by rescans.
     var removedTombstone: Bool = false
 
-    /// The name a card carries without a rename. One active account keeps the stock family name;
-    /// when discovery finds siblings, every account — including the bare-id/default card — carries
-    /// its full account label so none is the ambiguous odd one out. A missing label falls back to an
-    /// identity-derived short-hash id (owner decision 2, one rename away from good).
-    ///
-    /// Never contains `customLabel` — this is what gets baked into the launch `Provider`, and baking
-    /// a rename there is how stale-name bugs are born.
+    /// Default card name without a user rename: bare family name when alone, or disambiguated with
+    /// the account label (falling back to the short-hash ID) when multiple siblings are active.
+    /// Excludes `customLabel` so renames are resolved dynamically rather than baked at launch.
     func derivedDisplayName(disambiguating: Bool) -> String {
         guard disambiguating else { return family.capitalized }
         guard let label = label?.nilIfEmpty else {
@@ -105,10 +101,8 @@ struct ProviderAccountRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// The account-first registry (`runway.providerAccounts.v1`). Reconciled at every launch from the
-/// default-home identity reads and the config-dir scan; authoritative from day one — there is no
-/// parallel card model to drift from. Extra account cards render straight from these records, and
-/// the UI observes it live for renames (`customLabel`).
+/// Persisted account registry (`runway.providerAccounts.v1`), reconciled at launch from default-home
+/// identity reads and config-dir scans, and observed live by the UI for custom renames.
 @MainActor
 @Observable
 final class ProviderAccountsStore {
@@ -116,9 +110,8 @@ final class ProviderAccountsStore {
 
     private let defaults: UserDefaults
     private(set) var records: [ProviderAccountRecord]
-    /// Record ids observed during this launch's discovery pass. This is deliberately not persisted:
-    /// an old account record remains available for customization/history, but must not make a lone
-    /// currently discovered account use a disambiguated default name.
+    /// Record IDs observed during this launch (not persisted so inactive records do not trigger
+    /// disambiguated names for a lone active account).
     @ObservationIgnored private var activeRecordIDs: Set<String> = []
 
     init(defaults: UserDefaults = .standard) {
@@ -318,11 +311,8 @@ final class ProviderAccountsStore {
         persist()
     }
 
-    /// The bare family id when free (the migration-killing rule: the first account observed at the
-    /// default home IS the existing card), else an identity-derived `family@<hash8>` id. Only an
-    /// account observed at the family's DEFAULT home may claim the bare id — that id's runtime reads
-    /// the default home, so handing it to a custom-config-dir account would point the existing card
-    /// at a login it can't read.
+    /// Assigns the bare family ID to the first account observed at the family's default home;
+    /// all other accounts receive an identity-derived `family@<hash8>` ID (salted on hash collision).
     private static func availableID(for observation: AccountObservation, in records: [ProviderAccountRecord]) -> String {
         let observedAtDefaultHome = observation.sources.contains { $0.kind == .defaultHome }
         if observedAtDefaultHome, !records.contains(where: { $0.id == observation.family }) {

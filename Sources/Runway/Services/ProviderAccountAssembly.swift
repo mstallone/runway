@@ -2,7 +2,7 @@ import Foundation
 
 /// One extra Claude account card to build this launch: a custom-config-dir login found on this
 /// computer whose account is distinct from the default card's. Cards render only while their source
-/// is found (owner decision 4) — a record with no finding this launch simply builds no card.
+/// is found on disk.
 struct ClaudeAccountCard: Equatable, Sendable {
     /// The account's stable record id (`claude@ab12cd34`) — the card id everywhere: layout, cache,
     /// CLI/API matching.
@@ -19,9 +19,9 @@ struct ClaudeAccountCard: Equatable, Sendable {
     var extraLogRoots: [URL] = []
 }
 
-/// One Codex account card to build this launch. Unlike the Phase 2 Claude plan, this includes the
-/// account occupying the default home: a later login swap can move the default source to an
-/// `@`-suffixed record while the original bare-id account remains stable in another home.
+/// One Codex account card to build this launch, including the account occupying the default home so
+/// a login swap can move the default source to an `@`-suffixed record while keeping bare-id accounts
+/// stable in another home.
 struct CodexAccountCard: Equatable, Sendable {
     var id: String
     var displayName: String
@@ -53,7 +53,7 @@ struct ProviderAccountAssembly {
     /// The standard Claude runtime's title. A resolved default account uses its derived account
     /// title; an identity-less ambient token gets an explicit source title instead.
     var claudeDefaultDisplayName: String?
-    /// Same-account custom config dirs discovered for the DEFAULT card's login: extra spend-log
+    /// Same-account custom config dirs discovered for the default card's login: extra spend-log
     /// roots for the default scanner, never extra credentials.
     var defaultClaudeExtraLogRoots: [URL] = []
     /// Codex cards found this launch, including the resolved default-home account when there is one.
@@ -75,16 +75,10 @@ struct ProviderAccountAssembly {
         accountsStore: ProviderAccountsStore? = nil,
         waitsForLoginShell: Bool
     ) async -> ProviderAccountAssembly {
-        // The identity read needs the login shell's exports (CLAUDE_CONFIG_DIR/CODEX_HOME name the
-        // default homes), and it reads them through the very same reader the provider auth stores
-        // use — `ProcessEnvironmentReader`, which pins identity-relevant keys to the persisted
-        // shell-environment snapshot for the whole session, so identity and usage resolve the same
-        // homes no matter when the async capture lands. The one unreadable state is a genuinely
-        // FIRST Finder/Dock launch: capture still cold and no snapshot persisted yet — a
-        // shell-exported home override would be invisible, so that family's read must be skipped
-        // rather than misread as "no override". The skip is per family: a family whose home override
-        // is already visible in the process environment (a terminal launch, `launchctl setenv`)
-        // doesn't need the shell layers at all and still resolves.
+        // Identity discovery reads home overrides (`CLAUDE_CONFIG_DIR`/`CODEX_HOME`) through
+        // `ProcessEnvironmentReader` so identity and usage resolve the same homes. On a first GUI
+        // launch with a cold shell capture and no persisted snapshot, skip any family whose override
+        // is not already in the process environment rather than misreading it as unset.
         let shellFactsReadable = !waitsForLoginShell
             || LoginShellEnvironment.shared.capturedSuccessfully
             || ShellEnvironmentSnapshotStore.launchSnapshot != nil
@@ -101,20 +95,15 @@ struct ProviderAccountAssembly {
             return ProviderAccountAssembly(identityKeysByCard: [:])
         }
         let codexIdentityCache = CodexHomeIdentityCache(defaults: defaults)
-        // A non-capturing environment reader: the readout runs off the main thread, where a cold
-        // login-shell read would block on the bounded 5s capture — on the main thread it returned
-        // nil immediately, and launch discovery must keep exactly those semantics (identity keys
-        // read the persisted snapshot either way).
+        // Non-capturing reader so off-main discovery returns immediately without blocking on a cold
+        // 5s shell capture; identity keys still read the persisted launch snapshot.
         let environment = ProcessEnvironmentReader(blocksOnShellCapture: false)
         let observer = DefaultAccountObserver(
             environment: environment, codexIdentityCache: codexIdentityCache
         )
         let claudeDiscovery = ClaudeConfigDirDiscovery(environment: environment)
         let codexDiscovery = CodexHomeDiscovery(environment: environment, identityCache: codexIdentityCache)
-        // The observation + discovery half is pure filesystem/keychain IO (up to ~0.8s of directory
-        // walks and non-interactive keychain probes). Run the two family chains concurrently off
-        // the main actor, then assemble on it — before this split, all of that IO ran synchronously
-        // on the main actor and delayed the menu-bar icon.
+        // Run filesystem/keychain discovery concurrently off the main actor, then assemble on main.
         var assembly = await make(
             observer: observer,
             accountsStore: accountsStore ?? ProviderAccountsStore(defaults: defaults),
@@ -150,9 +139,8 @@ struct ProviderAccountAssembly {
         )
     }
 
-    /// The environment variable that relocates each family's default home — the fact whose
-    /// invisibility (shell layers unreadable AND not in the process environment) makes that family's
-    /// identity read unsafe on a first launch.
+    /// Environment variable that relocates each family's default home; if shell layers are
+    /// unreadable and this key is absent from the process environment, identity lookup is skipped.
     private static let homeOverrideKeys: [String: String] = [
         "claude": "CLAUDE_CONFIG_DIR",
         "codex": "CODEX_HOME",
@@ -186,7 +174,6 @@ struct ProviderAccountAssembly {
                 ))
                 AppLog.info(.config, "accounts: \(family) default identity resolved (\(ProviderAccountID.make(family: family, identityKey: identityKey)))")
             case .unresolved(let reason):
-                // The soak signal for later phases: how often a real login can't name its account.
                 AppLog.info(.config, "accounts: \(family) default identity unresolved — \(reason)")
             case .absent:
                 AppLog.debug(.config, "accounts: \(family) has no default login")
@@ -344,10 +331,8 @@ struct ProviderAccountAssembly {
                 continue
             }
             guard record.id != "claude" else {
-                // The bare record's account has moved out of the default home into a config dir
-                // while another login occupies the default. The bare CARD is the default home's
-                // runtime, so this record can't render under its own id this launch. Proper swap
-                // support re-points this in Phase 4; until then the parked account stays hidden.
+                // The bare record's account moved to a config dir while another login occupies the
+                // default home; keep it hidden because the bare card id belongs to the default runtime.
                 AppLog.warn(.config, "discovery: the claude record's account now lives in a config dir; its card is unavailable until swap support lands")
                 continue
             }
@@ -427,10 +412,9 @@ struct ProviderAccountAssembly {
         )
     }
 
-    /// An unverified keyring home stays hidden this launch. A user-attended Refresh All may read its
-    /// exact item so a valid provider-owned identity can be fingerprint-bound for the next launch.
-    /// This is deliberately never called from launch or the CLI: hidden homes must not create an
-    /// unattended secret read or approval dialog.
+    /// Binds hidden unverified Codex keyring homes during a user-attended Refresh All so their
+    /// cards appear on the next launch. Never called from launch or the CLI so hidden homes cannot
+    /// trigger unattended secret reads or approval dialogs.
     func startCodexIdentityBindingTask() -> Task<Bool, Never>? {
         guard let codexIdentityCache,
               let codexIdentityWarmKeychain,

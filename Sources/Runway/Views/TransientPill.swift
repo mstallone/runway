@@ -10,8 +10,7 @@ struct TransientPill: View {
     let tint: AnyShapeStyle
     /// Bumped by the caller each time the pill is (re-)shown, so `.id` re-pops the transition.
     let trigger: Int
-    /// The Dashboard share pill floats over scroll content and carries a drop shadow; the Customize
-    /// notice pill sits inline and never had one. Defaults to the shadowed look.
+    /// Adds a subtle drop shadow when floating over scroll content (disabled for inline notices).
     var showsShadow = true
 
     var body: some View {

@@ -194,10 +194,9 @@ final class CodexProvider: ProviderRuntime {
         }
 
         if authStore.needsRefresh(authState.auth) {
-            // The `codex` CLI may have rotated the token on disk since we loaded it. Re-read the live
-            // credential and adopt its (newer) access token. Runway itself never refreshes: the CLI
-            // owns rotation, and a second rotator trips OpenAI's `refresh_token_reused` reuse
-            // detection (issue #516) — the same failure class the Claude read-only change closed.
+            // The `codex` CLI may have rotated the token on disk since we loaded it. Re-read and
+            // adopt any newer token. Runway never refreshes Codex tokens because the CLI owns
+            // rotation and a second rotator trips OpenAI's `refresh_token_reused` detection.
             if let live = authStore.reload(authState),
                let liveToken = live.auth.tokens?.accessToken, !liveToken.isEmpty {
                 authState = live

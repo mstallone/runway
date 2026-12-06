@@ -1,19 +1,11 @@
 import AppKit
 
-/// Arbiter for the app's process-wide activation policy.
+/// Coordinates the app's process-wide activation policy across foreground surfaces.
 ///
-/// Runway is a dockless accessory app, but two surfaces need it temporarily promoted to a regular
-/// app so their windows reliably come to the front and take keyboard focus — plain
-/// `activate(ignoringOtherApps:)` is unreliable while another app is frontmost
-/// (sparkle-project/Sparkle#2889): the Settings window and Sparkle's update UI. The policy is one
-/// process-wide value, so neither surface may own it alone: each acquires a named hold while its
-/// window is up, and the app drops back to `.accessory` only when the last hold releases. Without
-/// this, finishing an update check would demote the app while Settings is still open (the Check
-/// for Updates button lives inside Settings), and closing Settings would demote a live Sparkle
-/// window.
-///
-/// The injected closures keep the policy transitions unit-testable without trying to automate
-/// macOS focus.
+/// Runway runs as a dockless `.accessory` app, which cannot reliably bring regular windows to the
+/// front while another app is active. Foreground surfaces (Settings, Memory, Sparkle update UI)
+/// each acquire a named hold to promote the app to `.regular`, returning to `.accessory` only when
+/// the last hold releases.
 @MainActor
 final class ActivationPolicyCoordinator {
     /// The surfaces that can hold a foreground promotion. Holds are per-surface (a set, not a
@@ -58,9 +50,7 @@ final class ActivationPolicyCoordinator {
         holders.insert(holder)
         let before = activationPolicy()
         let accepted = setActivationPolicy(.regular)
-        // Presentation continues either way: activation and window ordering are the best remaining
-        // fallback when the policy transition is refused, so a refusal is loud in the log (per the
-        // error-handling rules) but never blocks showing the window.
+        // Continue presenting even if policy promotion is refused; log the refusal loudly.
         activate(true)
         let transition = "policy=\(before.rawValue)->\(activationPolicy().rawValue), holds=\(holders.count)"
         if accepted {
@@ -74,8 +64,8 @@ final class ActivationPolicyCoordinator {
         }
     }
 
-    /// Releases the surface's hold. The app returns to the dockless `.accessory` policy only when no
-    /// other surface still needs the front; it deliberately never re-activates anything.
+    /// Releases the surface's hold, returning to `.accessory` only when no other surface holds the
+    /// front. Never re-activates another window.
     func release(_ holder: Holder) {
         holders.remove(holder)
         guard holders.isEmpty else {

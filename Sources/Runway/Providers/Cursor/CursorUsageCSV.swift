@@ -1,9 +1,7 @@
 import Foundation
 
-/// One parsed row from Cursor's CSV usage export. `imputedCostDollars` is the locally priced dollar
-/// amount (server CSV tokens × the shared model pricing); `nil` when no pricing source knows the
-/// model — those rows contribute tokens but flag the day's cost as incomplete. V1 deliberately
-/// drops the upstream actual-cost / CostMode path; this type models only locally imputed cost.
+/// One parsed row from Cursor's CSV usage export. `imputedCostDollars` is locally priced from
+/// exported token counts via `ModelPricing`, or `nil` when the model cannot be priced.
 struct CursorUsageCSVRow: Sendable, Equatable {
     var date: Date
     var model: String

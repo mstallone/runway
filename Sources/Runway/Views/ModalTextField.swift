@@ -96,8 +96,8 @@ struct ModalTextField: NSViewRepresentable {
             bezelStyle = .roundedBezel
             isEditable = true
             isSelectable = true
-            // Set lineBreakMode BEFORE `isScrollable` / `usesSingleLineMode`: assigning a
-            // truncating lineBreakMode afterwards resets `cell.isScrollable` to `false` in AppKit.
+            // Set `lineBreakMode` before `isScrollable`/`usesSingleLineMode`: setting a truncating
+            // lineBreakMode afterwards resets `cell.isScrollable` to `false` in AppKit.
             lineBreakMode = .byClipping
             cell?.wraps = false
             cell?.isScrollable = true

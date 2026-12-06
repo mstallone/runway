@@ -68,8 +68,7 @@ struct TokenBreakdown: Codable, Sendable, Equatable {
 }
 
 extension ModelRates {
-    /// 1-hour cache writes are billed at twice the input rate (ccusage's rule; matches LiteLLM's
-    /// explicit `above_1hr` fields where present).
+    /// 1-hour cache writes bill at 2x the input rate (matching LiteLLM's `above_1hr` fields).
     private static let cacheWrite1hInputMultiplier = 2.0
 
     /// Dollar cost of one request at these rates, applying the request-wide long-context tier and

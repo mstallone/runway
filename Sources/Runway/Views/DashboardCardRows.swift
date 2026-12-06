@@ -2,9 +2,8 @@ import Foundation
 
 // The resolved row models `WidgetGroupedListView` builds each render and draws from.
 
-/// A row's placed widget paired with its resolved descriptor + data, so each `dataStore.data(for:)`
-/// is computed once per render and reused by both the condensing rule and the row. Keyed off the
-/// `PlacedWidget` so `ForEach` identity stays exactly what it was before this was precomputed.
+/// A placed widget paired with its resolved descriptor and data so each render computes
+/// `dataStore.data(for:)` once. Keyed on `PlacedWidget.ID` for stable `ForEach` identity.
 struct ResolvedRow: Identifiable {
     let widget: PlacedWidget
     let descriptor: WidgetDescriptor
@@ -36,9 +35,7 @@ enum DashboardMetricCardRow: Identifiable {
     }
 }
 
-/// One card's rows, resolved once per render: each row's descriptor + data is reused for the
-/// neighbor-aware condensing rule, the header's fade, and the row itself —
-/// `dataStore.data(for:)` used to be recomputed several times per row.
+/// A card's pre-resolved rows for one render pass, shared across condensing, header state, and row views.
 struct ResolvedCard: Identifiable {
     let group: ProviderGroup
     let message: String?

@@ -84,9 +84,8 @@ final class ICloudUsageSyncStore {
     private var writeError: String?
     var serviceError: String? { writeError ?? readError ?? identityError }
     var canRecoverIdentity: Bool { identityIsProvisional && legacyIdentityRecoveryAvailable }
-    /// The subset of `serviceError` that still matters once sync is switched OFF: an unresolved
-    /// identity means this Mac's existing iCloud record could not be removed, and nothing retries
-    /// while sync is disabled — so Settings keeps showing it instead of appearing cleanly off.
+    /// Warning surfaced while sync is disabled (for example, a pending opt-out deletion whose
+    /// identity is still unresolved or failed to delete).
     var disabledStateWarning: String? {
         guard !enabled, pendingOptOutDeletion else { return identityIsProvisional ? identityError : nil }
         // A resolved identity means the deletion itself failed (iCloud offline, say). Blaming the
@@ -179,10 +178,8 @@ final class ICloudUsageSyncStore {
         }
     }
 
-    /// The ONE path that removes this Mac's record from iCloud. The intent is persisted *before*
-    /// the attempt, so a failure — or a crash mid-flight — is remembered and retried instead of
-    /// leaving the user believing they opted out while their record is still there. Returns whether
-    /// the record is now gone.
+    /// Persists the pending opt-out intent before attempting deletion so failures or crashes retry
+    /// until this Mac's CloudKit record is removed. Returns whether deletion succeeded.
     @discardableResult
     private func deleteOwnRecord() async -> Bool {
         defaults.set(true, forKey: Self.pendingOptOutKey)
@@ -272,10 +269,8 @@ final class ICloudUsageSyncStore {
         }
     }
 
-    /// Serializes saves. The store and CloudKit suspend at network awaits, so a second state change
-    /// could otherwise start an overlapping save whose OLDER payload lands last at the server and
-    /// wins. Overlapping requests instead fold into one queued rerun that publishes the latest
-    /// state after the in-flight save finishes.
+    /// Serializes CloudKit saves so overlapping writes fold into one queued rerun instead of
+    /// letting an older payload overwrite a newer one.
     private func writeNow() async {
         guard enabled else { return }
         if writeInProgress {
@@ -292,9 +287,8 @@ final class ICloudUsageSyncStore {
 
     private func performWrite() async {
         guard enabled else { return }
-        // A provisional identity would publish a SECOND record for a Mac that already has one.
-        // Retry the lookup first — a transient storage or legacy-Keychain failure can clear within
-        // the session, and publishing should resume as soon as the durable identity is known.
+        // Retry provisional identity resolution before publishing so this Mac does not publish a
+        // duplicate record under a temporary ID.
         resolveProvisionalIdentityIfNeeded()
         guard !identityIsProvisional else {
             AppLog.warn(.config, "iCloud publish skipped: this Mac's sync identity is unresolved")
@@ -348,9 +342,8 @@ final class ICloudUsageSyncStore {
                 guard enabled, generation == reloadGeneration else { return }
                 documents = UsageHistoryDocument.newestByDevice(result.documents)
                 invalidRecordMessages = result.invalidRecordMessages
-                // While the identity is provisional, this Mac's OWN previous record cannot be
-                // recognized — merging would count its local usage a second time, as if another
-                // device had produced it. Show the peer list, contribute nothing.
+                // While the identity is provisional, this Mac's own record cannot be identified
+                // for deduplication, so display the peer list without merging peer histories.
                 dataStore.setPeerHistoryDocuments(
                     identityIsProvisional ? [] : result.documents,
                     ownDeviceID: deviceID
@@ -486,11 +479,8 @@ final class ICloudUsageSyncStore {
                 )
             }
 
-            // The saved preference is the same id the older Keychain stores held, so on upgrades it
-            // seeds the private file without touching either legacy Keychain path. Legacy recovery
-            // — which can raise a prompt when the login keychain is locked — runs only when BOTH are gone (a
-            // preferences reset), and at most once: after it, either the store holds the id or a
-            // freshly minted one is saved, so no later launch reaches it again.
+            // Seed the private file from the saved preference when present; fall back to legacy
+            // Keychain recovery only when both the file and preference are absent.
             if let saved {
                 try store.writeDeviceID(saved)
                 return DeviceIdentityResolution(

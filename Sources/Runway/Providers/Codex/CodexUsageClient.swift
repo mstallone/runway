@@ -53,13 +53,9 @@ struct CodexUsageClient: Sendable {
         ))
     }
 
-    /// Consumes (claims) one rate-limit reset credit — the protocol the Codex CLI uses, verified live
-    /// and documented in docs/research/codex-reset-credit-claim.md. `redeemRequestID` is the caller's
-    /// idempotency key (a UUID minted once per credit and reused on retry, so a retried claim can never
-    /// burn a second credit — the server answers `already_redeemed`); `creditID` targets exactly one
-    /// credit, never letting the server pick. The outcome rides in the 200 body's `code`
-    /// (reset / already_redeemed / nothing_to_reset / no_credit) — see
-    /// `CodexResetClaimService.outcome(fromConsume:)`.
+    /// Consumes one rate-limit reset credit targeting `creditID` with caller idempotency key
+    /// `redeemRequestID` (reused on retry so the server answers `already_redeemed` instead of
+    /// burning a second credit). See `CodexResetClaimService.outcome(fromConsume:)` for response codes.
     func consumeResetCredit(
         accessToken: String,
         accountID: String?,

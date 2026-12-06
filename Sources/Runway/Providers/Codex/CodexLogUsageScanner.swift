@@ -1,52 +1,30 @@
 import Foundation
 
-/// Builds daily token/cost estimates for Codex by scanning the Codex CLI's local session rollouts
-/// natively (`$CODEX_HOME/sessions/**/*.jsonl` + `archived_sessions/`), replacing the external
-/// `ccusage` CLI.
+/// Builds daily token and cost estimates for Codex from local session rollouts
+/// (`$CODEX_HOME/sessions/**/*.jsonl` and `archived_sessions/`).
 ///
-/// Ports ccusage's Codex adapter semantics:
-/// - Homes come from `CODEX_HOME` (comma-separated), else `~/.codex`. Each home contributes its
-///   `sessions/` and `archived_sessions/` dirs; when both hold the same relative file path the
-///   active `sessions/` copy wins.
-/// - A `turn_context` line updates the session's current model; an `event_msg`/`token_count` line
-///   carries the turn's usage — `last_token_usage` when present, else the delta against the previous
-///   cumulative `total_token_usage`.
-/// - Child sessions (subagents spawned via `thread_spawn`, and forks) replay the parent's entire
-///   `token_count` history at spawn with rewritten timestamps. Those replayed lines are skipped —
-///   they only seed the delta baseline — until the file's first live turn: a `task_started` whose
-///   `started_at` is at or after the child session's own creation time (replayed `task_started`
-///   lines carry the parent's original, older `started_at`). When the child's `session_meta` has no
-///   parseable creation timestamp, the same skip still arms and clears on the first `task_started`
-///   whose `started_at` is at or after that line's own wall-clock second. This is deliberately not
-///   a "same second as spawn" window over `token_count` timestamps: a large parent history takes
-///   multiple seconds to replay, so that heuristic undercuts it (that was the cause of a ~20x
-///   spend inflation).
-/// - A `token_count` line whose cumulative `total_token_usage` is unchanged from the previous line
-///   is a re-emitted stale snapshot, not new usage, and is skipped even when it carries a
-///   `last_token_usage`.
-/// - Early sessions without model metadata fall back to `gpt-5`. The `codex-auto-review` slug stays
-///   visible in usage breakdowns and carries a dated fallback model only for cost estimation.
-/// - Identical events (same timestamp + model + token counts) appearing in multiple files (copied
-///   session logs) count once.
-/// - Cost per event: `(input - cached) x input rate + cached x cache-read rate + output x output
-///   rate`, all x the model's Codex priority multiplier when the session ran on the fast/priority
-///   service tier, or its Ultrafast multiplier (6x, GPT-6 Astra only; other models bill Ultrafast at
-///   their fast rate). The tier is tracked per session from `thread_settings_applied` lines — never from
-///   the current `config.toml`, which would retroactively reprice the whole history when toggled.
-///   Events with no recorded tier price at standard rates. Supported GPT-5.4/5.5/5.6/GPT-6 requests above
-///   272k input tokens use OpenAI's higher rates for the whole request, via `CodexUsagePricing`.
+/// - Homes: `CODEX_HOME` (comma-separated), else `~/.codex`. On duplicate relative paths within a
+///   home, `sessions/` wins over `archived_sessions/`.
+/// - Turns: `turn_context` updates the active model (fallback `gpt-5`); `token_count` emits
+///   `last_token_usage` or the delta from cumulative `total_token_usage`. Unchanged cumulative
+///   totals are stale snapshots and skipped.
+/// - Child sessions (subagents/forks): skip replayed parent `token_count` lines (only seeding the
+///   delta baseline) until the first live `task_started` whose `started_at` is at or after the
+///   child's creation timestamp (or the `task_started` line's own second when creation time is absent).
+/// - Dedup & pricing: identical events across copied files count once; `codex-auto-review` keeps
+///   its label while pricing via a dated fallback model; service tier (`fast`/`priority`/`ultrafast`)
+///   comes from per-session `thread_settings_applied` lines; >272k input requests use long-context
+///   rates via `CodexUsagePricing`.
 ///
-/// An actor for the same reasons as `ClaudeLogUsageScanner`: scans run off the main actor, and a
-/// versioned Application Support cache keyed by path + size + mtime makes both refreshes and relaunches
-/// re-parse only files that changed.
+/// Runs off the main actor with incremental per-file caching by path, size, and mtime.
 actor CodexLogUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Event>
     /// Scoped account cards use a stable per-card parse-cache namespace.
     private let cacheIdentityOverride: String?
-    /// Scoped account cards scan only the homes verified to carry their identity. `nil` preserves
-    /// the historical environment/default resolution for the unresolved fallback card.
+    /// Scoped account cards scan only the homes verified to carry their identity. `nil` uses
+    /// standard environment/default home resolution.
     private let rootsOverride: [URL]?
     /// The last scan's aggregation, reused when nothing changed: same scan revision, same
     /// discovered files, same window start, the same calendar configuration (day keys are
@@ -173,7 +151,7 @@ actor CodexLogUsageScanner {
 
     // MARK: - Discovery
 
-    /// `CODEX_HOME` entries (comma-separated) when set, else `~/.codex` — same as ccusage.
+    /// `CODEX_HOME` entries (comma-separated) when set, else `~/.codex`.
     private func codexHomes() -> [URL] {
         if let raw = environment.value(for: "CODEX_HOME")?.trimmingCharacters(in: .whitespacesAndNewlines),
            !raw.isEmpty {
@@ -185,9 +163,8 @@ actor CodexLogUsageScanner {
         return [homeDirectory().appendingPathComponent(".codex")]
     }
 
-    /// Every rollout `*.jsonl` under each home's `sessions/` and `archived_sessions/` (a home with
-    /// neither is scanned directly, ccusage's fallback). When both dirs of one home contain the same
-    /// relative path, the `sessions/` copy wins — an archived duplicate must not double-count.
+    /// Every rollout `*.jsonl` under each home's `sessions/` and `archived_sessions/` (falling back
+    /// to scanning the home directly when neither exists). On duplicate relative paths, `sessions/` wins.
     private static func sessionFiles(homes: [URL]) -> [JSONLScanning.DiscoveredFile] {
         var files: [JSONLScanning.DiscoveredFile] = []
         var seenDirs: Set<String> = []
@@ -406,8 +383,8 @@ actor CodexLogUsageScanner {
         return nil
     }
 
-    /// Token fields of a `token_count` usage object, tolerating the older field spellings ccusage
-    /// accepts (`prompt_tokens`, `completion_tokens`, `cache_read_input_tokens`, …).
+    /// Token fields of a `token_count` usage object, tolerating older field spellings
+    /// (`prompt_tokens`, `completion_tokens`, `cache_read_input_tokens`, ...).
     /// Codable so `ParseState` can carry the delta baseline across resumed chunks.
     struct RawUsage: Codable, Sendable, Equatable {
         var input: Int
@@ -534,14 +511,8 @@ actor CodexLogUsageScanner {
         return "gpt-5"
     }
 
-    /// `codex-auto-review` release timeline (newest first), from ccusage's embedded snapshot: a
-    /// line dated on/after a release prices as that codex model.
-    ///
-    /// The `gpt-5.6-luna` entry is ours; ccusage's snapshot still stops at gpt-5.5. OpenAI moved
-    /// auto-review onto the GPT-5.6 family when it shipped on 2026-07-09, and the Codex model
-    /// catalog (`~/.codex/models_cache.json`) lists `codex-auto-review` with Luna's exact profile.
-    /// Without this entry every auto-review event since July prices at gpt-5.5 rates, which are 25x
-    /// Luna's across input, cache reads and output alike.
+    /// `codex-auto-review` release timeline (newest first): an event dated on or after a release
+    /// prices as that model (`2026-07-09` onward maps to `gpt-5.6-luna` per `~/.codex/models_cache.json`).
     private static let autoReviewFallbacks: [(releasedOn: String, model: String)] = [
         ("2026-07-09", "gpt-5.6-luna"),
         ("2026-04-23", "gpt-5.5"),

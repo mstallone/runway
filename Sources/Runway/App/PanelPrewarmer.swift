@@ -1,18 +1,11 @@
 import AppKit
 
-/// Pre-warms the menu-bar panel so the first open runs at warm speed.
+/// Pre-warms the menu-bar panel during idle time after launch so the first open renders at warm speed.
 ///
-/// The hidden tree is laid out at panel setup, but nothing RENDERS and the window is never
-/// MATERIALIZED until the first click — so that click used to pay every one-time cost (font glyph
-/// caches, glass materials, CoreAnimation layer construction, and the window server creating the
-/// panel) on top of the normal open: measured ~87ms cold vs ~35ms warm. Two passes after launch
-/// settles move all of it to idle time: the early one (+2s) pays the one-time costs, the later one
-/// (+12s) re-lays-out the content the first refresh batch delivered in between. Each pass is
-/// invisible — offscreen raster via `cacheDisplay`, window ordered front at alpha 0 and straight
-/// back out — and skipped once the user has opened the panel for real.
-///
-/// Split out of `StatusItemController` (which owns show/hide and must stay lean); the controller
-/// only reports the first real open via `noteOpened()`.
+/// Runs two invisible passes (offscreen raster via `cacheDisplay` plus an alpha-0 order-front/out to
+/// materialize the window server surface, fonts, materials, and layers): an early pass at +2s for
+/// one-time costs, and a second pass after the initial refresh batch settles. Skipped once the panel
+/// has been opened for real via `noteOpened()`.
 @MainActor
 final class PanelPrewarmer {
     private let panel: NSPanel
@@ -58,11 +51,8 @@ final class PanelPrewarmer {
             guard let self, !self.hasOpened, !self.panel.isVisible else { return }
             self.prewarm()
 
-            // Second pass: after the launch refresh batch actually completes, so it warms the
-            // content that batch delivered. A fixed +12s assumed the batch was done by then, but a
-            // slow provider (Cursor's CSV export alone budgets 30s) can land later and re-dirty
-            // the tree AFTER the warm-up. Wait out in-flight refreshes, bounded at +60s so a hung
-            // provider can't postpone the pass forever (its snapshot wouldn't change content anyway).
+            // Second pass: wait at least +12s and until in-flight launch refreshes finish (capped at
+            // +60s so a hung provider cannot defer prewarming indefinitely).
             try? await Task.sleep(until: launch + .seconds(12), clock: .continuous)
             while self.isRefreshInFlight(), ContinuousClock.now < launch + .seconds(60) {
                 try? await Task.sleep(for: .milliseconds(500))

@@ -51,21 +51,11 @@ final class SettingsWindow: NSWindow {
     }
 }
 
-/// Owns the standalone Settings window — a real, activating window instead of the old in-popover
-/// screen, so Settings no longer pays the popover's auto-fit morph machinery and the popover no
-/// longer carries the Settings tree.
+/// Owns the standalone Settings window.
 ///
-/// Built for speed and low footprint:
-/// - **Lazy**: nothing exists until the first open — launching the app allocates only this
-///   controller.
-/// - **One pane at a time**: a preferences-style selectable toolbar mounts only the active pane's
-///   SwiftUI tree, so opening Settings lays out a handful of rows, not every section at once (the
-///   in-popover screen needed staged mounting to avoid exactly that first-layout stall).
-/// - **Torn down on close**: `windowWillClose` drops the window and its hosting controller, so a
-///   closed Settings window costs zero CPU and memory — no retained tree, no observers firing while
-///   hidden.
-/// - **Remembered geometry**: per-pane content heights and the window's top-left corner persist, so
-///   every open lands at the right size and place with no first-frame resize.
+/// Built lazily on first open, mounts only the selected toolbar pane's SwiftUI tree, and tears down
+/// the window and hosting controller on `windowWillClose` so a closed window uses no CPU or memory.
+/// Per-pane content heights and the window's top-left corner persist across sessions.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private let container: AppContainer
@@ -99,16 +89,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         super.init()
     }
 
-    /// Shows the window, creating it on first use.
-    ///
-    /// Plain `activate(ignoringOtherApps:)` is unreliable for this dockless accessory app while
-    /// another app is frontmost (sparkle-project/Sparkle#2889 — the same limitation `MenuBarPanel`
-    /// documents): the window can order in behind the frontmost app or never become key, killing
-    /// Esc/⌘W and the shortcut recorder. So Settings holds a foreground promotion via the shared
-    /// `ActivationPolicyCoordinator` for the window's lifetime (a Dock icon shows while Settings is
-    /// open, like during an update session); `windowWillClose` releases the hold, and the
-    /// coordinator restores the accessory policy once no other surface (a live Sparkle update
-    /// window) still needs the front.
+    /// Shows the window, creating it on first use. Promotes the dockless accessory app to `.regular`
+    /// via `ActivationPolicyCoordinator` so the window reliably comes to front and becomes key while
+    /// another app is active; `windowWillClose` releases the hold.
     func show() {
         if window == nil {
             buildWindow()
@@ -213,9 +196,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// error notice or the iCloud device list appearing). Remember it and follow it.
     private func paneContentHeightChanged(_ pane: SettingsPane, _ height: CGFloat) {
         guard pane == selectedPane, height > 1 else { return }
-        // Remember the RAW measured height — the screen cap belongs to whatever display the window
-        // is on when it's applied (`setContentHeight`/`rememberedHeight` clamp at use time), so a
-        // height capped by a small display can't stick after moving to a larger one.
+        // Persist the raw measured height and clamp at use time so a smaller display's cap does not
+        // stick after moving to a larger display.
         defaults.set(Double(height), forKey: Self.heightKey(for: pane))
         // The geometry callback can fire inside a SwiftUI layout pass; resizing the window there
         // would re-enter the same layout. Defer one runloop turn — on a plain open the remembered
@@ -225,17 +207,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
     }
 
-    /// The content height the window is at or currently animating toward. Deduping retargets against
-    /// this — never against the live frame, which sits mid-flight during an animation — is what keeps
-    /// a follow-up measurement with the same value from restarting the resize partway through (the
-    /// visible stutter this replaces).
+    /// The content height the window is at or animating toward. Deduping against this instead of
+    /// the mid-flight live frame prevents a duplicate measurement from restarting an active resize.
     private var targetContentHeight: CGFloat = 0
 
-    /// Resizes the window's content region, keeping the top-left corner fixed like every macOS
-    /// settings window. Animated resizes ride `NSAnimationContext` + `animator()` — the non-blocking,
-    /// eased window animation — not the legacy `setFrame(_:display:animate:)`, whose linear blocking
-    /// NSAnimation visibly stutters with a SwiftUI hosting view re-laying out on every step. A new
-    /// target arriving mid-animation retargets the same animator smoothly instead of snapping.
+    /// Resizes the window's content region with the top-left corner anchored. Uses non-blocking
+    /// `NSAnimationContext` + `animator()` rather than blocking `setFrame(_:display:animate:)` so
+    /// mid-flight retargets animate smoothly alongside SwiftUI layout.
     private func setContentHeight(_ height: CGFloat, animated: Bool) {
         guard let window else { return }
         let clamped = clampedContentHeight(height)
@@ -336,10 +314,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         // surface (a live Sparkle update window) still holds the front.
         activation.release(.settingsWindow)
         window.delegate = nil
-        // Release outside the delegate callback — deallocating an NSWindow while AppKit is still
-        // unwinding its close is the classic over-release crash. Detach the content controller and
-        // toolbar first: the AppKit↔SwiftUI bridge otherwise keeps the closed window (and the whole
-        // pane tree) alive, which is exactly the idle cost this window exists to avoid.
+        // Release asynchronously outside the delegate callback to avoid over-releasing an NSWindow
+        // mid-close, and detach toolbar and content controller so the bridge cannot retain the window.
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.window?.toolbar = nil

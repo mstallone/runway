@@ -1,10 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The row of per-provider quick-link buttons (e.g. "Status", "Console") shown in a provider card's
-/// expanded area. Lays out up to three across; extra links wrap to the next row. Each button opens its
-/// URL in the default browser. Restores the quick-links row from the frozen Tauri edition, adapted to
-/// the native card's expanded area (upstream issue #596 — "bring back provider buttons").
+/// Per-provider quick-link buttons (e.g. "Status", "Console") shown in a provider card's expanded
+/// area, laid out up to three per row. Each button opens its URL in the default browser.
 struct ProviderLinksView: View {
     let links: [ProviderLink]
     /// Matches the metric-row inset so the button row lines up with the rows above/below it.
@@ -12,17 +10,11 @@ struct ProviderLinksView: View {
 
     private let density = DensitySetting.compact
 
-    /// Hard ceiling from upstream #596: never more than three buttons across, regardless of how many
-    /// links a provider ships. Fewer links use fewer columns so a lone button isn't boxed into a third
-    /// of the row.
+    /// Maximum buttons per row; fewer links use fewer columns so a lone button spans full width.
     private static let maxColumns = 3
 
-    /// Eager stacks, deliberately NOT a `LazyVGrid`: this row lives inside the popover's animated
-    /// scroll content, and a lazy container re-resolves its cells against the scroll viewport — when
-    /// a card above this one expands and the content shifts inside the animation, the buttons'
-    /// committed positions reset to the viewport origin, so they visibly flew in from the window top
-    /// instead of gliding down with their card like the (eager) metric rows around them. Laziness
-    /// buys nothing for a handful of buttons; plain stacks keep their positions across the morph.
+    /// Uses eager stacks rather than `LazyVGrid` so buttons hold their positions during animated
+    /// scroll content shifts instead of resetting to the viewport origin.
     var body: some View {
         let columnCount = min(Self.maxColumns, max(1, links.count))
         let rows = stride(from: 0, to: links.count, by: columnCount).map {
@@ -34,8 +26,7 @@ struct ProviderLinksView: View {
                     ForEach(rows[rowIndex], id: \.self) { link in
                         linkButton(link)
                     }
-                    // Invisible fillers keep a partial last row's buttons at the same column width
-                    // as the full rows above — the grid's flexible columns did this implicitly.
+                    // Invisible fillers keep partial last-row buttons aligned to the full-row column width.
                     ForEach(0 ..< (columnCount - rows[rowIndex].count), id: \.self) { _ in
                         Color.clear
                             .frame(maxWidth: .infinity)

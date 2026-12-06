@@ -145,19 +145,10 @@ enum PanelOutsideClickPolicy {
             || context.eventWindowTypeName?.localizedCaseInsensitiveContains("popover") == true
     }
 
-    /// Status-button hit test. Differs from `NSRect.contains(buttonFrame)` in two ways, both needed
-    /// so a click with the cursor slammed against the top of the screen — the natural way to click
-    /// the menu bar — counts as *on* the button (issue #1008):
-    /// - The hit zone extends from the button frame's top edge to the top of the button's screen:
-    ///   the button is a few points shorter than the menu bar (observed live: a 22pt-tall button
-    ///   frame ending at y=1551 in a menu bar whose screen tops out at y=1555), while macOS still
-    ///   routes a click in that strip to the button.
-    /// - Edges are inclusive, where `contains` excludes max edges: a top-pinned cursor reports
-    ///   exactly the screen's `maxY`.
-    /// Without these, the monitor misread a dead-center click on the icon as an outside click: the
-    /// panel dismissed on mouse-down, then the button's mouse-up action toggled it right back open —
-    /// the second click never closed it. The monitor must agree with how macOS routes the click, or
-    /// its dismissal races the button's toggle.
+    /// Status-button hit test matching macOS menu-bar click routing so outside-click dismissal never
+    /// races the button's toggle. Extends the top edge to `screenTop` (macOS routes clicks in the
+    /// gap above the button frame to the button) and uses inclusive max edges because a cursor pinned
+    /// to the top of the screen reports `screen.maxY`.
     static func pointHitsStatusButton(_ point: NSPoint, buttonFrame: NSRect, screenTop: CGFloat?) -> Bool {
         guard !buttonFrame.isEmpty else { return false }
         let top = max(buttonFrame.maxY, screenTop ?? buttonFrame.maxY)

@@ -1,25 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// A hover tooltip that behaves like the native `.help()` tooltip but appears after a delay we control
-/// (the native one waits ~1.5-2s on the first hover, with no public API to shorten) and is anchored
-/// to the hovered item: centered on it horizontally, just above its top edge.
-///
-/// It's drawn in its own borderless, non-activating, click-through `NSPanel` — not a SwiftUI overlay.
-/// A SwiftUI overlay lives inside the popover's window and is clipped to it (and to the dashboard's
-/// scroll view), so it can't float freely the way a tooltip must. The panel sits one level above the
-/// status-item popover (which is `.popUpMenu`): `orderFrontRegardless()` only orders the panel to the
-/// front of its own level, so at the same level a later click that re-fronts the popover would bury the
-/// tooltip behind it (upstream issue #696) — a strictly higher level keeps it above regardless of
-/// front-ordering.
-/// It never becomes key and never activates the app (shown via `orderFrontRegardless()`), which is the
-/// documented carve-out that keeps it from dismissing the transient popover; `ignoresMouseEvents` makes
-/// it click-through so it can't steal the hover that spawned it. The popover closing doesn't move the
-/// cursor or tear down the (surviving) SwiftUI tree, so `HoverTooltips.dismissAll()` clears any live
-/// tooltip from the status-item controller's hide path.
-///
-/// Usage: `.hoverTooltip(_:)` on any hover target. No root container is needed — the panel is a
-/// separate window owned by `TooltipPresenter`.
+/// Custom hover tooltip rendered in a borderless, non-activating, click-through `NSPanel` anchored
+/// above the hovered item. Using a separate panel lets tooltips float outside the popover and scroll
+/// view bounds. The panel sits one window level above `.popUpMenu` so clicking the popover cannot bury
+/// it behind the popover, and never takes key/activation so it does not dismiss the transient popover.
+/// Call `HoverTooltips.dismissAll()` when the popover hides.
 
 extension View {
     /// Shows `text` in a hover tooltip after a short delay, anchored above the hovered item. `nil` or empty
@@ -213,30 +199,14 @@ private final class TooltipPresenter {
     private var pendingID: UUID?
     private var revealTask: Task<Void, Never>?
 
-    /// One consistent dwell before any new tooltip target shows. There's no fast-reshow "quick mode":
-    /// sweeping the cursor across adjacent labels would otherwise flash a burst of tooltips, since once
-    /// one is up every sibling it passes over would reveal near-instantly.
-    ///
-    /// 400ms is a deliberate value, not a guess. It's the overlap of the hover-intent windows in the
-    /// research (Nielsen Norman Group puts reliable intent at 300-500ms of cursor stillness, the
-    /// Müller-Tomfelde dwell study at 350-600ms) and sits on the Doherty threshold (~400ms), the line
-    /// between feeling responsive and feeling slow. The longer 500-700ms defaults in Radix (700),
-    /// Base UI (600), and Windows (500) are tempting for a dense list of targets like these rows, but
-    /// every one of them pairs its long first-reveal delay with an instant reshow for neighbours, and
-    /// that reshow grouping is precisely the quick mode we removed because it caused the sweep cascade.
-    /// Without reshow, every hover (including a deliberate row-by-row read) pays this delay in full, so
-    /// the value belongs at the responsive end of the intent window, not the long end. 300ms sits at the
-    /// floor of that window and fires a little too readily on a slow drag across rows. If deliberate
-    /// neighbour-to-neighbour reading ever feels laggy, raise this to 500ms before reintroducing any
-    /// reshow shortcut, since a tuned reshow risks reopening the original complaint.
+    /// Consistent hover dwell before showing any new tooltip; no instant reshow on siblings so
+    /// sweeping across dense rows does not flash bursts of tooltips.
     private let revealDelay: Duration = .milliseconds(400)
 
-    /// Space between the bubble and the anchor: the panel's bottom edge sits this far above the
-    /// hovered item's top edge (or below its bottom edge when flipped).
+    /// Vertical gap between the bubble and the anchor rect.
     private let anchorGap: CGFloat = 10
 
-    /// Bubble width past which a tooltip wraps onto multiple lines instead of stretching ever wider
-    /// (upstream #696). Sits comfortably under the 320pt popover so a wrapped tooltip never reads as a second panel.
+    /// Maximum bubble width before wrapping; kept below the 320pt popover width.
     private let maxTooltipWidth: CGFloat = 280
 
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
@@ -254,10 +224,7 @@ private final class TooltipPresenter {
         // a fixed width plus `fixedSize(vertical:)` once wrapped), so that equals the size we set and the
         // host can't grow the panel out from under us.
         panel.isFloatingPanel = true
-        // One level above the status-item popover (also `.popUpMenu`): `orderFrontRegardless` only fronts
-        // within a level, so matching it let a popover click bury the tooltip behind it (upstream #696). A strictly
-        // higher level keeps it above. Still click-through + non-activating, and cleared on popover-close,
-        // so it can't steal the hover, dismiss the transient popover, or orphan above a closed one.
+        // One level above `.popUpMenu` so clicking the popover cannot reorder it over the tooltip.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
@@ -354,9 +321,7 @@ private final class TooltipPresenter {
     private func present(_ target: Target) {
         let size = measuredSize(for: target)
         panel.setContentSize(size)
-        // Anchor to the hovered item; fall back to an empty rect at the cursor if the item's view is
-        // already gone (defensive — the target exits on `.onDisappear`), which reproduces the old
-        // cursor-centered placement.
+        // Anchor to the hovered item, falling back to a zero-size rect at the cursor if unmounted.
         let cursor = NSEvent.mouseLocation
         let anchorRect = target.anchor.screenRect
             ?? NSRect(x: cursor.x, y: cursor.y, width: 0, height: 0)
@@ -364,14 +329,9 @@ private final class TooltipPresenter {
         panel.orderFrontRegardless()                   // show without activating the app or taking key
     }
 
-    /// Lays the bubble out at its natural single-line size, then — only when that would run wider than
-    /// `maxTooltipWidth` — re-lays it wrapped, so a long tooltip breaks onto multiple lines instead of
-    /// stretching off-screen (upstream #696) while short ones keep their snug single-line size. Wrapped text is
-    /// laid out at the narrowest width that still fits the same number of lines as the max-width layout
-    /// (found by binary search on the measured height): lines come out roughly equal length and a lone
-    /// orphan word can't hang on the last line — the closest SwiftUI gets to CSS `text-wrap: pretty`
-    /// (there's no public `Text` API for it). A handful of extra layout passes, only at reveal time.
-    /// Leaves `host.rootView` holding whichever bubble it settled on, which is the one shown.
+    /// Measures the bubble at its natural single-line width; if wider than `maxTooltipWidth`,
+    /// binary-searches the narrowest width that keeps the same wrapped line count to balance line
+    /// lengths and prevent orphan words. Leaves the final view installed on `host.rootView`.
     private func measuredSize(for target: Target) -> CGSize {
         func fit(_ view: some View) -> CGSize {
             host.rootView = AnyView(view)

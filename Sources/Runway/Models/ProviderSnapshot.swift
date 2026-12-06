@@ -3,10 +3,8 @@ import Foundation
 /// Latest normalized output for one provider refresh.
 struct ProviderSnapshot: Hashable, Sendable, Codable {
     let providerID: String
-    /// The card title at refresh time — always the baked DERIVED name (renames never reach the
-    /// cache or iCloud). The CLI/API boundary re-resolves it against the account registry at
-    /// respond time (`LocalUsageAPI.State.resolvingDisplayNames`), so human-facing output carries
-    /// renames without persisting them.
+    /// Derived card title at refresh time (custom renames are never persisted into the cache or
+    /// iCloud; CLI/API surfaces resolve them live against the account registry).
     var displayName: String
     var plan: String?
     var lines: [MetricLine]
@@ -26,29 +24,16 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     /// (spend tiles) still loads, so this surfaces as the provider header's amber triangle rather than
     /// blanking the provider. Cached with the snapshot; cleared on the next refresh when the condition resolves.
     var warning: String?
-    /// What the user can actually do about `warning`, which decides whether the header's amber
-    /// triangle is a refresh button or an inert status glyph. Most notices name a fix and then want a
-    /// refresh, so `.refresh` is the default; a notice that tells the user to WAIT — Claude's "manual
-    /// refreshes will make it worse" during an Anthropic rate limit — must mark itself `.wait`, or the
-    /// triangle would offer the exact action its own text warns against.
-    ///
-    /// Optional because snapshots are cached to disk and synced from peer Macs: one written before
-    /// this existed decodes as `nil` and reads as `.refresh` through `resolvedWarningAction`.
+    /// User action for `warning`: `.refresh` makes the header triangle a retry button (default when
+    /// `nil` in cached/synced payloads); `.wait` keeps it inert (e.g., during a rate limit).
     enum WarningAction: String, Hashable, Sendable, Codable {
-        /// A manual refresh can clear the notice (a login awaiting Keychain approval, a token the
-        /// user just renewed in their terminal, a transient failure).
         case refresh
-        /// The notice resolves on its own schedule; refreshing does nothing or actively hurts.
         case wait
     }
     var warningAction: WarningAction?
 
-    /// Whether `warning` is a neutral connect prompt (a credential exists on the machine but hasn't
-    /// been loaded into this process yet) rather than something that needs fixing. The dashboard
-    /// renders it as a Connect affordance instead of the amber warning triangle.
-    ///
-    /// Optional for the same cached/synced-snapshot reason as `warningAction`: older snapshots
-    /// decode as `nil` and read as `false`.
+    /// Whether `warning` is a neutral Connect prompt rather than a warning (`nil` decodes as `false`
+    /// for compatibility with cached/synced snapshots).
     var warningIsConnectPrompt: Bool?
     /// Whether `warning` should replace empty bounded rows with a failure-style card notice.
     /// Defaults to `true` (`nil` reads as `true`) so auth/fetch/rate-limit warnings keep replacing

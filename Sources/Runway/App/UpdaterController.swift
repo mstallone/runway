@@ -87,10 +87,8 @@ final class UpdaterController {
     /// User-initiated check. Shows Sparkle's standard UI (progress, release notes, install prompt).
     func checkForUpdates() {
         guard let controller else { return }
-        // Sparkle 2.9.4 also activates dockless apps with `ignoringOtherApps`, but promote Runway
-        // before handing control over so the activation-policy transition cannot leave Sparkle's
-        // checking window behind the currently active app. The next-runloop handoff mirrors the
-        // workaround verified in sparkle-project/Sparkle#2889.
+        // Promote the dockless accessory app to `.regular` before handing off to Sparkle on the
+        // next runloop turn so its checking window reliably opens in front of other apps.
         activation.acquire(.updaterUI, reason: "user initiated check")
         DispatchQueue.main.async {
             controller.checkForUpdates(nil)
@@ -163,13 +161,9 @@ final class UpdaterUserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
         false
     }
 
-    /// The app runs as an accessory (no Dock icon), so Sparkle's update window would open behind
-    /// everything and without focus. Become a regular app while the update UI is on screen…
-    ///
-    /// Only when Sparkle will actually show that window (`handleShowingUpdate`). For a scheduled
-    /// update we declined above, it passes `false` and shows no window — that's where the banner
-    /// state gets published instead; flipping to `.regular` there would flash a Dock icon with
-    /// nothing behind it — the exact focus-stealing this delegate exists to avoid.
+    /// Promotes the dockless accessory app to `.regular` only when Sparkle is actually showing a
+    /// window (`handleShowingUpdate == true`). Declined scheduled updates publish the in-app banner
+    /// instead so no stray Dock icon appears without a window.
     func standardUserDriverWillHandleShowingUpdate(
         _ handleShowingUpdate: Bool,
         forUpdate update: SUAppcastItem,

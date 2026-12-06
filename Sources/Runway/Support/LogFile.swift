@@ -1,25 +1,12 @@
 import Foundation
 import os
 
-/// Resolves the log file URL and owns a serial, lock-guarded `FileHandle` appender with single-archive
-/// rotation. `@unchecked Sendable` because all mutable state is guarded by an internal `NSLock`, so it
-/// can be written to from any isolation (the `Sendable` provider structs, the `@MainActor` UI, etc.).
-///
-/// Rotation matches the Tauri cap (`.max_file_size(10_000_000)`): when a write would exceed 10 MB the
-/// current file becomes `Runway.1.log` and a fresh `Runway.log` opens — bounding disk to ~20 MB
-/// while keeping one archive of recent history for user-submitted reports (a deliberate, minor
-/// improvement over Tauri's KeepOne, which discards all history). On launch an already-oversize file is
-/// rotated once before the first write. If opening/rotating fails the sink fails loudly to `os.Logger`
-/// at error and disables itself for the session — never crashes, never silently spins.
+/// Thread-safe, lock-guarded file appender with single-archive rotation (`Runway.1.log`) at
+/// `maxBytes` (~20 MB total disk cap). Rotates oversize files on open; on I/O failure, logs to
+/// `os.Logger` and disables itself for the session.
 final class LogFile: @unchecked Sendable {
-    /// The shared production sink. Other code logs through `AppLog`, which writes here. Resolves
-    /// `~/Library/Logs/Runway/Runway.log` via `FileManager`, never hardcoded from `$HOME`; the
-    /// `Logs/Runway` subfolder is a literal (not bundle-id-keyed), so the dev and release builds
-    /// agree on the same file — acceptable since they are separate builds.
-    ///
-    /// A test run gets a per-process temp sink instead: the test suite links this module and logs
-    /// through `AppLog`, and it was writing thousands of fixture refresh/migration lines into the
-    /// user's real log file — poisoning any debugging that reads it.
+    /// Shared log sink (`~/Library/Logs/Runway/Runway.log`), redirected to a per-process temp
+    /// directory during XCTest runs so tests never pollute the user's log file.
     static let shared: LogFile = {
         let environment = ProcessInfo.processInfo.environment
         if environment["XCTestConfigurationFilePath"] != nil
@@ -55,9 +42,9 @@ final class LogFile: @unchecked Sendable {
     private var opened = false
 
     /// - Parameters:
-    ///   - directory: the folder the log file lives in (created on open if missing).
-    ///   - fileName: the log file name (the archive appends `.1` before the extension).
-    ///   - maxBytes: rotation cap; defaults to the 10 MB Tauri cap.
+    ///   - directory: folder containing the log file (created on open if missing).
+    ///   - fileName: log file name (archive inserts `.1` before the extension).
+    ///   - maxBytes: rotation size cap in bytes (default 10 MB).
     init(directory: URL, fileName: String, maxBytes: Int = defaultMaxBytes) {
         self.directory = directory
         self.fileURL = directory.appendingPathComponent(fileName)
