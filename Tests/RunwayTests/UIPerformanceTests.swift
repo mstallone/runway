@@ -221,7 +221,10 @@ final class UIPerformanceTests: XCTestCase {
     func testDashboardClockStartSkipsHalfMinuteInvalidationWithinThirtySeconds() {
         var now = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = DashboardClock(now: { now })
+        // First open establishes the baseline timestamps.
+        clock.start()
         let initialHalfMinute = clock.halfMinute
+        clock.stop()
 
         // Reopen 10s later: `halfMinute` must not change (avoids re-rendering every dated tile).
         now = now.addingTimeInterval(10)

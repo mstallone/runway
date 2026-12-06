@@ -12,6 +12,7 @@ final class DashboardClock {
     private(set) var halfMinute: Date
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var hasStarted = false
 
     init(now: @escaping () -> Date = Date.init) {
         let initial = now()
@@ -24,13 +25,19 @@ final class DashboardClock {
     func start() {
         guard ticker == nil else { return }
         let current = now()
-        let secondElapsed = current.timeIntervalSince(perSecond)
-        if secondElapsed >= 1 || secondElapsed < 0 {
+        if !hasStarted {
+            hasStarted = true
             perSecond = current
-        }
-        let halfMinuteElapsed = current.timeIntervalSince(halfMinute)
-        if halfMinuteElapsed >= 30 || halfMinuteElapsed < 0 {
             halfMinute = current
+        } else {
+            let secondElapsed = current.timeIntervalSince(perSecond)
+            if secondElapsed >= 1 || secondElapsed < 0 {
+                perSecond = current
+            }
+            let halfMinuteElapsed = current.timeIntervalSince(halfMinute)
+            if halfMinuteElapsed >= 30 || halfMinuteElapsed < 0 {
+                halfMinute = current
+            }
         }
         ticker = Task { @MainActor [weak self] in
             while !Task.isCancelled {
