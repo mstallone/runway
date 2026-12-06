@@ -1,18 +1,15 @@
 import CoreGraphics
 
-/// The popover's resolved transparency level. Deliberately discrete (not a continuous slider) so the
-/// precedence rules, the accessibility clamp, and the visual-regression tests stay tractable; a future
-/// level is one more case here.
+/// Discrete popover transparency level resolved from user settings, easter-egg state, and
+/// macOS accessibility flags.
 enum PopoverTransparencyStyle: Equatable, Sendable {
-    /// Today's solid, opaque panel.
+    /// Solid, opaque panel.
     case opaque
-    /// The proper "Increase Transparency": the desktop shows through with system vibrancy, text legible.
+    /// Increase Transparency: behind-window system vibrancy with legible text.
     case increased
-    /// Secret-code easter egg: a loud but **readable** party built on the same translucent foundation as
-    /// `increased` — the blurred desktop shows through, tinted by an animated party gradient, with a
-    /// glowing rim, party meters, and crisp text on frosted cards on top.
+    /// Party Mode: translucent backdrop tinted by an animated gradient with frosted cards.
     case party
-    /// Party + "Drunk Mode": woozy and deliberately barely-readable — blur, pink haze, a spinning sway.
+    /// Party + Drunk Mode: faded, blurred, swaying panel.
     case drunk
 
     /// How the page tray and cards paint their base.
@@ -25,10 +22,8 @@ enum PopoverTransparencyStyle: Equatable, Sendable {
         }
     }
 
-    /// Window-level alpha. Opaque, increased, and party all keep the window fully opaque — the desktop
-    /// shows through via the translucent backdrop, never by fading the window (fading would dim the text
-    /// too). Only drunk deliberately fades the whole window — text and all — into a see-through haze.
-    /// (Tunable; verified live.)
+    /// Window-level alpha. Opaque, increased, and party keep full window opacity (relying on the
+    /// translucent backdrop so text stays crisp); only drunk fades the whole window.
     var windowAlpha: CGFloat {
         switch self {
         case .opaque, .increased, .party: return 1
@@ -44,9 +39,7 @@ enum PopoverTransparencyStyle: Equatable, Sendable {
         }
     }
 
-    /// Whether custom Liquid Glass controls need an adaptive material backing. The opaque tray already
-    /// gives glass a stable base, while Increase Transparency and readable Party Mode can otherwise put
-    /// the control directly over a similarly colored desktop. Drunk Mode remains deliberately faint.
+    /// Whether Liquid Glass controls need an adaptive material backing over translucent surfaces.
     var needsChromeLegibilityBacking: Bool {
         switch self {
         case .increased, .party: return true
@@ -54,13 +47,8 @@ enum PopoverTransparencyStyle: Equatable, Sendable {
         }
     }
 
-    /// The single home for the precedence rules. Reduce Transparency and Increase Contrast are
-    /// accessibility *needs*, not preferences, so they clamp everything to opaque first — neither the
-    /// opt-in "Increase Transparency" toggle nor the secret-code egg may turn the panel translucent or
-    /// fade the window while either is on. The egg being a hidden, user-invoked cheat code doesn't make
-    /// overriding an accessibility setting safe, so it yields too. With the flags off the egg wins (the
-    /// secret code is the readable party, "Drunk Mode" the woozy barely-readable drunk), then the proper
-    /// toggle, then opaque.
+    /// Resolves effective style: Reduce Transparency / Increase Contrast always clamp to `.opaque`,
+    /// followed by secret-code modes, then `increaseTransparency`, then `.opaque`.
     static func resolve(
         increaseTransparency: Bool,
         secretCodeActive: Bool,

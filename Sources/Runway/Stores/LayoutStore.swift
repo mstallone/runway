@@ -10,85 +10,57 @@ final class LayoutStore {
     // stay module-internal below; implementation details used only here remain private.
     var placed: [PlacedWidget]
 
-    /// In-popover navigation (screen, Customize master/detail, screen-switch slide). Its own store so
-    /// screen routing isn't tangled with layout state; the `screen`/`customizeProviderID`/
-    /// `screenSlide*` surface below forwards to it. Private so the forwarding surface stays the ONLY
-    /// spelling — two live paths to the same state invites drift.
+    /// In-popover navigation state; forwarded through the `screen`, `customizeProviderID`,
+    /// and `screenSlide*` properties below.
     private let navigation = PopoverNavigationStore()
 
-    /// Which in-popover screen is showing. Drives the footer buttons, the Esc handler, and the
-    /// popover-closed reset alike.
     var screen: PopoverScreen {
         get { navigation.screen }
         set { navigation.screen = newValue }
     }
-    /// The screen being left plus a per-switch counter, for DashboardView's horizontal slide.
     var screenSlideFrom: PopoverScreen { navigation.screenSlideFrom }
     var screenSlideID: Int { navigation.screenSlideID }
-    /// The provider whose Customize detail (L2) is showing (nil shows the L1 list).
     var customizeProviderID: String? {
         get { navigation.customizeProviderID }
         set { navigation.customizeProviderID = newValue }
     }
-    /// Persisted provider display order (provider IDs). Drives both the dashboard groups and the
-    /// Customize sections, so the user can drag whole providers into the order they want.
+    /// Persisted provider display order for both the dashboard and Customize.
     var providerOrder: [String]
-    /// Persisted metric order within each provider. Toggle switches do not mutate this, so turning a metric on
-    /// or off never makes rows jump around in Customize.
+    /// Persisted metric order per provider; toggling a metric on or off preserves its slot.
     var metricOrderByProvider: [String: [String]]
 
-    /// Descriptor ids pinned to the menu bar. Membership only — display order is derived from the
-    /// provider + metric order above, so pins follow the same sequence shown in Customize. Capped via
-    /// `canPin` to at most `maxPinsPerProvider` applicable pins per provider (the strip stacks a
-    /// provider's values in pairs). Dormant pins for another account type remain in this persisted set.
+    /// Pinned descriptor IDs (membership only; display order follows provider and metric order).
+    /// Capped via `canPin` to `maxPinsPerProvider` applicable pins per provider; dormant pins for
+    /// other account types stay persisted.
     private(set) var pinnedMetricIDs: Set<String>
 
-    /// Descriptor ids that sit below the per-provider "Shown on expand" divider: the dashboard hides
-    /// them behind a caret until the user taps it, and Customize lists them under the divider.
-    /// Membership only — the sequence within each section follows the provider's metric order, like
-    /// pins. A metric keeps its membership while disabled, so re-enabling restores its section.
+    /// Descriptor IDs hidden behind the per-provider expand caret (membership only; order follows
+    /// `metricOrderByProvider`, and membership persists while a metric is disabled).
     var expandedMetricIDs: Set<String>
 
-    /// Provider IDs whose dashboard cards are currently opened with their expanded metrics visible.
-    /// Transient for one open-panel session: closing the popover collapses every card, and a relaunch
-    /// always starts collapsed.
+    /// Provider IDs currently expanded in the open popover (transient; cleared on close).
     private(set) var expandedProviderIDs: Set<String>
 
-    /// The three transient popover pills, each an auto-clearing `TransientNotice` (was three copy-pasted
-    /// value+trigger+clearTask machines). The public `pinLimitNotice`/`shareConfirmation`/
-    /// `customizationNotice` surface below forwards to these, so call sites are unchanged.
     private let pinNotice = TransientNotice<String?>(clearedValue: nil, timeout: .seconds(3))
     private let shareNotice = TransientNotice<Bool>(clearedValue: false, timeout: .seconds(2.5))
     private let customizeNotice = TransientNotice<CustomizationNoticeContent?>(clearedValue: nil, timeout: .seconds(2.5))
 
-    /// Transient explanation for a denied pin attempt; the popover footer renders it in place of the pin
-    /// counter. Set by `notePinDenied`, auto-cleared a few seconds later.
+    /// Transient message shown in the footer after a denied pin attempt.
     var pinLimitNotice: String? { pinNotice.value }
-    /// Bumped on every denied pin click so the footer notice plays its deny shake each time.
     var pinNoticeShakeTrigger: Int { pinNotice.trigger }
 
-    /// Transient "Copied to clipboard" confirmation for the floating pill above the footer.
+    /// Transient "Copied to clipboard" confirmation pill.
     var shareConfirmation: Bool { shareNotice.value }
-    /// Bumped on every successful share so the pill replays its pop-in even on a repeat copy.
     var shareConfirmationTrigger: Int { shareNotice.trigger }
 
-    /// Transient in-Customize notice (e.g. "Starred for menu bar", or the orange cap denial).
+    /// Transient Customize confirmation or denial pill.
     var customizationNotice: String? { customizeNotice.value?.message }
-    /// The notice's tone: `.positive` (green checkmark) or `.notice` (orange denial). Falls back to
-    /// `.positive` once cleared (tone is only read while `customizationNotice` is non-nil, so the
-    /// snap-back is unobservable — message and tone now clear atomically, which the old split state
-    /// machine couldn't guarantee).
     var customizationNoticeTone: CustomizationNoticeTone { customizeNotice.value?.tone ?? .positive }
-    /// Bumped on every present so the pill replays its pop-in even when the same notice repeats.
     var customizationNoticeTrigger: Int { customizeNotice.trigger }
 
-    /// Bounded, app-wide undo stack for layout customization (remove/add a metric, reorder metrics or
-    /// providers, pin/unpin, move across the expand caret). UI-only state (not persisted): undo is a
-    /// within-session affordance, so a relaunch starts fresh. Each entry is a pre-change `LayoutSnapshot`;
-    /// `undo()` pops and restores one.
+    /// Session-scoped undo stack of pre-change `LayoutSnapshot`s.
     private var undoHistory = LayoutUndoHistory()
-    /// True while `undo()` is replaying a snapshot, so the mutations it triggers don't push themselves
-    /// back onto the stack (an undo must not be recorded as a new, separately-undoable action).
+    /// Prevents nested mutations and undo replay from recording duplicate steps.
     private var isApplyingUndo = false
 
     /// Menu-bar display style (Text strip vs. compact Bars). Persisted; defaults to `.text`.
@@ -117,8 +89,7 @@ final class LayoutStore {
         self.registry = registry
         let persistence = LayoutPersistence(defaults: defaults, storageKey: storageKey)
         self.persistence = persistence
-        // Extra account cards seed their family's default metric set, caret split, and menu-bar pins.
-        // The migration baseline remains deliberately un-translated (see `translatedForAccountCards`).
+        // Extra account cards seed their family's defaults; the migration baseline stays untranslated.
         let registryProviderIDs = registry.providers.map(\.id)
         let translatedMetricIDs = DefaultLayout.translatedForAccountCards(defaultMetricIDs, providerIDs: registryProviderIDs)
         let translatedPinnedIDs = DefaultLayout.translatedForAccountCards(
@@ -173,8 +144,7 @@ final class LayoutStore {
         return true
     }
 
-    /// Collapses every open provider card when the menu-bar panel closes. Returns whether anything
-    /// changed so the close lifecycle can be regression-tested without opening an AppKit panel.
+    /// Collapses all expanded provider cards when the popover closes.
     @discardableResult
     func collapseExpandedProviders() -> Bool {
         guard !expandedProviderIDs.isEmpty else { return false }
@@ -184,8 +154,6 @@ final class LayoutStore {
 
     // MARK: - Customize mutations
 
-    /// Toggle a metric on (add to the placed list) or off (remove it). The single seam the Customize
-    /// switches drive, so on/off goes through the same add/remove path the rest of the app uses.
     func setMetricEnabled(_ descriptorID: String, _ enabled: Bool) {
         recordingUndoStep {
             if enabled {
@@ -201,13 +169,10 @@ final class LayoutStore {
         }
     }
 
-    // MARK: - Undo (#603)
+    // MARK: - Undo
 
-    /// Whether there's at least one customization step to walk back. Drives the Customize Undo button's
-    /// presence and the app-wide ⌘Z handler's no-op guard.
     var canUndo: Bool { undoHistory.canUndo }
 
-    /// A snapshot of the current undoable layout state.
     private func currentSnapshot() -> LayoutSnapshot {
         LayoutSnapshot(
             placed: placed,
@@ -219,14 +184,9 @@ final class LayoutStore {
         )
     }
 
-    /// Run a user-facing layout mutation, recording one undo step for it. Snapshots state before the
-    /// change and pushes that snapshot only if the change actually altered the layout — so a no-op
-    /// action (toggling an already-on metric, dropping a row back where it started) doesn't pollute the
-    /// stack with empty steps. Re-entrant calls (a mutation built from smaller ones) and undo replay
-    /// itself coalesce into the single outer step via `isApplyingUndo`.
+    /// Runs a layout mutation and pushes a pre-change undo snapshot if the state actually changed.
+    /// Nested calls and undo replay coalesce via `isApplyingUndo`.
     func recordingUndoStep<T>(_ body: () -> T) -> T {
-        // Already inside an undoable scope (or replaying an undo): just run — the outer scope owns the
-        // single recorded step, and undo must never record itself.
         guard !isApplyingUndo else { return body() }
         let before = currentSnapshot()
         isApplyingUndo = true
@@ -238,9 +198,7 @@ final class LayoutStore {
         return result
     }
 
-    /// Walk back the most recent customization step, restoring the layout to its state just before that
-    /// action. A no-op (returns `false`) when there's nothing to undo. Repeated calls step further back.
-    /// Available app-wide (dashboard context menus and Customize alike), not just on one screen.
+    /// Restores the most recent undo snapshot, returning `false` when the stack is empty.
     @discardableResult
     func undo() -> Bool {
         guard let snapshot = undoHistory.popLast() else { return false }
@@ -250,9 +208,7 @@ final class LayoutStore {
         return true
     }
 
-    /// Restore every undoable field from a snapshot and persist the result. Called by `undo()`.
-    /// Provider card expand/collapse (`expandedProviderIDs`) is deliberately excluded: it's transient
-    /// view state, not a layout edit, so undo must not rewind caret toggles done between steps.
+    /// Restores undoable layout fields and persists them (`expandedProviderIDs` is transient UI state).
     private func restore(_ snapshot: LayoutSnapshot) {
         placed = snapshot.placed
         providerOrder = snapshot.providerOrder
@@ -270,8 +226,7 @@ final class LayoutStore {
 
     // MARK: - Menu bar pins
 
-    /// Per-provider applicable-pin cap is a rendering constraint — the Text strip stacks a provider's
-    /// values two to a column, so a third live value would not fit the menu bar height.
+    /// Text-strip columns stack at most two values per provider.
     static let maxPinsPerProvider = 2
 
     func isPinned(_ descriptorID: String) -> Bool {
@@ -332,37 +287,25 @@ final class LayoutStore {
         pinNotice.present(reason)
     }
 
-    /// Record a successful "Share Screenshot" copy so the floating "Copied to clipboard" pill can
-    /// confirm it. Shown for a couple of seconds then cleared — the success-side counterpart to
-    /// `notePinDenied`'s transient denial notice, with the same lifecycle.
     func presentShareConfirmation() {
         shareNotice.present(true)
     }
 
-    /// Clear any showing "Copied to clipboard" confirmation and cancel its auto-clear task. Called when
-    /// the popover closes so a pill mid-countdown can't reappear stale on the next open — the timer is
-    /// otherwise the only clearer, and the layout store outlives the popover.
+    /// Clears the share confirmation immediately (called on popover close).
     func clearShareConfirmation() {
         shareNotice.clear()
     }
 
-    /// Show a transient in-Customize pill (the floating confirmation above the Customize content).
-    /// `tone` picks the green success style or the orange denial style. Auto-clears after a couple of
-    /// seconds; also cleared on popover close via `clearCustomizationNotice`.
     func presentCustomizationNotice(_ message: String, tone: CustomizationNoticeTone = .positive) {
         customizeNotice.present(CustomizationNoticeContent(message: message, tone: tone))
     }
 
-    /// Clear any showing Customize pill and cancel its auto-clear task. Called when the popover closes
-    /// so a pill mid-countdown can't reappear stale on the next open.
+    /// Clears the Customize notice immediately (called on popover close).
     func clearCustomizationNotice() {
         customizeNotice.clear()
     }
 
-    /// Pin or unpin a metric for the menu bar. Pinning is a no-op when it would exceed the applicable
-    /// cap, so callers can gate the control on the corresponding `canPin` overload and trust this never
-    /// over-pins the current account. Undoable like the other layout actions — the no-op guards mean a
-    /// denied or redundant pin records no step.
+    /// Pins or unpins a metric, enforcing `canPin` for the current applicability predicate.
     func setPinned(_ pinned: Bool, for descriptorID: String) {
         setPinned(pinned, for: descriptorID, matching: { _ in true })
     }
@@ -420,8 +363,6 @@ final class LayoutStore {
     }
 
     func resetToDefault() {
-        // Reset is its own deliberate action, not an undoable layout edit; the recorded snapshots
-        // describe the pre-reset layout, so the undo stack is dropped wholesale here.
         undoHistory.clear()
         placed = defaultMetricIDs
             .filter { registry.descriptor(id: $0) != nil }
@@ -441,35 +382,23 @@ final class LayoutStore {
         persist()
     }
 
-    /// Reset a single provider's customization to default — its enabled metrics, metric order, pins,
-    /// and expanded (caret) membership — while leaving every other provider, and the overall provider
-    /// order, untouched. The per-provider counterpart to `resetToDefault` ("Reset all providers"): same
-    /// per-provider effect, scoped to one `providerID` instead of the whole layout. No-op for an
-    /// unknown provider.
+    /// Resets one provider's metrics, order, pins, and expand split to defaults without affecting
+    /// other providers or overall provider order.
     func resetProvider(_ providerID: String) {
         guard registry.provider(id: providerID) != nil else { return }
-        // A reset is its own action, not an undoable edit. Snapshots are whole-layout, so there's no
-        // per-provider trim to do — clear the stack so undo can't restore into the pre-reset layout.
         undoHistory.clear()
 
-        // This provider's descriptor universe — the membership sets below are all scoped to it.
         let owned = Set(registry.descriptors(for: providerID).map(\.id))
         func defaults(_ ids: [String]) -> [String] {
             ids.filter { owned.contains($0) && registry.descriptor(id: $0) != nil }
         }
 
-        // Enabled metrics: drop this provider's placed widgets, re-seed its default-on set. Other
-        // providers' widgets keep their identity and position; `syncPlacedOrder` re-sorts the whole
-        // list by provider + metric order at the end.
         placed = placed.filter { !owned.contains($0.descriptorID) }
             + defaults(defaultMetricIDs).map { PlacedWidget(descriptorID: $0) }
 
-        // Metric order back to registry order for this provider only.
         metricOrderByProvider[providerID] = registry.descriptors(for: providerID).map(\.id)
         persistMetricOrder()
 
-        // Pins, expanded membership, and the default-expanded-on-enable carry: swap this provider's
-        // entries for its defaults, leaving the rest of each set intact.
         pinnedMetricIDs.subtract(owned)
         pinnedMetricIDs.formUnion(defaults(defaultPinnedMetricIDs))
         persistPins()
@@ -480,10 +409,9 @@ final class LayoutStore {
         persistExpanded()
         persistExpandOnEnable()
 
-        // Default is a collapsed card.
         expandedProviderIDs.remove(providerID)
 
-        syncPlacedOrder() // persists `placed`
+        syncPlacedOrder()
     }
 
     func persist() {

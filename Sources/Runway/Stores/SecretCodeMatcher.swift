@@ -7,14 +7,8 @@ enum SecretCodeKey: Equatable, Sendable {
     case up, down, left, right, a, b
 }
 
-/// Matches the secret transparency code (↑ ↑ ↓ ↓ ← → ← → B A) from a stream of key tokens. Pure value
-/// type, no UI.
-///
-/// Uses an overlapping sliding window: it keeps only the last N tokens and checks them against the
-/// target, so a run of extra keys before a clean entry still matches and the user never has to "start
-/// from empty". `accept` returns `true` exactly on the keystroke that completes the full sequence, then
-/// clears its buffer so the next full entry matches again — which is what lets re-typing the code toggle
-/// the easter egg back off.
+/// Matches the secret transparency sequence (↑ ↑ ↓ ↓ ← → ← → B A) using a sliding window of the
+/// last `target.count` tokens, clearing its buffer on each match so re-entry toggles the mode off.
 struct SecretCodeMatcher {
     /// The canonical secret code.
     static let sequence: [SecretCodeKey] = [.up, .up, .down, .down, .left, .right, .left, .right, .b, .a]

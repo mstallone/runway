@@ -1,12 +1,10 @@
 import AppKit
 import Observation
 
-/// Owns the menu-bar strip's render loop, split out of `StatusItemController`: render the pinned-metrics
-/// strip and re-render whenever anything it reads changes (pins, live data, meter style, menu-bar style).
+/// Renders the pinned-metrics menu-bar strip and re-renders whenever observed inputs change.
 ///
-/// `withObservationTracking`'s `onChange` is one-shot, so each render re-arms it. After the first change,
-/// the next render waits briefly so a burst of snapshot writes collapses into one render with the latest
-/// values — avoiding enough repeated work to make the menu-bar item disappear during a busy refresh.
+/// Re-arms one-shot `withObservationTracking` on every render and debounces updates briefly (50ms)
+/// so bursts of snapshot writes coalesce into a single AppKit update.
 @MainActor
 final class StatusItemImageUpdater {
     private let container: AppContainer
@@ -77,13 +75,9 @@ final class StatusItemImageUpdater {
     }
 }
 
-/// Gates presentations on their way to AppKit: forwards one only when it differs from the last one
-/// actually applied. Re-applying is not free — every apply re-registers the native tooltip tags and
-/// runs a layout pass on the status button — and most coalesced renders change nothing visible.
-///
-/// Image comparison is by instance, not by bitmap: `MenuBarStripRenderer` memoizes and returns the
-/// identical `NSImage` for unchanged content, and the privacy/fallback images are singletons, so
-/// identity is a complete "unchanged" signal.
+/// Forwards a presentation to AppKit only when it differs from the last applied one, avoiding
+/// redundant button layout and tooltip re-registration. Compares images by object identity because
+/// `MenuBarStripRenderer` memoizes unchanged renders and privacy/fallback images are singletons.
 @MainActor
 final class StatusItemPresentationGate {
     private let apply: (MenuBarStripPresentation) -> Bool

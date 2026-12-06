@@ -1,14 +1,9 @@
 import Foundation
 
-/// Discovery pass for the Memory Explorer: finds every harness config home that keeps memory or
-/// instruction files on this machine and describes what is inside, without loading file bodies
-/// into the result. Mirrors `ClaudeConfigDirDiscovery`'s shape — injected environment/file/directory
-/// access, a wall-clock budget, and a notes trail — so it runs the same way on fakes in tests.
-///
-/// Discovery only: file contents are read just enough to decorate titles and classify a source as
-/// ready/empty, and Codex's `memories_1.sqlite` is merely RECORDED as present (never opened) —
-/// row listing happens later in `MemoryStore` via `CodexMemoryDatabase`. Homes are NOT
-/// credential-gated: a logged-out harness's memory is still worth showing and editing.
+/// Discovery pass for the Memory Explorer: locates harness config homes with memory or instruction
+/// files under a wall-clock budget without loading full file bodies or opening Codex's
+/// `memories_1.sqlite` (listed later by `MemoryStore` via `CodexMemoryDatabase`). Homes are not
+/// credential-gated.
 struct MemoryInventoryScanner: Sendable {
     var environment: EnvironmentReading
     var files: TextFileAccessing
@@ -398,15 +393,11 @@ struct MemoryInventoryScanner: Sendable {
 
     // MARK: - Grok
 
-    /// `~/.grok/memory/MEMORY.md` global plus `memory/<slug>-<hash8>/MEMORY.md` per project. The
-    /// feature gate is a `[memory]` section in Grok's config.toml, evaluated FIRST: without one
-    /// the source is Memory Disabled even when stale memory files remain on disk (they still
-    /// list — readable is readable — but Grok is not using them). With the gate on and no
-    /// `memory/` directory yet, the files just don't exist — the ordinary No File state, where
-    /// creating MEMORY.md is real (Grok will read it).
+    /// `~/.grok/memory/MEMORY.md` global plus `memory/<slug>-<hash8>/MEMORY.md` per project.
+    /// Evaluated against `[memory]` in `config.toml` first: without it, the source is Memory Disabled
+    /// even if stale files remain on disk; with it enabled and no `memory/` dir yet, it is No File.
     private func grokSource(home: String, notes: inout [String], expired: () -> Bool) -> MemorySource {
-        // An unreadable config is NOT a missing [memory] section: the gate is unknown, so the
-        // source must say so instead of claiming "turned off" — memory may well be on.
+        // An unreadable config is not a missing [memory] section; report unknown state instead of disabled.
         var configUnreadable = false
         let configText = readIfPresent(home + "/config.toml", notes: &notes, failed: &configUnreadable)
         let memoryConfigured = configText.map(Self.grokMemoryConfigured(in:)) ?? false

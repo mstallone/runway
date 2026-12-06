@@ -3,14 +3,9 @@ import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
-/// A click-to-record shortcut field backed by the KeyboardShortcuts store.
-///
-/// This replaces `KeyboardShortcuts.Recorder`, whose NSSearchField needs to become first
-/// responder of a key window to see key presses — focus plumbing that did not work inside the
-/// menu-bar popover on macOS 26+, where this field first lived (clicking it looked focused but
-/// recorded nothing). Recording here uses a local key-event monitor instead, which only needs the
-/// app to be active. The field now lives in the Settings window's General pane. Storage and the global hotkey stay with the
-/// KeyboardShortcuts library (`setShortcut` persists and re-registers automatically).
+/// Click-to-record shortcut field backed by the `KeyboardShortcuts` store. Captures keystrokes via a
+/// local `.keyDown` `NSEvent` monitor (requiring only app activation and a key host window) and
+/// persists/re-registers global hotkeys through `KeyboardShortcuts.setShortcut`.
 struct ShortcutRecorderField: View {
     let name: KeyboardShortcuts.Name
 

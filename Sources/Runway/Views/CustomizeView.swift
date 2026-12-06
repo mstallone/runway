@@ -1,15 +1,8 @@
 import SwiftUI
 
-/// The Customize screen is a two-level master/detail: the provider list (L1) or, when
-/// `layout.customizeProviderID` is set, that provider's detail (L2). The two slide horizontally — L2
-/// enters from the trailing edge, L1 returns from the leading edge — on the same spring. The back
-/// chevron (`PopoverTopBar.customizeBack`) is context-aware: L2 → L1, L1 → dashboard.
-///
-/// Reordering uses `DragGesture` plus local row geometry, kept inside the menu-bar popover instead
-/// of SwiftUI's pasteboard-backed drag/drop (unreliable here). The router owns the scroll view and
-/// the reorder-frame map; L1 and L2 read it for their drag hit-testing and emit frames via
-/// `.reorderFrame`. The `customizeProviderID` route lives in `LayoutStore` so the popover-closed
-/// reset and the Esc handler drive the same state.
+/// Two-level Customize screen: provider list (L1) and provider detail (L2), driven by
+/// `layout.customizeProviderID` so Esc and popover-close resets share one route state. Owns the
+/// scroll container and `ReorderFrameStore` used by L1/L2 `DragGesture` reordering.
 struct CustomizeView: View {
     @Environment(LayoutStore.self) private var layout
     /// Reduce Motion swaps the L1↔L2 slide for a crossfade — see `masterDetailTransition`.
@@ -72,12 +65,8 @@ struct CustomizeView: View {
         }
     }
 
-    /// The L1↔L2 push. Under Reduce Motion the full-width slide is exactly the kind of large
-    /// travel the setting asks to avoid — shortening the curve alone (see `Motion`) wouldn't
-    /// change the distance — so it becomes an instant swap. Deliberately `.identity`, NOT
-    /// `.opacity`: fading composites the whole card tree into a transparency layer where the
-    /// translucent `cardSurface()` materials lose their vibrant backdrop and flash near-white —
-    /// the same regression `DashboardView.modeBody` documents for its screen switch.
+    /// L1/L2 push transition. Under Reduce Motion, swaps via `.identity` rather than `.opacity` so
+    /// translucent `cardSurface()` materials do not composite off-backdrop and flash near-white.
     private func masterDetailTransition(edge: Edge) -> AnyTransition {
         reduceMotion ? .identity : .move(edge: edge)
     }

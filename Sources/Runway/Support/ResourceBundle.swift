@@ -1,17 +1,10 @@
 import Foundation
 
 extension Bundle {
-    /// The bundle carrying Runway's copied resources (provider SVGs, pricing supplement + snapshots).
-    ///
-    /// SwiftPM generates `Bundle.module` for an executable target that only looks two places: next to
-    /// `Bundle.main.bundleURL` (which, for a packaged `.app`, is the app root) and a path into the build
-    /// tree baked in at compile time. Neither resolves in a shipped `.app`, where the resource bundle
-    /// lives in `Contents/Resources` — so `Bundle.module` hits its `fatalError` and the app crashes on
-    /// launch. (A locally built app appears to work only because the baked-in build path still exists on
-    /// the build machine.)
-    ///
-    /// This accessor looks where the resource bundle actually ships first, and only falls back to
-    /// `Bundle.module` for `swift run` / `swift test`, where the build path is valid.
+    /// Bundle carrying Runway's copied resources (provider SVGs, pricing supplement and snapshots).
+    /// Searches packaged `.app` resource locations before falling back to `Bundle.module` for
+    /// `swift run` / `swift test` (SwiftPM's generated `Bundle.module` checks only the app root and
+    /// compile-time build tree, which crashes in shipped `.app` bundles).
     static let runwayResources: Bundle = {
         let bundleName = "Runway_Runway.bundle"
         let containingAppResources = Bundle.main.executableURL
@@ -29,10 +22,7 @@ extension Bundle {
             if isValidRunwayResourceBundle(bundle) {
                 return bundle
             }
-            // `Bundle(url:)` succeeds for ANY directory at the path, not only a real resources bundle.
-            // A stale/empty same-named directory left by an earlier build would otherwise shadow the
-            // real one and make every resource URL nil (SF-Symbol icon fallbacks + a thrown Cursor
-            // manifest). Skip it loudly and keep searching the remaining bases.
+            // `Bundle(url:)` succeeds for any directory; validate sentinel contents before accepting.
             AppLog.warn(.config, "ignoring resource bundle at \(base.lastPathComponent): missing expected resources")
         }
         return .module

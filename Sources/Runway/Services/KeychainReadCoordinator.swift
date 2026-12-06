@@ -1,13 +1,12 @@
 import Foundation
 
-/// Why a coordinated Keychain read failed, recorded by the read that observed the failure. The
-/// three cases need three different presentations: a deferred read is a NEUTRAL state (nothing is
-/// broken and nothing was denied — the automatic path simply refuses to read foreign secrets, so
-/// the user is offered a Connect action), a denial is a warning naming the approval fix, and an
-/// unreadable keychain is a warning approval cannot fix.
+/// Why a coordinated Keychain read failed. Each case maps to a distinct UI state: a deferred read
+/// is neutral (the automatic path refuses to read foreign secrets, offering a Connect action),
+/// a denial shows a warning naming the approval fix, and an unreadable keychain cannot be fixed by
+/// ACL approval.
 enum KeychainReadFailure: Equatable, Sendable {
-    /// The item exists, but the automatic path deliberately did not request its secret — a manual
-    /// (user-attended) read is the only path that may. Not an error and not a denial.
+    /// The item exists, but the automatic path did not request its secret; only a manual
+    /// (user-attended) read may. Neither an error nor a denial.
     case manualReadDeferred
     /// securityd rejected an attempted secret read: the item's ACL denies Runway, or the user
     /// declined the approval dialog.
@@ -17,29 +16,16 @@ enum KeychainReadFailure: Equatable, Sendable {
     case unreadable
 }
 
-/// Process-wide gate for the in-process reads of ACL-protected Keychain items belonging to other
-/// apps: everything read through `SecurityKeychainAccessor`, plus the Safe Storage keys Claude
-/// Desktop and Sakana decode themselves (via `externalRead`). Runway-owned durable values stay in
-/// its private Application Support directory and deliberately remain outside this coordinator. It exists to keep
-/// Runway's Keychain traffic minimal and bounded when `securityd` is slow, wedged, or showing an
-/// approval dialog (the 2026-08-03 incident):
+/// Process-wide coordinator for foreign ACL-protected Keychain reads (`SecurityKeychainAccessor`
+/// and Safe Storage via `externalRead`; Runway-owned state lives in Application Support):
 ///
-/// - **Change-gated manual reads.** An explicit user action reads the secret and caches it in memory.
-///   Automatic refreshes probe the item's non-secret attribute fingerprint and reuse that cached
-///   value for the rest of the process while the fingerprint is unchanged; they never request foreign
-///   secret data. A changed fingerprint or a new process asks the user to refresh manually again.
-/// - **Single-flight.** Concurrent readers of the same service/account (multiple Claude cards, the
-///   default-account observer) share one underlying read. A caller never waits more than
-///   `inFlightWait` on someone else's read: a background caller then reports `.unavailable` rather
-///   than stacking blocked calls onto a wedged `securityd`, and an interactive caller proceeds with
-///   its own read — the user explicitly asked, and manual recovery must not hang behind the very
-///   wedge it exists to clear.
-/// - **Circuit breaker.** After a failed or denied read, non-interactive reads of that item are
-///   answered `.unavailable` locally — no Keychain traffic — until the item's fingerprint changes,
-///   the revalidation interval elapses, or an explicit interactive (manual-refresh) read succeeds.
-///
-/// Cached secrets live only in this process's memory, exactly like the credential states the
-/// providers already hold between refreshes.
+/// - **Change-gated manual reads:** manual actions cache secrets in memory; automatic refreshes
+///   check non-secret attribute fingerprints and reuse unchanged entries without reading secrets.
+/// - **Single-flight:** concurrent readers share one flight per item bounded by `inFlightWait`;
+///   timed-out background callers return `.unavailable`, while interactive callers proceed.
+/// - **Circuit breaker:** after a failure or denial, non-interactive reads return `.unavailable`
+///   locally without touching Keychain until `revalidateAfter` elapses (which also catches
+///   fingerprint changes) or a manual read succeeds.
 final class KeychainReadCoordinator: @unchecked Sendable {
     static let shared = KeychainReadCoordinator()
 
@@ -77,24 +63,19 @@ final class KeychainReadCoordinator: @unchecked Sendable {
 
     private let condition = NSCondition()
     private var entries: [Key: Entry] = [:]
-    /// Hands every read a start ticket, so a store can be ordered by when its read BEGAN rather
-    /// than when it finished. Two overlapping reads would otherwise be indistinguishable, and the
-    /// first to finish would win even when it is the older, staler one.
+    /// Start ticket per read so stores order by read start rather than finish time, preventing an
+    /// older wedged read from clobbering a newer recovery.
     private var nextSequence = 0
-    /// The start ticket of the read whose outcome each item currently holds. A store from an older
-    /// read is dropped: a wedged read finishing after a newer one already recovered the item must
-    /// not clobber the fresher entry.
+    /// Start ticket of the read whose outcome each item currently holds.
     private var storedSequences: [Key: Int] = [:]
     private var inFlight: Set<Key> = []
-    /// Why an item's last read failed. Captured from the read's own outcome, because a second
-    /// attributes probe cannot recover it — the breaker answers those locally once tripped.
+    /// Last failure category per item, captured from the read outcome because tripped items bypass
+    /// subsequent probes.
     private var lastFailureCategories: [Key: KeychainReadFailure] = [:]
-    /// Interactive reads that never reached securityd because their refresh was cancelled while
-    /// queued. Keyed by READ, not by item: two reads of the same item can overlap, and one read's
-    /// cancellation must never excuse another read's genuine failure.
+    /// Read tickets cancelled while queued before reaching `securityd`, keyed by read rather than
+    /// item so one read's cancellation never masks a concurrent read's failure.
     private var contendedSequences: Set<Int> = []
-    /// Failure categories reported by a read that has not stored its outcome yet, keyed the same
-    /// way and for the same reason — a category belongs to the read that observed the status.
+    /// Failure categories observed by in-flight reads before storing their outcome.
     private var pendingCategories: [Int: KeychainReadFailure] = [:]
     private let inFlightWait: TimeInterval
     private let revalidateAfter: TimeInterval
@@ -110,10 +91,9 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         self.now = now
     }
 
-    /// Background read: serve the cache when the item is unchanged and fresh, honor the breaker,
-    /// otherwise perform `read`. The WHOLE operation — fingerprint probe included — is one flight
-    /// per item: attribute queries are normally instant, but a wedged `securityd` blocks them like
-    /// any other call, so concurrent callers must not stack up inside the probe either.
+    /// Background read: serves the cache when unchanged and fresh, honors the breaker, otherwise
+    /// runs `read`. The fingerprint probe runs inside the same per-item flight because a wedged
+    /// `securityd` blocks attribute queries as well as secret reads.
     func nonInteractiveRead(
         service: String,
         account: String?,
@@ -130,10 +110,8 @@ final class KeychainReadCoordinator: @unchecked Sendable {
             // unavailable — logged, because the wedged call may never produce its own diagnostic.
             let entry = entries[key]
             condition.unlock()
-            // ONLY a value an explicit user action produced. Any background value was cached
-            // against the item as it was BEFORE the stuck read began, and that read may be fetching
-            // a rotation of exactly this secret — serving the cached one would authenticate with a
-            // superseded token.
+            // Only reuse a fresh user-action value here; a background value predates the stuck
+            // flight, which may be reading a rotated secret.
             if let entry, !entry.tripped, entry.fromUserAction, let value = entry.value,
                now().timeIntervalSince(entry.updatedAt) < revalidateAfter {
                 return value
@@ -141,9 +119,8 @@ final class KeychainReadCoordinator: @unchecked Sendable {
             AppLog.warn(.keychain, "keychain read timed out behind a stuck operation for one item; reporting unavailable")
             return .unavailable
         }
-        // Breaker short-circuit BEFORE any Keychain traffic: a freshly tripped entry answers
-        // locally — not even the attribute probe runs — until revalidation is due or the user acts.
-        // Change-detection for tripped items therefore happens on the revalidation cadence.
+        // Breaker short-circuit before any Keychain traffic (including attribute probes) until
+        // `revalidateAfter` elapses or the user triggers an interactive read.
         if let entry = entries[key], entry.tripped,
            now().timeIntervalSince(entry.updatedAt) < revalidateAfter {
             condition.unlock()
@@ -200,13 +177,10 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         return result
     }
 
-    /// Explicit user-action read: reuses a fresh value produced by an earlier user action when the
-    /// fingerprint is unchanged, otherwise performs `read` (which may legitimately prompt). That
-    /// narrow reuse prevents one Refresh All from asking twice when its preparation and provider
-    /// pass target the same item. Success clears the breaker; a thrown denial trips it so background
-    /// refreshes stop re-asking securityd until the item changes or the user acts again. The wait on
-    /// a concurrent read is bounded: past it, this read proceeds anyway — manual recovery must not
-    /// hang behind a wedged background read.
+    /// Explicit user-action read: reuses a fresh user-action value with a matching fingerprint (so
+    /// Refresh All does not prompt twice across preparation and provider passes), otherwise calls
+    /// `read`. Clears the breaker on success, trips it on denial, and proceeds past a timed-out
+    /// in-flight read so manual recovery cannot hang behind a wedged background call.
     func interactiveRead(
         service: String,
         account: String?,
@@ -232,11 +206,8 @@ final class KeychainReadCoordinator: @unchecked Sendable {
             }
         }
 
-        // Inside the flight, like the read itself — see `nonInteractiveRead`. When the flight was
-        // NOT acquired (a stuck background read), the probe is skipped ENTIRELY: it is one more
-        // Security call that can wedge, and `securityd` answering the read is no guarantee the next
-        // query returns. The outcome is then stored without a fingerprint — only the stale-flight
-        // fallback serves those, and the next clean background read re-reads for real.
+        // Skip the fingerprint probe when proceeding past a stuck flight: another Security call
+        // could wedge too. Storing without a fingerprint limits reuse to the stale-flight fallback.
         let fingerprint = acquired ? fingerprint() : nil
 
         // Only another explicit action can satisfy an explicit action. A background value may
@@ -283,15 +254,10 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         }
     }
 
-    /// Single-flight + breaker for a bespoke in-process secret read that does not speak
-    /// `NonInteractiveKeychainRead` — the Safe Storage keys Claude Desktop and Sakana decode
-    /// themselves. Those items are read directly through `SecItemCopyMatching`, so without this they
-    /// would keep starting fresh Security calls behind a wedged predecessor and would never trip a
-    /// breaker after a denial.
-    ///
-    /// Non-interactive callers that cannot take the flight (or whose item is freshly tripped) get
-    /// `unavailable()` thrown without touching Security.framework. Interactive callers proceed past
-    /// a stuck flight — manual recovery must not hang — and a success clears the breaker.
+    /// Single-flight and circuit breaker for direct `SecItemCopyMatching` secret reads (such as
+    /// Claude Desktop and Sakana Safe Storage keys). Non-interactive callers throw `unavailable`
+    /// without touching Security when blocked or tripped; interactive callers bypass a stuck flight
+    /// and clear the breaker on success.
     func externalRead<T>(
         service: String,
         account: String?,
@@ -310,8 +276,7 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         }
         if !interactive, let entry = entries[key], entry.tripped,
            now().timeIntervalSince(entry.updatedAt) < revalidateAfter {
-            // Replay the SAME failure category the original read produced: telling the user to
-            // approve Safe Storage would be wrong advice after, say, an errSecIO outage.
+            // Replay the original read's failure category so outages are not reported as denials.
             let category = lastFailureCategories[key] ?? .unreadable
             condition.unlock()
             throw unavailable(category)
@@ -358,29 +323,18 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         value: NonInteractiveKeychainRead?,
         tripped: Bool
     ) {
-        // This read's OWN observations, taken by sequence — a concurrent read of the same item
-        // cannot consume them. Removed even when the outcome is discarded below, so nothing leaks.
+        // Consume only this read's observations even if the outcome is discarded below.
         let wasContention = contendedSequences.remove(sequence) != nil
         var category = pendingCategories.removeValue(forKey: sequence)
-        // `>=` and not `>`: a read stores at most once, so the only way to match is to be that
-        // same read writing its own outcome.
+        // `>=` allows a read to write its own sequence while rejecting older overlapping reads.
         guard sequence >= storedSequences[key, default: Int.min] else { return }
-        // A cancelled read never reached securityd, so it is no evidence about this item AT ALL:
-        // it must not trip the breaker, but storing even a blank untripped entry would wipe a
-        // cached user-approved value and erase a recorded denial's category (silently softening
-        // the "access declined" warning). Leave the item exactly as it was.
+        // A cancelled read never reached `securityd`: leave existing cache and denial state intact.
         if tripped, wasContention { return }
         storedSequences[key] = sequence
         let failed = tripped
-        // A denial outlives later unattended deferrals of the same item. Once the revalidation
-        // interval lets a background read past the breaker, that read runs with keychain UI
-        // suppressed (or inspects metadata only), so its "deferred" outcome means "securityd would
-        // have had to ask" — no evidence the ACL stopped denying. Letting it land would soften the
-        // denial warning into the neutral Connect state on a 15-minute timer. Only a successful
-        // interactive read (which stores no failure) or a PROVEN item change (both fingerprints
-        // known and different — a rotated login is a new approval question) clears a recorded
-        // denial. The externalRead path never records fingerprints, so a Safe Storage denial
-        // clears only through a successful interactive read.
+        // Preserve a recorded denial across later unattended deferrals until either an interactive
+        // read succeeds or both fingerprints are known and differ (indicating a rotated item).
+        // `externalRead` records no fingerprint, so its denials clear only via interactive success.
         if failed, category == .manualReadDeferred, lastFailureCategories[key] == .permissionDenied {
             let previousFingerprint = entries[key]?.fingerprint
             let provenChanged = fingerprint != nil && previousFingerprint != nil
@@ -416,12 +370,8 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         condition.unlock()
     }
 
-    /// Why the last failed read of this item failed, or `nil` when no failure has been seen.
-    ///
-    /// The category describes a FAILED outcome, so it only answers while the item's stored outcome
-    /// is a failure. Categories are recorded by the read itself, without the sequence check that
-    /// guards the cache, so an older read finishing after a newer recovery can leave one behind —
-    /// this keeps that stale verdict from outliving the failure it described.
+    /// Returns why the last read failed while the item's breaker is tripped, or `nil` otherwise.
+    /// Checking `tripped` prevents a stale category from outliving a newer recovery.
     func lastFailureCategory(service: String, account: String?) -> KeychainReadFailure? {
         let key = Key(service: service, account: account)
         condition.lock()
@@ -430,14 +380,10 @@ final class KeychainReadCoordinator: @unchecked Sendable {
         return lastFailureCategories[key]
     }
 
-    /// Bounded, single-flighted metadata query (existence or fingerprint probes). Such probes are
-    /// prompt-free by construction, but they are still securityd round trips — against a wedged
-    /// securityd they block like any other call, so they must not stack behind a stuck read of the
-    /// same item. Returns nil ("unknown") when the item's flight is stuck past the bounded wait.
-    ///
-    /// Only the PUBLIC probe entry points route through here. The fingerprint the coordinator's own
-    /// read path computes runs inside its already-held flight and must stay raw — routing it back
-    /// through this method would wait on the very flight it holds.
+    /// Bounded, single-flighted metadata query (existence or fingerprint) guarded by the breaker so
+    /// probes do not pile up behind a wedged `securityd`. Returns `nil` ("unknown") when a flight
+    /// times out past `inFlightWait` or the breaker is tripped. Used only by public probe entry
+    /// points; internal fingerprint checks inside read paths run raw under their already-held flight.
     func probe<T>(service: String, account: String?, _ body: () -> T?) -> T? {
         let key = Key(service: service, account: account)
 

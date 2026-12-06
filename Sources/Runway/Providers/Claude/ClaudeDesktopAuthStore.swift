@@ -6,8 +6,7 @@ import Security
 enum ClaudeDesktopCredentialStatus: Sendable, Equatable {
     case notChecked
     case notFound
-    /// The Safe Storage item exists but hasn't been read this process — the neutral connect
-    /// prompt; an automatic refresh deliberately never reads it.
+    /// Safe Storage item exists but hasn't been read this process; automatic refreshes skip it.
     case connectRequired
     /// An attempted (user-attended) Safe Storage read was denied.
     case permissionRequired
@@ -108,8 +107,7 @@ struct ClaudeDesktopSafeStorageKeyReader: ClaudeDesktopSafeStorageKeyReading {
                 let metadataStatus = copyMatching(metadataQuery as CFDictionary, nil)
                 switch metadataStatus {
                 case errSecSuccess:
-                    // The item exists and was deliberately not read. A deferral, not a denial —
-                    // securityd was never asked for the secret, so no permission can be missing.
+                    // Item exists and was left unread; report a neutral deferral rather than a denial.
                     coordinator.recordFailureCategory(ticket, category: .manualReadDeferred)
                     throw ClaudeDesktopCredentialError.manualReadDeferred
                 case errSecItemNotFound:
@@ -136,15 +134,13 @@ struct ClaudeDesktopSafeStorageKeyReader: ClaudeDesktopSafeStorageKeyReading {
                 coordinator.recordContention(ticket)
                 throw ClaudeDesktopCredentialError.keychainFailure(Int(errSecNotAvailable))
             }
-            // EVERY failure throws from inside the flight so the breaker records it — a returning
-            // status would clear the breaker and let the next refresh call Security again. Only a
-            // hit or a definite miss come back for interpretation below.
+            // Throw every failure inside the flight so the breaker records it; only hits and
+            // definite misses return normally.
             switch status {
             case errSecSuccess, errSecItemNotFound:
                 return status
             case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
-                // Remember WHY, so the breaker's later replays keep giving the same advice instead
-                // of degrading a real denial into a generic "couldn't be read".
+                // Record the denial category so later breaker replays preserve the same guidance.
                 coordinator.recordFailureCategory(ticket, category: .permissionDenied)
                 throw ClaudeDesktopCredentialError.permissionRequired
             default:
@@ -170,7 +166,7 @@ struct ClaudeDesktopSafeStorageKeyReader: ClaudeDesktopSafeStorageKeyReading {
 }
 
 enum ClaudeDesktopCredentialError: Error, Sendable {
-    /// The Safe Storage item exists; the automatic path deliberately did not read it. Neutral.
+    /// Safe Storage item exists; automatic refreshes defer reading it (neutral).
     case manualReadDeferred
     /// An attempted (user-attended) Safe Storage read was denied.
     case permissionRequired
@@ -180,11 +176,8 @@ enum ClaudeDesktopCredentialError: Error, Sendable {
     case decryptionFailed(Int32)
 }
 
-/// Reads Claude Desktop's Electron OAuth cache as an externally owned, read-only credential source.
-///
-/// The refresh token is deliberately never decoded into `ClaudeOAuth`: Anthropic rotates refresh
-/// tokens, so using one here would invalidate Claude Desktop's copy. Runway only borrows a currently
-/// valid access token and waits for Desktop to renew it.
+/// Reads Claude Desktop's Electron OAuth cache as an externally owned, read-only source.
+/// Omits refresh tokens because Anthropic rotates them; Runway only borrows a valid access token.
 struct ClaudeDesktopAuthStore: Sendable {
     private static let configRelativePath = "Library/Application Support/Claude/config.json"
     private static let cookieRelativePaths = [

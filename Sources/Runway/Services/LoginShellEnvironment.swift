@@ -1,23 +1,12 @@
 import Foundation
 
-/// A macOS GUI app launched from Finder, the Dock, or `open` inherits only the launchd session
-/// environment — not the variables a user exports in their interactive login shell
-/// (`~/.zshrc`, `~/.zprofile`, `~/.bash_profile`). Provider keys like `OPENROUTER_API_KEY` live
-/// there, so without this they are invisible to a packaged build; they only resolved when the
-/// binary was run straight from a terminal during development (which is why "it worked in dev"
-/// but not in the shipped beta).
+/// Captures the user's interactive login-shell environment (`$SHELL -ilc`) once and caches it so
+/// GUI launches (Finder/Dock, which inherit only launchd's environment) can resolve shell-exported
+/// keys like `OPENROUTER_API_KEY`.
 ///
-/// This captures the login shell environment once, by running the user's `$SHELL` as a login +
-/// interactive shell and reading its `env`, then caches the result. `ProcessEnvironmentReader`
-/// consults it as a fallback after the process environment, so env-var keys resolve in the
-/// bundled app the same way they do from a terminal.
-///
-/// Threading: the capture subprocess never runs (or is waited on) while the state lock is held, so
-/// a cache read can't stall behind it. The **main thread** never triggers the capture — it reads
-/// whatever is cached and otherwise returns `nil`, so opening a provider's API-key editor before the
-/// cache warms can't freeze the UI. Off-main callers (provider refreshes) capture on demand and block
-/// only for the single, one-time spawn, so the first refresh still resolves the key. `prewarm()` kicks the
-/// capture at launch so the cache is normally warm before anything reads it.
+/// The subprocess never runs while `stateLock` is held, and the main thread never spawns or waits on
+/// it (`value(for:)` returns cached-only on main). Off-main callers capture on demand; `prewarm()`
+/// triggers capture at launch.
 final class LoginShellEnvironment: @unchecked Sendable {
     static let shared = LoginShellEnvironment()
 
@@ -67,9 +56,8 @@ final class LoginShellEnvironment: @unchecked Sendable {
         }
     }
 
-    /// Whether a capture has completed AND yielded a plausible environment. A real login shell always
-    /// exports at least `PATH`/`HOME`, so an empty capture means the spawn or parse failed — callers
-    /// must not persist facts (like "no overrides exported") derived from it.
+    /// True when capture completed with a non-empty environment (a real login shell always exports
+    /// at least `PATH`/`HOME`, so an empty map indicates spawn/parse failure).
     var capturedSuccessfully: Bool {
         !(cachedSnapshot() ?? [:]).isEmpty
     }

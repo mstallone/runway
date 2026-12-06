@@ -1,16 +1,9 @@
 import Foundation
 
-/// Reads OpenCode's local SQLite logs (`~/.local/share/opencode/opencode*.db`, all release channels)
-/// for the spend tiles and usage trend. Cookie-free: the per-message `cost` OpenCode writes for its
-/// own hosted gateways is authoritative (Zen models aren't in our pricing snapshots), so it is summed
-/// directly rather than re-priced. Go plan windows come from the usage API, not this scan.
-///
-/// OpenCode 1 logs to the `message` table and OpenCode 2 to `session_message`. An upgraded database
-/// keeps both, with old messages copied into the new table under their original IDs, so both are
-/// read and each message ID is counted once.
-///
-/// A `Sendable` struct (like the Grok scanner), `async` and nonisolated, so the SQLite reads run off the
-/// main actor when the `@MainActor` provider `await`s it.
+/// Scans OpenCode's local SQLite logs (`opencode*.db` across release channels) for spend tiles and
+/// usage trend, summing OpenCode's recorded per-message `cost` directly.
+/// Reads both OpenCode 1 (`message`) and OpenCode 2 (`session_message`) tables, deduplicating by
+/// message ID. Runs off the main actor via nonisolated async methods.
 struct OpenCodeUsageScanner: Sendable {
     /// The OpenCode-hosted providerIDs we track: the Go subscription and the Zen pay-as-you-go gateway.
     /// Both write an authoritative `cost`; other (BYO-key) providerIDs log `cost: 0` and are out of scope.

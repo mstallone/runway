@@ -1,17 +1,9 @@
 import SwiftUI
 
-/// The selected period's split by provider: a share bar or ring with a ranked legend, shared by the
-/// live card and the share-card export so the PNG can't drift from what's on screen. Groups come
-/// ranked by the selected metric from `TotalSpend.projection`, so the chart reads in the same order
-/// the legend reads top-down.
-///
-/// Accounts are grouped under their provider: one segment, one color, and one legend row per
-/// provider, however many accounts it has. A provider with several accounts opens to list them.
-///
-/// A period or metric switch **morphs** the chart: segments are identity-keyed by provider family,
-/// so each one slides and resizes to its new share and never swaps color with a neighbor. Swift
-/// Charts' `SectorMark` can't do that for the ring (it matches sectors by position), so the ring
-/// draws its own `RingSectorShape` per family.
+/// Selected period's Total Spend breakdown (share bar or ring plus ranked legend), shared by the
+/// live card and share-card exports. Accounts are grouped under their provider; ring segments use
+/// `RingSectorShape` keyed by provider family so period/metric switches morph segments in place
+/// without swapping colors (unlike `SectorMark`'s positional matching).
 struct TotalSpendBreakdown: View {
     enum Style {
         case bar

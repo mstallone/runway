@@ -24,26 +24,12 @@ enum LogTag: String, Sendable {
     static func auth(_ id: String) -> String { "auth:\(id)" }
 }
 
-/// The one consolidated logging facility. The user's `LogLevelSetting` is a single floor that governs
-/// BOTH sinks. Each call:
-///   1. drops the line immediately if its severity is below the current floor — before the message is
-///      even built (so the `@autoclosure` truly defers) and before any redaction runs,
-///   2. otherwise runs the message through `LogRedaction.redactLogMessage` as a lightweight last line
-///      of defense, then fans out to a per-category `os.Logger` and a grep-friendly `LogFile` line
-///      (`ISO8601 [LEVEL] [tag] msg`).
+/// Central logger fanning out to per-category `os.Logger` and `LogFile` under a single cached
+/// `LogLevelSetting` floor (refreshed via `reloadLevel()`). Lines below the floor drop before
+/// evaluating `@autoclosure` messages; emitted lines pass through `LogRedaction.redactLogMessage`.
 ///
-/// `redactLogMessage` is URL/body-unaware: any call site that logs a URL or response body MUST
-/// pre-redact it via `LogRedaction.redactURL` / `bodyPreview`.
-///
-/// `os.Logger` has no runtime level gate of its own, so the floor is enforced here for both sinks.
-/// Errors (severity 0) always clear any floor, so they are never suppressed. Raising the level to
-/// Debug in Settings is what surfaces debug lines in both the file and `log stream` (see
-/// `docs/debugging.md`).
-///
-/// The level is cached (not re-read from `UserDefaults` on every call, which would be wasteful on the
-/// hot `[http]`/`[cache]` paths) and refreshed by `reloadLevel()` from the Settings `.onChange` and at
-/// `bootstrap()`. A programmatic `UserDefaults` write outside the picker won't propagate until the next
-/// `reloadLevel()` — acceptable since the picker is the only writer.
+/// `redactLogMessage` is URL/body-unaware: callers logging URLs or response bodies must pre-redact
+/// them via `LogRedaction.redactURL` or `bodyPreview`.
 enum AppLog {
     private enum Level: Int {
         case error = 0
@@ -82,16 +68,13 @@ enum AppLog {
     /// gate actually writes; production uses the shared `~/Library/Logs/Runway/Runway.log` appender.
     nonisolated(unsafe) static var sink: LogFile = .shared
 
-    /// File appends run here, off the caller's thread: a refresh pass emits dozens of lines, and
-    /// each append is a blocking syscall that used to land on whatever thread logged — including
-    /// the main actor. os_log stays synchronous, so a crash still captures the final lines in the
-    /// system log; only the file copy trails by the queue depth. `flushFileSink()` drains it.
+    /// Serial background queue for file appends so blocking disk I/O stays off caller threads.
+    /// `os_log` stays synchronous; call `flushFileSink()` on shutdown to drain pending writes.
     private static let sinkQueue = DispatchQueue(label: "runway.logfile", qos: .utility)
 
     // MARK: - Lifecycle
 
-    /// Open/trim the file, seed the cached level, and emit one startup line. Call FIRST at launch,
-    /// before any other subsystem logs. Idempotent in practice (the file `open()` is idempotent).
+    /// Opens the log file, loads the cached level, and emits one startup line. Call first at launch.
     static func bootstrap() {
         sink.open()
         reloadLevel()

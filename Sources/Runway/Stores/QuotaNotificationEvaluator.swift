@@ -1,14 +1,7 @@
 import Foundation
 
-/// Owns the quota pace-notification subsystem: the per-metric dedup state, the fire/deliver/commit
-/// decision, and the debug trace. Split out of `WidgetDataStore` (which orchestrates refresh + resolves
-/// `MetricLine`s) so the notification concern is self-contained. The store gathers each pass's enabled,
-/// bounded, visible metrics and calls `evaluate`; delivery + the provider display name come in as
-/// closures so this type stays independent of the store's providers.
-///
-/// Deduped per metric per reset window. No-data metrics never fire; bounded level-only metrics can fire
-/// Almost Out, but not pace-based milestones. State for metrics not passed this pass is pruned, so
-/// re-enabling/re-adding a metric starts fresh rather than carrying a stale "already fired" flag.
+/// Evaluates quota pace milestones per metric per reset window, commits dedup state after
+/// successful delivery, and prunes state for metrics removed from the layout.
 @MainActor
 final class QuotaNotificationEvaluator {
     /// One enabled, bounded, visible metric for this pass, already resolved by the store.
@@ -94,9 +87,7 @@ final class QuotaNotificationEvaluator {
         notificationState = nextState
     }
 
-    /// Build and post one milestone notification. The title is the trigger name (matches the Settings
-    /// row), the subtitle is "Provider Metric" so the user knows which quota worsened, and the body is
-    /// the plain-language verdict. Title Case per AGENTS.md. Returns whether delivery succeeded.
+    /// Posts one milestone notification and returns whether delivery succeeded.
     private func deliver(
         _ milestone: PaceMilestone,
         data: WidgetData,

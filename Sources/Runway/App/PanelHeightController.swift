@@ -1,20 +1,12 @@
 import AppKit
 
-/// Owns the menu-bar panel's placement and content-driven height changes. The status-item controller
-/// still owns panel creation and show/hide; this type owns only the height boundary between SwiftUI and
-/// AppKit.
+/// Owns the menu-bar panel's placement and content-driven height changes.
 ///
-/// A height morph never resizes the window at all: `NSWindow.setFrame` forces a synchronous
-/// window-server commit (backing-store reallocation + frame/content sync), and even occasional
-/// mid-interaction resizes stretch the hosting layer for a frame and read as jank. Instead the window
-/// opens **once per session at the screen-clamped maximum height** and stays there; the *visual*
-/// panel — the AppKit backdrop via `onVisualHeightChange`, and SwiftUI's own height-framed,
-/// corner-clipped content — grows and shrinks inside it on SwiftUI's clock. The window's uncovered
-/// region renders fully transparent, and the window server routes mouse events in fully transparent
-/// regions of a borderless non-opaque panel to the window beneath (verified empirically with
-/// `NSWindow.windowNumber(at:)` against this exact panel configuration), so the region neither shows
-/// nor blocks anything. Outside-click dismissal still hit-tests the visual panel rect, not the window
-/// frame (`PanelOutsideClickMonitor`), so a click there closes the popover like any outside click.
+/// The window opens once per session at the screen-clamped maximum height and never calls
+/// `NSWindow.setFrame` during height morphs (avoiding window-server backing-store reallocations).
+/// Instead, the visual panel (backdrop via `onVisualHeightChange` and SwiftUI's height-framed
+/// content) resizes inside it. The transparent lower region passes clicks through and is treated as
+/// outside by `PanelOutsideClickMonitor`.
 @MainActor
 final class PanelHeightController {
     static let panelWidth: CGFloat = 320
@@ -95,11 +87,9 @@ final class PanelHeightController {
         saveHeight(visualHeight, for: currentScreen())
     }
 
-    /// Saves after the close-time hidden settle, when the collapse re-measure has walked the visual
-    /// height down from the value `saveBeforeClosing` recorded. Deliberately not visibility-guarded:
-    /// the panel is already ordered out, and this settled value — not the expanded one — is what the
-    /// next open's remembered guess should be. Call before `finishClosing()`, while the closing
-    /// screen's clamp anchor is still recorded.
+    /// Saves the collapsed height after close-time hidden settle. Runs while the panel is already
+    /// ordered out (so no visibility guard); call before `finishClosing()` while the anchor screen
+    /// is still recorded.
     func saveAfterHiddenSettle() {
         saveHeight(visualHeight, for: currentScreen())
     }
@@ -113,21 +103,14 @@ final class PanelHeightController {
         PanelHeightBridge.invalidate()
     }
 
-    /// Applies whether or not the panel is on screen. Closing collapses every expanded card
-    /// (`collapseExpandedProviders`), and the collapsed re-measure lands while the panel is hidden —
-    /// that apply is what brings the backdrop and the remembered height back down so the next open
-    /// doesn't show the previous session's expanded height. Applying to a hidden panel is just
-    /// backdrop bookkeeping; the window itself never resizes. (Guarding on visibility here also
-    /// poisoned the bridge's duplicate filter: the skipped height was recorded as pushed, so the
-    /// same value was dropped forever after.)
+    /// Updates visual height whether or not the panel is visible so close-time collapse re-measures
+    /// shrink the backdrop and remembered height for the next open. Skipping updates while hidden
+    /// would also desync `PanelHeightBridge`'s duplicate filter.
     private func applyVisualHeight(_ rawHeight: CGFloat) {
         guard rawHeight > 1 else { return }
-        // Deliberately NOT clamped: every target (and the opening guess) is already clamped before it
-        // animates, so per-frame values only leave the range during spring overshoot — and SwiftUI
-        // renders those raw values. Re-clamping here would pin the backdrop at the boundary while the
-        // panel dips past it (visible at a target sitting exactly on the 200pt minimum), splitting the
-        // two bottom edges. Past the maximum both sides clip at the window bounds — the backdrop
-        // because its frame runs past the window, the panel via the host layer mask — so they agree there.
+        // Leave per-frame values unclamped: targets are pre-clamped before animating, so raw values
+        // only exceed bounds during spring overshoot; clamping here would split the backdrop from
+        // SwiftUI's bottom edge at the 200pt minimum (at the max, both clip to the window bounds).
         guard abs(visualHeight - rawHeight) > 0.5 else { return }
         visualHeight = rawHeight
         onVisualHeightChange?(rawHeight)

@@ -81,9 +81,8 @@ struct SystemProcessRunner: ProcessRunning, StdinProcessRunning {
             process.standardInput = stdinPipe
         }
 
-        // Drain both pipes on background queues, started BEFORE the child runs. A child that writes
-        // more than the OS pipe buffer (~64KB) would otherwise block on write, never exit, and trip the
-        // timeout below — reading only after exit deadlocks. (`ps -ax -o command=` alone is ~240KB.)
+        // Start draining both pipes before `run()` so children writing more than the ~64KB pipe
+        // buffer cannot deadlock waiting for reads.
         let output = SubprocessOutput()
         let drained = DispatchGroup()
         let drains = [
@@ -91,9 +90,8 @@ struct SystemProcessRunner: ProcessRunning, StdinProcessRunning {
             PipeDrain(stderrPipe.fileHandleForReading, into: output, isStdout: false, group: drained),
         ]
 
-        // One kernel-level wait instead of a 50ms poll loop: the termination handler trips the
-        // group (registered before `run()` so an instantly-exiting child can't race it), and
-        // `wait` blocks this thread exactly once until exit or the deadline.
+        // Register the termination handler before `run()` so an immediately exiting child cannot
+        // race the wait.
         let exited = DispatchGroup()
         exited.enter()
         process.terminationHandler = { _ in exited.leave() }

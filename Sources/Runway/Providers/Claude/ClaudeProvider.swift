@@ -390,11 +390,8 @@ final class ClaudeProvider: ProviderRuntime {
         )
     }
 
-    /// Fetch live usage with the token exactly as Claude stored it. An expired token gets ONE
-    /// guarded renewal attempt (see `ClaudeTokenRenewal`: reactive-only, write-back-verified,
-    /// single-chain) — the discipline that keeps a second rotator from tripping the server's reuse
-    /// detection. When renewal declines or fails, Runway reports that a `claude` login is needed,
-    /// exactly as before.
+    /// Fetches live usage with the stored token. An expired token gets one guarded renewal attempt
+    /// (`ClaudeTokenRenewal`); if renewal declines or fails, reports that a `claude` login is needed.
     private func fetchLiveUsage(
         state: ClaudeCredentialState,
         allowRenewal: Bool = true

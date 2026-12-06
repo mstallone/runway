@@ -128,12 +128,9 @@ final class CopilotProvider: ProviderRuntime {
 
             let mapped = try CopilotUsageMapper.map(response)
 
-            // An org-managed (token-based-billing) seat has no per-seat percent meter, so the real
-            // usage lives in the org's billing. Look it up there — best-effort: an org admin sees
-            // organization-wide credits and spend, while everyone else gets an explicit managed-account
-            // state. Gated on the mapper's explicit flag, never on `lines` being empty (issue #839).
-            // Appended rather than replacing: `mapped.lines` can already carry the user's own personal
-            // Credits count (issue #1094), which must survive alongside whatever the org lookup adds.
+            // Org-managed (token-based-billing) seats have no per-seat percent meter; query org
+            // billing best-effort using the explicit flag rather than `lines.isEmpty`. Append rather
+            // than replace so any personal Credits line survives alongside org-billing lines.
             var lines = mapped.lines
             if mapped.isOrgManagedSeat {
                 // A second local token may belong to another GitHub account. When Copilot named the
@@ -226,8 +223,7 @@ final class CopilotProvider: ProviderRuntime {
         usesFreeTierQuotas: Bool
     ) -> Set<String> {
         if isOrgManagedSeat {
-            // A personal Credits count (issue #1094) rides along with whichever org outcome applies,
-            // so it maps like any other line instead of being dropped by the managed-badge state.
+            // Preserve any personal Credits line alongside whichever org outcome applies.
             return Set(lines.compactMap { line in
                 switch line.label {
                 case "Credits": "copilot.premium"

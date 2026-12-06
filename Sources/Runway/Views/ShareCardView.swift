@@ -1,16 +1,8 @@
 import SwiftUI
 
-/// An off-screen, branded PNG of one provider's usage, rendered for the right-click "Share Screenshot"
-/// action. It is a static snapshot — no drag grips, spinners, staleness tags, or refresh warnings — that
-/// mirrors what the provider's card currently shows in the popover (respecting whether the caret is
-/// expanded), drawn at the popover's own scale and rasterized at ×4 for a crisp, large share image.
-///
-/// The layout is intentionally not a fixed canvas: the card height grows with its rows, so a collapsed
-/// provider exports a short card and an expanded one a tall one, with little wasted whitespace. The view
-/// takes already-resolved `[WidgetData]` (not a store), so it has no environment dependency and renders
-/// the same way in the app and in tests. It paints an opaque `Theme.traySurface` background (an
-/// `ImageRenderer` has no window backdrop) and forces the appearance via `.environment(\.colorScheme, …)`
-/// so a Light-mode user gets a light card even when the OS is in dark mode.
+/// Off-screen branded snapshot of a provider card for "Share Screenshot", rasterized via
+/// `ImageRenderer`. Takes pre-resolved `[WidgetData]` with no environment dependencies, sizes height
+/// to its rows, paints an opaque `Theme.traySurface` backdrop, and applies `appearance` explicitly.
 struct ShareCardView: View {
     let provider: Provider
     var plan: String?

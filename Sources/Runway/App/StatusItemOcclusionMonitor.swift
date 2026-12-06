@@ -1,15 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Watches the status item for notch occlusion and, while the item is effectively hidden, shows a
-/// small surrogate pill just below the menu bar at the nearest visible notch edge so the app stays
-/// reachable (clicking the pill opens the dashboard). There is no API to move the status item
-/// itself — its x is dictated by the neighbors to its right — so a visible stand-in is the only
-/// way to keep an entry point on screen.
-///
-/// The pill is a borderless non-activating panel like the dashboard's `MenuBarPanel`, but it never
-/// needs to become key: it only forwards a click. It hides again the moment the status item comes
-/// back out of the notch (the user quit another menu-bar app, changed displays, …).
+/// Monitors the status item for notch occlusion: attempts one reposition rescue per episode and, if
+/// the item remains hidden, shows a clickable surrogate pill at the nearest visible notch edge until
+/// the item becomes visible again.
 @MainActor
 final class StatusItemOcclusionMonitor {
     /// Gap between the notch edge and the pill, and between the menu bar and the pill's top.
@@ -195,13 +189,8 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// The pill's face: just the brand glyph in a small capsule — the status item's stand-in, so it
-/// reads (and takes space) like a menu-bar icon, not a widget. Click opens the dashboard; the
-/// context menu offers a way out for users who'd rather live with the hidden status item.
-///
-/// A real `Button`, not a tap gesture: VoiceOver announces it with a name and button role — this
-/// pill is the only visible recovery entry point while the status item is hidden, so assistive
-/// tech must be able to find and activate it.
+/// Surrogate capsule button shown while the status item is hidden behind the notch. Uses a real
+/// `Button` (not a tap gesture) so VoiceOver exposes a named button role as a recovery entry point.
 private struct SurrogatePillView: View {
     let onActivate: () -> Void
     let onDismiss: () -> Void

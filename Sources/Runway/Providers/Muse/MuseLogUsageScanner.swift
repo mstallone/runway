@@ -1,15 +1,10 @@
 import Foundation
 
-/// Builds daily token/cost estimates from Muse Code's local session journals.
-///
-/// Muse writes one append-only `session.jsonl` per session under
-/// `$XDG_DATA_HOME/muse/sessions/YYYY/MM/DD/<id>/` (default `~/.local/share/muse`). Nested
-/// `subagent/*/session.jsonl` files carry their own `model_completed` events and are counted
-/// separately — the parent log does not already include them.
-///
-/// Each usage line is a `model_completed` envelope. Token buckets follow the OpenAI-Responses
-/// convention Muse records: `input_tokens` includes cache reads/writes, and `output_tokens`
-/// already includes reasoning. `goal_usage_attribution` repeats the same totals and is ignored.
+/// Builds daily token and cost estimates from Muse Code session journals under
+/// `$XDG_DATA_HOME/muse/sessions/YYYY/MM/DD/<id>/session.jsonl` (default `~/.local/share/muse`),
+/// including nested `subagent/*/session.jsonl` files. Parses `model_completed` envelopes
+/// (`input_tokens` includes cache reads/writes; `output_tokens` includes reasoning) and ignores
+/// duplicate `goal_usage_attribution` lines.
 struct MuseLogUsageScanner: Sendable {
     var environment: EnvironmentReading
     var homeDirectory: @Sendable () -> URL

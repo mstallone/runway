@@ -1,8 +1,7 @@
 import Foundation
 
-/// Fixed per-million-token prices Sakana publishes for the Fugu variants whose underlying model
-/// routing does not change the rate. Plain `fugu` deliberately has no entry: its price depends on the
-/// routed model pool, which the Codex rollout does not identify.
+/// Fixed per-million-token prices for Fugu variants whose underlying model routing does not change
+/// the rate. Plain `fugu` has no entry because its price depends on the routed model pool.
 enum SakanaFuguPricing {
     struct Rates: Equatable, Sendable {
         var input: Double

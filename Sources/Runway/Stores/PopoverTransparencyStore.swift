@@ -1,11 +1,8 @@
 import AppKit
 import Observation
 
-/// Single source of truth for the popover's transparency: the persisted "Increase Transparency"
-/// preference, the ephemeral secret-code easter-egg state, and the live macOS accessibility flags that
-/// both the proper toggle and the egg must yield to. Both SwiftUI (via `surfaceTreatment`) and the AppKit panel
-/// (`StatusItemController`, via `effectiveStyle`) read this one store, so the SwiftUI surface and the
-/// window can't drift apart.
+/// Popover transparency state: persisted preference, ephemeral easter-egg modes, and live macOS
+/// accessibility flags shared by SwiftUI (`surfaceTreatment`) and AppKit (`effectiveStyle`).
 @MainActor
 @Observable
 final class PopoverTransparencyStore {
@@ -28,14 +25,9 @@ final class PopoverTransparencyStore {
     /// `secretCodeActive`; cleared whenever the egg turns off.
     var drunkMode = false
 
-    /// Whether the popover is currently on-screen (ordered-on). Runtime-transient like `secretCodeActive`
-    /// — never persisted. Set by `StatusItemController` at its `showPanel`/`hidePanel` chokepoints (the
-    /// authoritative on-screen state, flipped synchronously with `makeKeyAndOrderFront`/`orderOut`) and
-    /// read by the SwiftUI egg via `\.popoverIsVisible` to **mount** its animation loops only while
-    /// visible — so a closed popover with the egg still active spends no CPU animating. Deliberately NOT
-    /// derived from occlusion or window key state: a `.canJoinAllSpaces` panel is briefly fully occluded
-    /// mid Space-switch while still following the user on-screen, so an occlusion gate would freeze the
-    /// animation on the very panel the user is now looking at.
+    /// Whether the popover is currently ordered on-screen (set by `StatusItemController`).
+    /// Drives animation mounting so closed popovers spend no CPU; not derived from window occlusion
+    /// because `.canJoinAllSpaces` panels briefly report occluded during Space switches.
     private(set) var popoverShown = false
 
     /// Live system accessibility flags. Read from `NSWorkspace` and refreshed on the change notification.
@@ -123,9 +115,7 @@ final class PopoverTransparencyStore {
         secretCodeActive && (reduceTransparency || increaseContrast)
     }
 
-    /// Accessibility display options post to `NSWorkspace`'s OWN notification center (never `.default`).
-    /// The notification carries no payload, so we ignore it and re-read the flags on the main actor —
-    /// which also sidesteps the non-`Sendable` `Notification` under Swift 6 strict concurrency.
+    /// Observes `NSWorkspace`'s own notification center (not `.default`) for accessibility changes.
     private func startObservingAccessibility() {
         let center = NSWorkspace.shared.notificationCenter
         let name = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification

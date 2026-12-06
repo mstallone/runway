@@ -1,21 +1,13 @@
 import Foundation
 
-/// Net-new, faithful port of the Tauri redaction functions (`src-tauri/src/plugin_engine/host_api.rs`
-/// `redact_value`/`redact_url`/`redact_body`/`redact_log_message`). Pure, `Sendable`, no I/O.
+/// Pure, `Sendable` redaction helpers for log values, URLs, HTTP bodies, and log messages.
 ///
-/// `redactLogMessage` is the lightweight last line of defense every `AppLog` line passes through, but
-/// it is URL- and body-unaware by design (matching the Rust `redact_log_message`). Any caller that logs
-/// a URL or a response body MUST pre-redact it via `redactURL` / `bodyPreview` first — those handle the
-/// query-parameter and JSON-key surfaces `redactLogMessage` deliberately does not.
-///
-/// The regexes reproduce the exact Rust patterns (including the `{12,}` quantifier *after* the
-/// prefix, the optional-quote api-key variant in `redactBody` versus the no-quote variant in
-/// `redactLogMessage`, and the unique `account=` pass). They are compiled once as static `let`s.
+/// `redactLogMessage` is URL- and body-unaware by design, so callers logging a URL or response body
+/// must pre-redact it with `redactURL` or `bodyPreview` (which handle query parameters and JSON keys).
 enum LogRedaction {
     // MARK: - Value masking
 
-    /// Redact a sensitive value to `first4...last4`, or `[REDACTED]` when it is too short to mask
-    /// safely. Character-based (not byte-based) to match Rust's `char` semantics.
+    /// Masks a sensitive value to `first4...last4` (character-based), or `[REDACTED]` if <= 12 chars.
     static func redactValue(_ value: String) -> String {
         let chars = Array(value)
         if chars.count <= 12 {
@@ -28,9 +20,7 @@ enum LogRedaction {
 
     // MARK: - URL
 
-    /// Lowercased substring match list for sensitive query-parameter names (matches Rust's
-    /// `sensitive_params`). A parameter is redacted when its lowercased name *contains* any of these
-    /// and its value is non-empty; the original name casing is preserved.
+    /// Lowercased substring list for sensitive query parameter names (preserves original casing).
     private static let urlSensitiveParams = [
         "key", "api_key", "apikey", "token", "access_token", "secret", "password",
         "auth", "authorization", "bearer", "credential", "user", "user_id", "userid",
@@ -60,7 +50,7 @@ enum LogRedaction {
 
     // MARK: - Body
 
-    /// JSON keys whose values are redacted in a body (matches Rust's `sensitive_keys`).
+    /// JSON keys whose string values are redacted in logged response bodies.
     private static let jsonSensitiveKeys = [
         "name", "password", "token", "access_token", "refresh_token", "secret", "api_key",
         "apiKey", "authorization", "bearer", "credential", "session_token", "sessionToken",
@@ -70,9 +60,8 @@ enum LogRedaction {
         "profileArn", "email", "login", "analytics_tracking_id"
     ]
 
-    /// Redact sensitive patterns in a response body for logging. Five ordered passes, matching the
-    /// Rust `redact_body`: JWT, quoted api-key, devin-session, the 36 JSON keys, then filesystem
-    /// paths. Redact BEFORE any truncation so a secret straddling the cut is still caught intact.
+    /// Redacts JWTs, optionally quoted API keys, Devin session tokens, sensitive JSON keys, and
+    /// filesystem paths. Runs before truncation so secrets straddling the cut are still redacted.
     static func redactBody(_ body: String) -> String {
         var result = body
         result = replaceAll(jwtRegex, in: result) { redactValue($0) }
@@ -94,14 +83,12 @@ enum LogRedaction {
         return result
     }
 
-    /// Redact a body, then truncate to a Character-safe preview with a byte-count suffix. Mirrors the
-    /// Tauri host_api preview (`{}... ({} bytes total)`), measured on the *original* body's UTF-8
-    /// byte length. Any provider that ever needs to log a body MUST route it through here.
+    /// Redacts a response body, then truncates to a UTF-8 character-safe preview with the original
+    /// UTF-8 byte count suffix. Callers logging HTTP bodies must route through here.
     static func bodyPreview(_ body: String, limit: Int = 500) -> String {
         let redacted = redactBody(body)
         guard redacted.utf8.count > limit else { return redacted }
-        // UTF-8 safe truncation: include a character while its STARTING byte offset is < limit,
-        // mirroring Rust's `char_indices().take_while(|(i, _)| *i < limit)` exactly.
+        // UTF-8 character-safe truncation: include each character while its starting byte offset < limit.
         var truncated = ""
         var byteOffset = 0
         for character in redacted {
@@ -114,9 +101,8 @@ enum LogRedaction {
 
     // MARK: - Log message
 
-    /// Lightweight redaction for free-form log messages. Five ordered passes matching the Rust
-    /// `redact_log_message`: JWT, the NO-QUOTE api-key variant, devin-session, the unique `account=`
-    /// pass, then filesystem paths.
+    /// Lightweight redaction for free-form log messages: JWTs, bare API keys, Devin session tokens,
+    /// `account=` values, and filesystem paths. URL- and body-unaware; pre-redact those separately.
     static func redactLogMessage(_ message: String) -> String {
         var result = message
         result = replaceAll(jwtRegex, in: result) { redactValue($0) }
@@ -129,7 +115,7 @@ enum LogRedaction {
         return result
     }
 
-    // MARK: - Compiled patterns (EXACT Rust patterns, compiled once)
+    // MARK: - Compiled patterns
 
     private static let jwtRegex = makeRegex(#"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"#)
     private static let apiKeyQuotedRegex = makeRegex(#"["']?(sk-|pk-|api_|key_|secret_)[A-Za-z0-9_-]{12,}["']?"#)
@@ -149,8 +135,6 @@ enum LogRedaction {
     }()
 
     private static func makeRegex(_ pattern: String) -> NSRegularExpression {
-        // Patterns are static literals ported verbatim from Rust; a failure here is a programmer
-        // error, so fail loudly rather than silently disabling redaction.
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
             fatalError("LogRedaction: invalid regex pattern: \(pattern)")
         }

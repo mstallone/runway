@@ -1,14 +1,7 @@
 import AppKit
 
-/// Pure notch-occlusion geometry, kept separate so it can be tested without a real screen
-/// (mirrors `PanelGeometry`).
-///
-/// On notched MacBooks, macOS lays status items out right-to-left; when the menu bar fills up,
-/// the leftmost third-party items are pushed under the notch. The item still exists — AppKit
-/// reports a live button and "Status item ready" is logged — but it is invisible and unclickable,
-/// so the app looks like it never launched. There is no API to reposition a status item (its x is
-/// determined by the neighbors to its right), so these helpers only *detect* that state; callers
-/// provide the visible escape hatch (an edge-anchored panel, a surrogate pill).
+/// Pure notch-occlusion geometry for detecting status items pushed behind the MacBook notch and
+/// computing a visible edge-anchored panel position (AppKit exposes no API to reposition items).
 enum NotchGeometry {
     /// How a status-item button (in screen coordinates) is occluded by the notch.
     struct Occlusion: Equatable {

@@ -14,14 +14,10 @@ struct CopilotMappedUsage: Equatable, Sendable {
     /// then certainly exists, which changes how much an *empty* org billing report can prove when
     /// enterprise associations cannot be read — see the discovery-denied branch in the provider.
     var isEnterpriseSeat: Bool = false
-    /// True for an org-managed (token-based-billing) seat whose response carried no *percent* per-seat
-    /// meter — the signal that the real usage lives in *organization* billing, where the provider
-    /// should look next. Kept as an explicit flag so the org lookup is never gated on the incidental
-    /// shape of `lines` (see issue #839: a placeholder `overage_permitted` used to sneak an
-    /// "Extra Usage: 0" row in and block the lookup). `lines` isn't necessarily empty when this is
-    /// `true`: the same placeholder can still carry the user's own `credits_used`, shown as a personal
-    /// Credits count (issue #1094) — the provider must merge that with any org-billing lines rather
-    /// than replace it.
+    /// True for an org-managed (token-based-billing) seat with no per-seat percent meter, signaling
+    /// that org billing should be queried next. Kept explicit so org lookup is never gated on
+    /// `lines.isEmpty`: `lines` may still hold a personal unbounded `credits_used` line to merge with
+    /// org-billing lines.
     var isOrgManagedSeat: Bool = false
     /// True when Copilot listed seat organizations and the list was empty. That is an enterprise-direct
     /// seat, not "we don't know": those memberships' *billing* endpoints must not be queried, because
@@ -31,16 +27,13 @@ struct CopilotMappedUsage: Equatable, Sendable {
     var hasNoSeatOrganization: Bool = false
 }
 
-/// Normalizes the `/copilot_internal/user` response into meters. Since 2026-06-01 every plan is on
-/// usage-based billing (AI Credits), so the `premium_interactions` bucket is surfaced as **Credits**
-/// (used % of the monthly allotment), with **Extra Usage** carrying overage beyond it (emitted only
-/// alongside a real Credits meter — overage is meaningless without an included pool). Paid plans report
-/// `chat`/`completions` as the `-1` "unlimited" sentinel (suppressed); free plans carry real `chat` and
-/// `completions` counts — either inside `quota_snapshots` (current) or, on older responses, as
-/// `limited_user_quotas` against `monthly_quotas`. Zero-entitlement placeholder snapshots — what GitHub
-/// returns for Copilot Business token-based-billing seats — have no percent allotment and are not
-/// rendered as a misleading "0% used" bar. The same bucket can still carry a personal `credits_used`
-/// count (issue #1094), which is shown as unbounded Credits.
+/// Normalizes `/copilot_internal/user` into meters.
+/// - `premium_interactions` maps to Credits (% of monthly allotment), with Extra Usage emitted only
+///   alongside a real Credits meter.
+/// - Paid `chat`/`completions` carry `-1` (suppressed); free plans report counts via
+///   `quota_snapshots` or legacy `limited_user_quotas` / `monthly_quotas`.
+/// - Zero-entitlement org-managed placeholders omit percent bars and surface any positive personal
+///   `credits_used` as unbounded Credits.
 enum CopilotUsageMapper {
     static let periodMs = MetricPeriod.monthMs
 
@@ -61,10 +54,8 @@ enum CopilotUsageMapper {
 
         var lines: [MetricLine] = []
 
-        // The metered premium pool is shown as "Credits"; overage beyond it as "Extra Usage". Extra
-        // Usage only exists relative to an included pool, so it's tied to the Credits meter: an
-        // org-managed placeholder can carry `overage_permitted: true` on a zero-entitlement bucket,
-        // and rendering "0" for it would be meaningless (and used to block the org-billing fallback).
+        // Emit Extra Usage only alongside a real Credits meter: org-managed placeholders can carry
+        // `overage_permitted: true` on a zero-entitlement bucket with no included pool.
         let snapshots = body["quota_snapshots"] as? [String: Any]
         let premium = snapshots?["premium_interactions"]
         let creditsLine = snapshotLine(label: "Credits", premium, resetsAt: resetsAt)
@@ -171,11 +162,9 @@ enum CopilotUsageMapper {
         )
     }
 
-    /// Personal `credits_used` on an org-managed zero-entitlement placeholder. Used only after the
-    /// percent-based lines all come back empty. There's no allotment to show a percentage against, so
-    /// a real positive count is shown as unbounded Credits instead of leaving the card empty.
-    /// Extra Usage stays suppressed here: the placeholder can carry `overage_permitted: true` with
-    /// no included pool (issue #839). A zero or missing `credits_used` stays "No data".
+    /// Personal `credits_used` on an org-managed zero-entitlement placeholder, shown as unbounded
+    /// Credits when positive (zero or missing stays "No data"). Extra Usage stays suppressed here
+    /// because the placeholder has no included pool even when `overage_permitted` is true.
     private static func personalCreditsLines(_ raw: Any?) -> [MetricLine] {
         guard let snapshot = raw as? [String: Any],
               let creditsUsed = ProviderParse.number(snapshot["credits_used"]),

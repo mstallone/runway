@@ -80,12 +80,9 @@ enum DefaultLayout {
         "zai.session", "zai.weekly"
     ]
 
-    /// Account-card-aware default list: for every extra account card in the registry
-    /// (for example, `claude@ab12cd34` or `codex@ab12cd34`), the family's entries are re-prefixed
-    /// onto the card and appended, so a newly discovered account seeds the same metric set, caret
-    /// split, and menu-bar pins as its family's default card. `migrationBaselineMetricIDs` is
-    /// deliberately NOT translated: account-card ids must always read as never-offered so their
-    /// defaults seed the first time the card appears.
+    /// Re-prefixes each family's default entries onto every extra account card in `providerIDs`
+    /// (e.g., `claude@ab12cd34`). `migrationBaselineMetricIDs` is not translated so new account
+    /// cards always seed their defaults on first appearance.
     static func translatedForAccountCards(_ ids: [String], providerIDs: [String]) -> [String] {
         let accountCardIDs = providerIDs.filter(ProviderAccountID.isAccountCard)
         guard !accountCardIDs.isEmpty else { return ids }

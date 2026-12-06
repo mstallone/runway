@@ -1,18 +1,10 @@
 import Foundation
 
-/// Builds daily token/cost estimates for Antigravity by scanning local conversation transcripts
-/// (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` and
-/// `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`).
-///
-/// Discovery lists only the direct conversation subdirectories of each `brain/` root and stats each
-/// conversation's `.system_generated/logs/transcript.jsonl` directly, avoiding any recursive walk
-/// over scratch files, screenshots, or artifacts. Unchanged transcripts hit `IncrementalJSONLScanner`'s
-/// memory/disk cache; active transcripts tail-parse only newly appended bytes while carrying the
-/// conversation's `lastModel` so `CHECKPOINT` compaction calls (which emit `model: null`) inherit
-/// the conversation's active model.
-///
-/// Token buckets in Antigravity transcripts are disjoint: `input_tokens` is uncached prompt input,
-/// `cache_read_tokens` is cached prompt read input, and `output_tokens` is generated output.
+/// Builds daily token and cost estimates for Antigravity from local transcripts under
+/// `~/.gemini/antigravity{-cli,}/brain/<id>/.system_generated/logs/transcript.jsonl`.
+/// Lists only direct `brain/` subdirectories (no recursive walk), uses incremental tail parsing
+/// carrying `lastModel` for `CHECKPOINT` compaction lines (`model: null`), and treats `input_tokens`,
+/// `cache_read_tokens`, and `output_tokens` as disjoint buckets.
 actor AntigravityLogUsageScanner {
     private let homeDirectory: @Sendable () -> URL
     private let rootsOverride: [URL]?

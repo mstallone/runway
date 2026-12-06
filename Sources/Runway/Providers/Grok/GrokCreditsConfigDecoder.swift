@@ -17,20 +17,9 @@ struct GrokCreditsConfig: Equatable, Sendable {
     }
 }
 
-/// Shape observed live from `cli-chat-proxy.grok.com/v1/billing?format=credits` (2026-07-06),
-/// matching what the Grok CLI logs as "billing: fetched credits config":
-///
-///     { "config": {
-///         "creditUsagePercent": 99.0,          // proto-JSON: omitted entirely when 0
-///         "currentPeriod": { "type": "USAGE_PERIOD_TYPE_WEEKLY",
-///                            "start": "2026-07-03T04:01:09.238389+00:00",
-///                            "end":   "2026-07-10T04:01:09.238389+00:00" },
-///         "onDemandCap": { "val": 2500 },      // pay-as-you-go cap in USD cents; 0/absent when disabled
-///         "isUnifiedBillingUser": true, ... } }
-///
-/// The response is a proto3 message serialized as JSON, so zero-valued fields are dropped:
-/// an absent `creditUsagePercent` means 0, not a schema change. Unknown fields are ignored by
-/// JSON parsing naturally.
+/// Decodes `GET /v1/billing?format=credits` proto-JSON (`config.creditUsagePercent`,
+/// `config.currentPeriod.{type,start,end}`, `config.onDemandCap.val` in USD cents).
+/// Proto3 JSON omits zero-valued fields, so absent `creditUsagePercent` or `onDemandCap` means 0.
 enum GrokCreditsConfigDecoder {
     /// The shared weekly pool Grok migrated unified-billing users to.
     static let weeklyPeriodType = "USAGE_PERIOD_TYPE_WEEKLY"

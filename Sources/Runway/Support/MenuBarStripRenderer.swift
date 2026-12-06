@@ -30,10 +30,8 @@ enum MenuBarStripRenderer {
         presentation: MenuBarStripPresentation?
     )?
 
-    /// The flattened strip image and its Text-only account tooltip regions, or `nil` when the
-    /// content renders nothing in that style (caller falls back to the app icon). Memoized: equal
-    /// inputs return the previously rendered instance. Bars deliberately carry no regions: they
-    /// flatten metrics across providers and therefore have no segment-to-account geometry to label.
+    /// Returns the flattened strip image and Text-only tooltip regions, or `nil` when nothing renders
+    /// (caller falls back to the app icon). Memoized on `(content, style)`; Bars carry no regions.
     static func presentation(for content: MenuBarContent, style: MenuBarStyle) -> MenuBarStripPresentation? {
         if let lastRender, lastRender.style == style,
            lastRender.content.isRenderEquivalent(to: content, style: style)
@@ -55,13 +53,8 @@ enum MenuBarStripRenderer {
         return presentation
     }
 
-    /// The pinned-metrics strip, or `nil` when nothing is pinned or no pinned metric has data yet
-    /// (caller falls back to the app icon).
-    ///
-    /// The render is trimmed to its visible pixels: the view's anti-aliasing padding and the provider
-    /// glyph's normalization inset would otherwise ship as transparent margins, widening the status
-    /// item past its artwork (the menu bar already pads every item, so baked-in margins read as an
-    /// extra-large gap next to neighboring items).
+    /// Renders the pinned-metrics Text strip, trimmed to visible pixels so transparent anti-aliasing
+    /// margins do not widen the status item past its artwork.
     private static func textPresentation(for content: MenuBarContent) -> MenuBarStripPresentation? {
         guard !content.isEmpty else { return nil }
         let renderer = ImageRenderer(content: MenuBarTextStrip(content: content))
@@ -290,10 +283,8 @@ private struct MenuBarTextSegment: View {
     }
 }
 
-/// Draws up to four horizontal usage bars into a compact square — a 1:1 port of the Tauri edition's
-/// tray bars: track 0.16 / fill 1.0 / remainder 0.24 opacity (black, so the template tints them), a
-/// rounded leading edge with a small rounded moving edge, and near-full quantization so a 97% bar still
-/// shows a visible tail.
+/// Draws up to four horizontal template usage bars into a compact square (track 0.16, fill 1.0,
+/// remainder 0.24 opacity) with near-full quantization so a 97% bar still shows a visible tail.
 private struct MenuBarBars: View {
     let fractions: [Double]
     let side: CGFloat
@@ -356,8 +347,7 @@ private struct MenuBarBars: View {
     }
 }
 
-/// Pure fill geometry for the Bars glyph, factored out so the near-full quantization and minimum-visible
-/// remainder rules are unit-testable. A 1:1 port of the Tauri edition's tray math.
+/// Pure fill geometry for the Bars glyph (near-full quantization and minimum visible remainder).
 enum MenuBarBarGeometry {
     struct Fill: Equatable {
         let fillW: CGFloat

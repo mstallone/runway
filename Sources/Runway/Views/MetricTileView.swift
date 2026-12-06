@@ -317,14 +317,8 @@ struct StaticMetricRows: View {
     }
 }
 
-/// The capsule meter — the Tahoe-era level-indicator form (capsule, full-height leading-anchored
-/// fill). Deliberately NOT the native linear `Gauge`/`ProgressView`, which Tahoe left as the thin
-/// legacy bar. The fill is a flat **system color** carrying the pace verdict (blue = well within
-/// limits, yellow = projected to land inside the last 10%, red = projected to run out;
-/// `Theme.meterFill` / `MeterState.severity`); empty and colorless without data. A thin tick marks
-/// the even-pace line — where usage would sit if it burned evenly across the reset window — on
-/// yellow and red bars always, and on blue when "always show pacing" is on. The tick rides in an
-/// overlay so it pokes out top and bottom without changing the bar's height.
+/// Capsule usage meter filled with the pace severity color (`Theme.meterFill`) and an optional
+/// overlaid even-pace tick mark that extends past the track without changing bar height.
 struct MeterBar: View {
     let data: WidgetData
     let state: WidgetData.MeterState

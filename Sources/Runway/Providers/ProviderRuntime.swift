@@ -1,40 +1,20 @@
 import Foundation
 
-/// What kind of refresh a provider is running inside. The two flags are deliberately separate:
-/// `runway --force` and automated retries bypass caches with nobody watching, so they must never
-/// unlock credential UI (a prompt from the separately signed CLI would also authorize the wrong
-/// binary), while a GUI refresh is user-attended and may ask once.
+/// Refresh context flags. Kept separate because `runway --force` and automated retries bypass
+/// caches unattended and must not raise Keychain UI, while a GUI refresh is user-attended.
 enum ProviderRefreshContext {
-    /// A user-attended refresh from the app: the only REFRESH that may raise a Keychain approval
-    /// dialog. It is not the only user action that can — `CodexResetClaimService` asks for approval
-    /// when a reset credit is claimed and every readable credential was rejected — but any prompt
-    /// must, like these two, follow directly from something the user just clicked.
+    /// User-attended refresh from the app; allows raising a Keychain approval dialog.
     @TaskLocal static var isManual = false
-    /// The caller bypassed the snapshot cache — ⌘R, `runway --force`, or an automated retry. Use
-    /// this for non-UI "the user asked for fresh data" behavior such as skipping a negative cache.
+    /// Cache-bypassing refresh (⌘R, `runway --force`, or automated retry) for skipping negative caches.
     @TaskLocal static var isForced = false
 }
 
-/// One AI provider Runway can track. A conformer reads credentials already on the machine, calls the
-/// provider's API, and normalizes the result into a `ProviderSnapshot` of `MetricLine` values that the UI
-/// renders. See `docs/adding-a-provider.md` for the full walkthrough.
+/// An AI provider Runway tracks: reads local credentials, queries usage, and maps the result into
+/// a `ProviderSnapshot` of `MetricLine` values (see `docs/adding-a-provider.md`).
 ///
-/// `refresh()` returns the latest snapshot. Build its `lines` from the app's small metric vocabulary,
-/// choosing the case by the shape of the value:
-/// - `.progress` — a bounded meter with a `used`/`limit` and a `format` (percent, dollars, or count). Use
-///   for anything with a ceiling: session/weekly quotas, credits with a cap. Add `resetsAt` when the
-///   window resets at a known time.
-/// - `.values` — one or more typed, unbounded numbers. Use for spend, balances, token counts, and other
-///   limitless numeric rows; formatting stays at the display edge.
-/// - `.badge` — a short status pill (e.g. "Disabled", or a pay-as-you-go cap). Use for state, not a number
-///   to fill a bar with.
-/// - `.chart` — dated numeric points rendered as a compact usage trend.
-/// - `.text` — a string-valued provider notice preserved for the local API. Dashboard widgets do not
-///   parse display text; use a typed line above for every widget descriptor.
-///
-/// On failure, return `ProviderSnapshot.error(provider:error:)` with a typed provider error so its
-/// user-facing description surfaces loudly in the UI. Use the message-only factory only when no typed
-/// error exists.
+/// Metric kinds: `.progress` (bounded meter with optional `resetsAt`), `.values` (unbounded numbers),
+/// `.badge` (status pill), `.chart` (dated trend), `.text` (local API notice; not rendered as a widget).
+/// On failure, return `ProviderSnapshot.error(provider:error:)` with a typed provider error.
 @MainActor
 protocol ProviderRuntime: AnyObject {
     var provider: Provider { get }
@@ -42,30 +22,20 @@ protocol ProviderRuntime: AnyObject {
 
     func refresh() async -> ProviderSnapshot
 
-    /// Whether credentials for this provider already exist on this machine — a cheap, local-only probe
-    /// (files, keychain, SQLite; never the network). Used once, on a fresh install's first launch, by
-    /// `FirstRunSeeder` to enable exactly the providers the user actually has. Mirror the credential
-    /// sources `refresh()` reads, and run blocking loads via `loadOffMainActor`.
+    /// Local-only probe (files, keychain, SQLite; no network) for first-run seeding. Mirrors the
+    /// credential sources `refresh()` reads and offloads blocking I/O via `loadOffMainActor`.
     func hasLocalCredentials() async -> Bool
 
-    /// Hard ceiling on one `refresh()` before `WidgetDataStore` cuts it off as hung (error card +
-    /// backoff; the last-good snapshot stays on screen). The default covers the common providers'
-    /// complete built-in request budgets with margin — override it when a provider's own sequential
-    /// budgets can legitimately exceed it (Copilot's multi-org billing probe does), so the ceiling
-    /// stays what it's for: killing genuinely dead work, not policing slow-but-valid paths.
+    /// Hard ceiling on one `refresh()` before `WidgetDataStore` cuts it off as hung. Override only
+    /// when a provider's sequential request budgets legitimately exceed the default.
     var refreshTimeout: TimeInterval { get }
 
-    /// Hands the provider the snapshot `WidgetDataStore` painted from the launch cache. Called once,
-    /// at launch, and only when the entry's account stamp equals the card's resolved identity
-    /// (`identityKey`); an unstamped entry or an unresolved card is never handed over. A provider
-    /// whose in-memory fallback state does not survive a relaunch can hold it for its first degraded
-    /// refresh. The snapshot is this Mac's own cached result, never a peer's.
+    /// Receives this Mac's launch-cached snapshot when its account stamp matches `identityKey`,
+    /// allowing providers with in-memory fallback state to survive a relaunch.
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot, producedByIdentityKey identityKey: String)
 
-    /// The account identity the provider's local evidence named for the account-bound values in the
-    /// snapshot `refresh()` just returned, in the launch account pass's key format. `nil` means no
-    /// evidence, and `WidgetDataStore` then stamps the cache entry with the card's launch identity.
-    /// Read once, right after `refresh()` returns. Never persisted or synced.
+    /// Account identity observed from local evidence for the snapshot `refresh()` just returned,
+    /// read once right after `refresh()`. `nil` falls back to the card's launch identity.
     var snapshotAccountIdentityKey: String? { get }
 }
 
@@ -79,16 +49,8 @@ extension ProviderRuntime {
     var refreshTimeout: TimeInterval { WidgetDataStore.defaultProviderRefreshTimeout }
 }
 
-/// Run a blocking, `Sendable` credential load off the MainActor.
-///
-/// Auth stores read credentials through in-process Keychain calls, files, and in some cases the
-/// `sqlite3` CLI. Those blocking loads run at the top of a provider's
-/// `@MainActor refresh()`, so calling them inline freezes the popover and the periodic-refresh loop for
-/// the whole operation (a provider can issue several reads per refresh). Offloading to a
-/// detached task moves the wait onto a background executor; the `Sendable` result crosses back cleanly.
-/// It is awaited immediately, so it reads like a normal call while no longer blocking the actor.
-/// Cancellation is forwarded to the detached task so a provider watchdog can remove a queued
-/// interactive Keychain read instead of leaving a stale approval request behind the active dialog.
+/// Runs a blocking credential load off the MainActor so Keychain, file, and SQLite reads do not
+/// freeze the UI. Forwards cancellation so a watchdog timeout can drop queued Keychain prompts.
 func loadOffMainActor<T: Sendable>(_ load: @escaping @Sendable () -> T) async -> T {
     let task = Task.detached(priority: .utility, operation: load)
     return await withTaskCancellationHandler {

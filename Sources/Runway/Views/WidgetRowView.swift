@@ -19,14 +19,9 @@ struct WidgetRowView: View {
     /// Backs the resets popover's claim flow; `nil` outside the live dashboard (previews, share
     /// renders), which renders the timeline read-only.
     @Environment(\.codexResetClaim) private var codexResetClaim
-    /// The popover's shared 30s clock for relative reset/expiry text. Reading `halfMinute` in `body`
-    /// (only for rows that show a date) re-renders the row when it ticks; the clock itself stops
-    /// while the popover is closed, so the retained hidden tree never ticks. Deliberately NOT a
-    /// per-row `TimelineView` gated on `\.popoverIsVisible`: that gate was a structural branch swap,
-    /// so every open/close tore down and rebuilt each dated row's subtree (measured as the largest
-    /// single cost on the popup-open path). Optional because rows also render inside
-    /// `ImageRenderer` for share cards, where no clock exists — nil simply means static text,
-    /// which is what a one-shot render wants.
+    /// Shared 30s clock for dated rows (stops while the popover is hidden). Using the shared
+    /// environment clock avoids per-row gated `TimelineView` subtree rebuilds on open/close.
+    /// Optional because off-screen `ImageRenderer` share renders have no clock.
     @Environment(DashboardClock.self) private var clock: DashboardClock?
     /// The row font comes from the compact layout definition. The size is explicit because semantic
     /// `.headline.weight(.regular)` does not match `.headline` on macOS, and `minimumScaleFactor`

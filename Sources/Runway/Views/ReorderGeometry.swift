@@ -204,19 +204,15 @@ struct ReorderLiftPreview: View {
 
 }
 
-/// The latest reorder-row frames, held behind a plain reference (deliberately NOT `@Observable` /
-/// `@State`-value semantics). Row frames change on every animation frame of a card-expand or
-/// window-height morph, and storing them as view state re-rendered the whole list per frame — the
-/// main-thread churn that made the panel's growth visibly stutter. Gestures instead read `frames`
-/// through this box at event time, which also means mid-drag hit-testing always sees the current
-/// layout rather than a render-time snapshot.
+/// Plain reference store for reorder-row frames (not `@Observable`/`@State`) so per-frame geometry
+/// updates during card or panel morphs do not re-render the list; gestures read current layout at
+/// event time.
 @MainActor
 final class ReorderFrameStore {
     private(set) var frames: [String: CGRect] = [:]
-    /// Which modifier instance last wrote each id. A drag between Customize sections remounts the
-    /// row under the same id, and the replacement can record its geometry BEFORE the outgoing
-    /// instance's delayed `onDisappear` runs — an unconditional removal there would delete the live
-    /// entry and leave the row untargetable until its next geometry change.
+    /// Latest writer token per id. A row dragged between Customize sections can remount and record
+    /// its new geometry before the outgoing instance's `onDisappear` runs; ownership checks prevent
+    /// late teardown from deleting the live entry.
     private var owners: [String: UUID] = [:]
 
     func record(id: String, frame: CGRect, owner: UUID) {
@@ -233,20 +229,10 @@ final class ReorderFrameStore {
 }
 
 extension View {
-    /// Records this row's frame (in the popover's reorder coordinate space) into `store` so the
-    /// shared drag gesture can hit-test rows and build lifts.
-    ///
-    /// This deliberately avoids SwiftUI's pasteboard-backed `.draggable` / `.dropDestination` APIs,
-    /// which are unreliable in this popover, AND the preference system its first implementation
-    /// used: rows move on every animation frame of a screen slide or card-expand morph, and a
-    /// per-frame `PreferenceKey` update invalidated the hosting view's preference outputs, which
-    /// made AppKit rebuild the whole key-view loop (`FocusBridge.invalidateKeyViewLoop`) on every
-    /// frame — measured at ~30% of each morph frame's render time. `onGeometryChange` delivers the
-    /// same rect straight to the plain box: no preference propagation, no host invalidation, and
-    /// the write is a dictionary assignment.
-    /// Takes the named space's `String` name rather than a `CoordinateSpace`: the geometry
-    /// transform closure is `@Sendable`, and `CoordinateSpace` isn't — every caller uses a named
-    /// space anyway, and the name crosses the isolation boundary cleanly.
+    /// Records this row's frame in the named reorder coordinate space into `store` for drag
+    /// hit-testing. Uses `onGeometryChange` instead of `.draggable`/`.dropDestination` (unreliable
+    /// in the popover) or `PreferenceKey` (triggers per-frame key-view-loop rebuilds during morphs).
+    /// Takes `spaceName` as `String` because the geometry transform closure is `@Sendable`.
     func reorderFrame(
         id: String,
         in spaceName: String,
@@ -276,10 +262,8 @@ private struct ReorderFrameModifier: ViewModifier {
             } action: { frame in
                 store.record(id: id, frame: frame, owner: token)
             }
-            // The preference dictionary used to drop a row's entry when it unmounted; direct writes
-            // need the same hygiene or a stale frame could satisfy a later hit-test (e.g. the L2
-            // grip scan iterates every recorded frame, not just current-row ids). Ownership-checked
-            // so a remounted replacement's fresh entry survives this instance's late teardown.
+            // Clear the recorded frame on disappear so unmounted rows cannot satisfy hit-tests;
+            // ownership-checked so a remounted replacement's entry survives late teardown.
             .onDisappear { store.removeIfOwned(id: id, owner: token) }
     }
 }

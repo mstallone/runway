@@ -37,18 +37,9 @@ public struct UsageReader {
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
-        // The launch account pass (see `ProviderAccountAssembly`): resolves each family's default
-        // account so cached snapshots are guarded — and refreshed ones stamped — with the correct
-        // account, and finds the extra Claude cards the catalog must build (the CLI must know the
-        // same card set as the app, or family matching would answer differently between the two).
-        // Skipped when a test injects its own providers — they have no real homes to read.
-        //
-        // Warm the login-shell capture FIRST (off-main, one bounded subprocess). Identity-relevant
-        // keys are pinned to the persisted shell-environment snapshot, but a CLI spawned without the
-        // user's shell exports AND without a snapshot (the app never ran here) still needs the live
-        // capture warm before the identity read — a MainActor read never triggers the capture itself,
-        // so identity would read one home while the providers' off-main reads (which do trigger it)
-        // fetch usage from another. From an interactive terminal the capture is redundant but harmless.
+        // Warm login-shell capture off-main before account discovery so CLI invocations without
+        // shell exports or a persisted snapshot resolve the same homes for both identity and usage.
+        // Skipped when tests inject mock providers.
         if providersOverride == nil {
             await Task.detached(priority: .userInitiated) {
                 _ = LoginShellEnvironment.shared.ensureCaptured()

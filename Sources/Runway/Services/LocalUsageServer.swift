@@ -1,11 +1,9 @@
 import Foundation
 import Network
 
-/// Loopback-only HTTP/1.1 listener for the read-only usage API on `127.0.0.1:6736`. Starts with
-/// the app; when the port is already taken the feature is silently disabled for the session — a
-/// deliberate carry-over of the original app's behavior, so a second running copy doesn't spam
-/// errors. At most 16 requests are served concurrently — beyond that a connection gets
-/// `503 {"error":"server_busy"}` immediately.
+/// Loopback-only HTTP/1.1 listener for the read-only usage API on `127.0.0.1:6736`. Silently
+/// disables itself for the session if the port is already taken, and caps concurrency at 16
+/// connections (returning `503 {"error":"server_busy"}` above that).
 @MainActor
 final class LocalUsageServer {
     static let port: UInt16 = 6736
@@ -93,11 +91,8 @@ final class LocalUsageServer {
         return LocalUsageAPI.respond(method: method, path: path, state: state())
     }
 
-    /// Parse the HTTP request line into `(method, path)`. Tolerates an empty/malformed head: a
-    /// request that begins with `\r\n\r\n`, or carries invalid UTF-8 (decoded to `""` at the call
-    /// site), yields no request line — which must route to a normal `404` rather than trap. The
-    /// previous `head.split(...)[0]` force-index crashed the whole `@MainActor` menu-bar process on
-    /// any such loopback payload. `nonisolated` + pure so it's unit-testable without the listener.
+    /// Parses the HTTP request line into `(method, path)`, returning `("", "/")` for empty or
+    /// malformed heads (such as leading `\r\n\r\n` or invalid UTF-8) so they route to 404.
     nonisolated static func parseRequestLine(_ head: String) -> (method: String, path: String) {
         guard let requestLine = head.split(separator: "\r\n", maxSplits: 1).first else {
             return ("", "/")

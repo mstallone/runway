@@ -1,14 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Shared motion vocabulary so every transition feels consistent and "Apple-native".
-///
-/// Honors the system Reduce Motion accessibility setting: when it's on, the bouncy spring and the
-/// mode-switch ease both collapse to one short, travel-free ease so state changes read as quick
-/// fades rather than movement. Computed per animation start (never per frame), so flipping the
-/// setting applies to the next interaction with no restart. Views that add their own translation
-/// (the screen-switch entrance slide) separately zero their travel via
-/// `\.accessibilityReduceMotion`.
+/// Shared motion curves that collapse to a short travel-free ease under Reduce Motion.
+/// Read per animation start so system preference changes apply without a restart.
 enum Motion {
     static var spring: Animation {
         reduceMotion ? reducedMotionFallback : .spring(response: 0.42, dampingFraction: 0.80)
@@ -58,13 +52,9 @@ extension AnyTransition {
 }
 
 extension View {
-    /// The macOS "denied" idiom: a brief horizontal shake, like the login window on a wrong
-    /// password. Increment `trigger` to play one shake; repeats re-shake so a second blocked
-    /// click still gets feedback while the label is already showing.
-    ///
-    /// `shakeOnAppear` is for labels *inserted by* the denial itself (their `onChange` never sees
-    /// the first bump). Leave it off for persistent labels that merely mount on mode switches —
-    /// otherwise they replay an old shake every time they appear.
+    /// Brief horizontal shake for denied actions; increment `trigger` to replay.
+    /// Set `shakeOnAppear` only for labels inserted by the denial itself so persistent labels do
+    /// not replay an earlier shake on remount.
     func denyShake(trigger: Int, shakeOnAppear: Bool = false) -> some View {
         modifier(DenyShakeModifier(trigger: trigger, shakeOnAppear: shakeOnAppear))
     }
@@ -104,8 +94,7 @@ private struct DenyShakeModifier: ViewModifier {
     }
 
     private func shake() {
-        // Reduce Motion: the shake IS travel — there is no shorter-curve version of it. The denial
-        // feedback still reaches the user through the notice label the shake accompanies.
+        // Skip under Reduce Motion; the accompanying notice label still conveys the denial.
         guard !Motion.reduceMotionEnabled else { return }
         // Restart from zero so back-to-back triggers each play a full shake.
         phase = 0

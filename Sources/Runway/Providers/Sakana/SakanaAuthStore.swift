@@ -129,8 +129,7 @@ struct SakanaSafeStorageKeyReader: SakanaSafeStorageKeyReading {
                 let metadataStatus = copyMatching(metadataQuery as CFDictionary, nil)
                 switch metadataStatus {
                 case errSecSuccess:
-                    // The key exists and was deliberately not read. A deferral, not a denial —
-                    // securityd was never asked for the secret, so no permission can be missing.
+                    // Key exists and was left unread; report a neutral deferral rather than a denial.
                     coordinator.recordFailureCategory(ticket, category: .manualReadDeferred)
                     throw SakanaBrowserCredentialError.manualReadDeferred
                 case errSecItemNotFound:
@@ -157,15 +156,13 @@ struct SakanaSafeStorageKeyReader: SakanaSafeStorageKeyReading {
                 coordinator.recordContention(ticket)
                 throw SakanaBrowserCredentialError.keychainFailure(Int(errSecNotAvailable))
             }
-            // EVERY failure throws from inside the flight so the breaker records it — a returning
-            // status would clear the breaker and let the next refresh call Security again. Only a
-            // hit or a definite miss come back for interpretation below.
+            // Throw every failure inside the flight so the breaker records it; only hits and
+            // definite misses return normally.
             switch status {
             case errSecSuccess, errSecItemNotFound:
                 return status
             case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
-                // Remember WHY, so the breaker's later replays keep giving the same advice instead
-                // of degrading a real denial into a generic "couldn't be read".
+                // Record the denial category so later breaker replays preserve the same guidance.
                 coordinator.recordFailureCategory(ticket, category: .permissionDenied)
                 throw SakanaBrowserCredentialError.permissionRequired
             default:
@@ -191,7 +188,7 @@ struct SakanaSafeStorageKeyReader: SakanaSafeStorageKeyReading {
 }
 
 enum SakanaBrowserCredentialError: Error, Sendable {
-    /// The Safe Storage key exists; the automatic path deliberately did not read it. Neutral.
+    /// Safe Storage key exists; automatic refreshes defer reading it (neutral).
     case manualReadDeferred
     /// An attempted (user-attended) Safe Storage read was denied.
     case permissionRequired
@@ -237,8 +234,8 @@ struct SakanaAuthStore: Sendable {
         self.providerID = providerID
     }
 
-    /// Prompt-free local evidence used by first-run/new-provider detection. It checks the same exact
-    /// cookie rows `loadSession` reads, but deliberately does not access Keychain or decrypt a secret.
+    /// Prompt-free local evidence for first-run detection: checks the same cookie rows as
+    /// `loadSession` without accessing Keychain or decrypting secrets.
     func hasBrowserSessionFootprint() -> Bool {
         scanCandidates().candidates.isEmpty == false
     }

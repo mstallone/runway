@@ -38,9 +38,8 @@ enum CodexUsageMapper {
             now: now
         ))
 
-        // Model-specific limits (e.g. GPT-5.3-Codex-Spark) ride in a separate `additional_rate_limits`
-        // array, each entry reusing the primary/secondary window shape. Surfaced as their own Spark /
-        // Spark Weekly meters (issue #796).
+        // Model-specific limits (e.g. GPT-5.3-Codex-Spark) arrive in `additional_rate_limits`
+        // with the same primary/secondary window shape and map to Spark / Spark Weekly meters.
         lines.append(contentsOf: sparkLines(body: body, now: now))
 
         // On-demand rate-limit reset credits, shown before Credits.

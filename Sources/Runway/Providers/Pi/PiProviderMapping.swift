@@ -1,17 +1,8 @@
 import Foundation
 
-/// Maps a pi session log's `provider` field to the Runway provider whose card its usage belongs on.
-/// Pi is a BYO-key agent that drives other providers' models, so its usage is attributed back to the
-/// underlying provider (a Claude sub used inside pi lands on the Claude card) rather than shown on a
-/// card of its own.
-///
-/// Only providers Runway already has a card for are listed. Pi providers with no Runway
-/// equivalent are intentionally absent and left for future work:
-/// - `nvidia-nim` — no Runway card.
-///
-/// Mapped here but not yet consumed (only Claude and Codex read the pi slice today; the rest have no
-/// local usage-trend card to fold into, or use a different spend path): `cursor` (Cursor's trend is
-/// built from its CSV export), `zai`/`zhipu`, `google-antigravity`, `github-copilot`.
+/// Maps a pi session log's `provider` field to the Runway card its usage attributes to.
+/// Providers without a Runway card (e.g. `nvidia-nim`) are omitted; currently only Claude and Codex
+/// consume pi slices.
 enum PiProviderMapping {
     /// pi `provider` value → Runway `Provider.id`.
     static let providerToCard: [String: String] = [

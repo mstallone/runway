@@ -13,13 +13,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        // Open/trim the file log, seed the cached level, and emit the startup line BEFORE anything
-        // else logs, so the first lines of a session are captured.
+        // Open/trim the file log, seed the cached level, and emit the startup line before anything
+        // else logs so early session lines are captured.
         AppLog.bootstrap()
         URLCache.shared.removeAllCachedResponses()
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0)
-        // Kernel-level single-instance lock (#874): rejects a duplicate even when two copies launch
-        // so close together that the workspace guard's LaunchServices snapshot misses the peer.
+        // Kernel-level single-instance lock: rejects duplicates even when two copies launch too
+        // close together for LaunchServices to see the peer.
         var holdsLock = false
         if let bundleID = Bundle.main.bundleIdentifier {
             switch SingleInstanceLock.acquire(bundleIdentifier: bundleID) {
@@ -35,24 +35,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 AppLog.error(.lifecycle, "single-instance lock unavailable: \(message)")
             }
         }
-        // The lock winner must NOT consult the workspace guard: its snapshot can still contain a
-        // lock loser that is mid-exit (alive, lower PID), and yielding to it leaves ZERO instances
-        // (reproduced in #874). The guard remains only as the fallback for unbundled launches
-        // (`swift run` has no bundle ID) or lock setup failure. `terminate(_:)` unwinds
-        // asynchronously and is cancellable, so we MUST return here — otherwise this method keeps
-        // running and creates the very duplicate it was meant to prevent.
+        // Do not consult the workspace guard after winning the lock: its snapshot can still include
+        // a mid-exit lock loser with a lower PID, and yielding to it would leave zero running
+        // instances. The guard is only a fallback for unbundled launches or lock failure.
+        // `NSApp.terminate(_:)` unwinds asynchronously and is cancellable, so return immediately.
         if !holdsLock, SingleInstanceGuard.deferToExistingInstance() {
             AppLog.info(.lifecycle, "duplicate launch detected; handing off to the running instance and terminating")
             NSApp.terminate(nil)
             return
         }
-        // Versioned settings migration — replaces the old beta-era "wipe all settings on every update".
-        // MUST run before anything reads or writes UserDefaults (AppKit below, AppearanceSetting, and the
-        // AppContainer stores), so migrated values are in place when the stores load and a genuine fresh
-        // install still presents an empty domain — how the migrator tells a first launch from an upgrade.
-        // Nothing is wiped now; settings carry across updates. See `SettingsMigrator`.
-        // Persist first-run work as pending BEFORE migrating (the schema stamp makes the domain
-        // non-empty), so an interruption during asynchronous startup resumes the idempotent seed.
+        // Run versioned settings migration before anything reads or writes UserDefaults so stores
+        // see migrated values and a fresh install still presents an empty domain. Record the
+        // resumable first-run seed marker before `migrate()` stamps the schema version.
         let shouldSeedFirstRun = SettingsMigrator.prepareFirstRunSeed()
         SettingsMigrator.migrate()
         // Let only the `SMAppService` login item drive startup: opt out of AppKit's reopen-on-login

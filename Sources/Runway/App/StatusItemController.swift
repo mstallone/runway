@@ -3,27 +3,15 @@ import KeyboardShortcuts
 import QuartzCore
 import SwiftUI
 
-/// The dashboard's host window: a borderless, **non-activating** panel that can still become key.
-///
-/// This is the fix for `NSPopover`'s fundamental limitation in a menu-bar accessory app. A popover's
-/// window is only key while the whole app is active, and activating an `LSUIElement` app is
-/// asynchronous — on macOS 26+ it lands several runloop ticks later or is denied — so the popover is
-/// on-screen but not key, the keystroke goes to the focused status-item button instead (Enter
-/// re-toggles it shut; Esc is lost), and you need a second click/keypress. A `.nonactivatingPanel`
-/// whose `canBecomeKey` is `true` becomes key the instant it's ordered front, *without* activating the
-/// app, so keyboard input (Esc/Return navigation, the Settings shortcut recorder) works on the first
-/// try. (The pattern keyboard-first menu-bar apps use; cross-checked via GitHits.)
+/// Borderless, non-activating panel that can become key immediately on order-front without waiting
+/// for asynchronous `LSUIElement` app activation, so keyboard input works on the first keystroke.
 final class MenuBarPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
-/// Owns the menu-bar status item and the panel that shows the dashboard.
-///
-/// Deliberately not SwiftUI's `MenuBarExtra`: its `.window` panel never became a proper key window for
-/// text input (the Settings shortcut recorder silently ignored key presses) and there is no public API
-/// to present it programmatically. A plain `NSStatusItem` + a key-capable `NSPanel` gives a real key
-/// window and a real show/hide pair the global shortcut can call directly.
+/// Owns the menu-bar `NSStatusItem` and dashboard `NSPanel`, providing a reliable key window for
+/// text input and direct programmatic show/hide for the global shortcut.
 @MainActor
 final class StatusItemController: NSObject {
     private let container: AppContainer
@@ -97,9 +85,8 @@ final class StatusItemController: NSObject {
         self.statusItem = statusItem
         let toolTipCoordinator = StatusItemToolTipCoordinator()
         self.toolTipCoordinator = toolTipCoordinator
-        // Captures the status item, not `self` — no retain cycle, and no optional property just to
-        // work around `[weak self]` being unavailable before `super.init()`. The button is resolved
-        // lazily at each apply, so a not-yet-configured button is harmless (same as before the split).
+        // Captures the status item rather than `self` to avoid a retain cycle and init-order issues;
+        // the button is resolved lazily on each apply.
         self.imageUpdater = StatusItemImageUpdater(container: container) { presentation in
             guard let button = statusItem.button else { return false }
             button.image = presentation.image
@@ -189,8 +176,8 @@ final class StatusItemController: NSObject {
         }
         heightController.onVisualHeightChange = { [weak self] height in
             guard let self, let bounds = self.panel.contentView?.bounds else { return }
-            // AppKit y grows upward: the visual panel hugs the window's TOP, so the backdrop's origin
-            // sits `height` below the container's top edge.
+            // AppKit y grows upward: the visual panel hugs the window's top edge, so the backdrop's
+            // origin sits `height` below the container's top edge.
             self.backdrop.frame = NSRect(
                 x: 0,
                 y: bounds.height - height,
@@ -201,8 +188,7 @@ final class StatusItemController: NSObject {
 
         AppLog.info(.statusItem, "Status item ready (button: \(self.statusItem.button != nil), shortcut: \(KeyboardShortcuts.getShortcut(for: .togglePopover)?.description ?? "none"))")
 
-        // Pre-warm the first open so the first click runs at warm speed — the passes, their
-        // scheduling, and the COLD escape hatch live in `PanelPrewarmer`.
+        // Pre-warm the first open so the first click runs at warm speed (see `PanelPrewarmer`).
         prewarmer.scheduleWarmups()
 
         // UI profiling driver — inert unless RUNWAY_UI_PROFILE=1 (see UIProfiler / script/profile_ui.sh).
@@ -239,14 +225,8 @@ final class StatusItemController: NSObject {
 
         let container = NSView()
 
-        // Backdrop: by default an opaque tray so the data region never shows the desktop through it
-        // (Liquid Glass stays reserved for the footer chrome, rendered in-window over this backing). The
-        // `PopoverBackdropView` also holds a behind-window vibrancy layer that the transparency style
-        // swaps in for Increase Transparency / the secret-code egg. It fills the whole window, so a
-        // screen-switch resize can't reveal a transparent strip, and any region SwiftUI leaves unpainted
-        // shows the backdrop, not a raw hole. Its opaque tray is `Theme.trayNSColor` (tracks light/dark
-        // and the forced appearance override) matching the SwiftUI tray (`DashboardView.PopoverSurface`),
-        // rounded via `cornerRadius`. `panel.appearance` (tracked by `appearanceObserver`) pins the mode.
+        // `backdrop` renders the opaque tray (or behind-window vibrancy when translucent) behind
+        // SwiftUI's host view; see `PopoverBackdropView`.
         let host = hostingController.view
         host.translatesAutoresizingMaskIntoConstraints = false
         host.wantsLayer = true
@@ -259,13 +239,9 @@ final class StatusItemController: NSObject {
 
         container.addSubview(backdrop)
         container.addSubview(host, positioned: .above, relativeTo: backdrop)
-        // The backdrop hangs from the top at the visual height instead of filling the window (the
-        // window is a fixed-size canvas taller than the panel), and it is positioned with DIRECT frame
-        // assignment, never Auto Layout: a per-frame constraint-constant update runs the window's
-        // whole layout engine — the same engine that holds the hosting view's edge pins — which
-        // re-enters the SwiftUI host every frame and measurably knocks the morph animation off its
-        // vsync cadence (the bottom-edge jitter this replaces). A plain frame set dirties only the
-        // backdrop's own subtree.
+        // Position `backdrop` with direct frame assignment rather than Auto Layout: updating a
+        // constraint every morph frame triggers the shared layout engine hosting SwiftUI, whereas
+        // setting the frame dirties only the backdrop subtree.
         backdrop.translatesAutoresizingMaskIntoConstraints = true
         backdrop.autoresizingMask = []
         NSLayoutConstraint.activate([
@@ -292,15 +268,9 @@ final class StatusItemController: NSObject {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
-    /// Moves a notch-hidden status item back into the visible menu bar by rewriting its preferred
-    /// position — the same defaults key macOS maintains when the user ⌘-drags the item — and
-    /// re-adding the item so AppKit reads it. The key is undocumented but long-stable (it is how
-    /// every status item's position persists across launches); if a macOS release stops honoring
-    /// it, the occlusion monitor's re-measure simply falls back to the surrogate pill.
-    ///
-    /// The menu bar is zero-sum: landing right of the notch shifts a neighbor leftward. That is the
-    /// deliberate trade — the user is interacting with Runway, and the displaced neighbor is
-    /// whatever macOS was about to hide anyway when space next runs out.
+    /// Rescues a notch-hidden status item by rewriting its `NSStatusItem Preferred Position` default
+    /// and bouncing `autosaveName` so AppKit re-reads it. If macOS ignores the rewrite, the
+    /// occlusion monitor's follow-up check falls back to the surrogate pill.
     private func repositionStatusItemRightOfNotch() {
         guard
             let button = statusItem.button,
@@ -349,16 +319,9 @@ final class StatusItemController: NSObject {
     /// apply must not fade in from nothing).
     private var hasAppliedTransparency = false
 
-    /// Applies the resolved transparency style to the panel and re-arms on the next change. Mirrors
-    /// `StatusItemImageUpdater.update()`'s `withObservationTracking` re-arm (its `onChange` is
-    /// one-shot). Reads the
-    /// store's `effectiveStyle`, which folds in the persisted toggle, the egg state, and the system
-    /// accessibility flags — so this fires whenever any of them changes. Backdrop already exists (it's a
-    /// stored property), so the first call from `init` safely sets the initial look.
-    ///
-    /// On every change after launch the window alpha and the backdrop crossfade ease together in one
-    /// ~0.55s group, matching the SwiftUI side (`tooMuchTransparency`'s `.animation`), so toggling the
-    /// egg or Increase Transparency fades in and out instead of snapping.
+    /// Applies `container.transparency.effectiveStyle` and re-arms one-shot observation tracking.
+    /// Post-launch updates animate window alpha and backdrop crossfade together over 0.55s to match
+    /// SwiftUI's transition.
     private func applyTransparency() {
         let style = withObservationTracking {
             container.transparency.effectiveStyle
@@ -513,10 +476,8 @@ final class StatusItemController: NSObject {
         }
         if UIProfiler.enabled {
             UIProfiler.mark("open.syncTotal: \(String(format: "%.2f", (CFAbsoluteTimeGetCurrent() - openStart) * 1000))ms")
-            // Completion of the transaction that carries the open's first frame: it fires after that
-            // transaction COMMITS (layer tree handed to the window server), which tracks presentation
-            // far better than a bare main-queue hop — a queued async block can run before any pixels
-            // exist when rendering is what's slow.
+            // Fires after the open transaction commits to the window server, tracking first-frame
+            // presentation more accurately than a bare main-queue hop.
             CATransaction.setCompletionBlock {
                 UIProfiler.mark("open.toFirstFrame: \(String(format: "%.2f", (CFAbsoluteTimeGetCurrent() - openStart) * 1000))ms")
             }
@@ -560,25 +521,13 @@ final class StatusItemController: NSObject {
         panel.orderOut(nil)
         outsideClickMonitor.stop()
         statusItem.button?.highlight(false)
-        // Settle the hidden tree NOW, while nothing is on screen. Every close queues SwiftUI work —
-        // the card collapse above, plus the scroll-to-top/height/screen resets DashboardView runs off
-        // the `popoverShown` flip — and without this flush that work sat in pending transactions
-        // until the NEXT open's pre-show `layoutSubtreeIfNeeded`, which is why a warm open cost
-        // ~85ms to first frame (~60% of its layout was replaying this close's cleanup). The same
-        // work ran a beat after close anyway as a ~70–100ms main-thread stall on the display cycle;
-        // doing it synchronously here moves it where it's invisible and leaves the open path a
-        // clean tree (measured: warm open drops to roughly a third).
-        //
-        // Order matters: this runs BEFORE `finishClosing()` so the settle's height targets clamp
-        // against the closing display's real maximum (the anchor is still recorded). Settling after
-        // the anchor reset clamped against the 800pt fallback, so on a display shorter than that
-        // the hidden tree kept an over-tall height the next open had to correct — the exact
-        // pre-show work this settle exists to remove.
+        // Flush close-time SwiftUI updates (card collapse, scroll/height/screen resets) while the
+        // panel is hidden so the next open starts with a clean layout tree. Must run before
+        // `finishClosing()` so height targets clamp against the closing display's anchor rather than
+        // the 800pt fallback.
         hostingController.view.layoutSubtreeIfNeeded()
-        // The settle's collapsed re-measure changed the height after `saveBeforeClosing` recorded
-        // the still-expanded value; persist the settled one so the next launch's opening guess
-        // matches what the panel will actually show. (The morph-settle timer that used to do this
-        // save is cancelled by `finishClosing` below.)
+        // Persist the post-settle collapsed height before `finishClosing()` clears anchor state and
+        // cancels any pending settle timer.
         heightController.saveAfterHiddenSettle()
         heightController.finishClosing()
         // Re-evaluate occlusion now that the panel is gone (brings the pill back if still hidden).

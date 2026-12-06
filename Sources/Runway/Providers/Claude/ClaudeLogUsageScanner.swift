@@ -1,37 +1,28 @@
 import Foundation
 
-/// Builds daily token/cost estimates for Claude by scanning Claude Code's local session logs
-/// natively (`<config dir>/projects/**/*.jsonl`), replacing the external `ccusage` CLI.
+/// Builds daily token and cost estimates for Claude from local session logs
+/// (`<config dir>/projects/**/*.jsonl`).
 ///
-/// Ports ccusage's Claude adapter semantics:
-/// - Roots come from `CLAUDE_CONFIG_DIR` (comma-separated; each entry is a config dir containing
-///   `projects/`, or the `projects/` dir itself), else `$XDG_CONFIG_HOME/claude` and `~/.claude`.
-/// - A usage line must carry `"usage":{`, parse as JSON with a valid timestamp, not carry `null` in
-///   fields Claude never writes as null, and pass the validity checks (semver-ish `version`,
-///   non-empty ids/model).
-/// - Entries are deduplicated by `(message.id, requestId)`, with a second pass that catches
-///   sidechain logs replaying a parent message under a new request id. On collision the non-sidechain
-///   entry wins, then the larger token total, then the one carrying a `speed` field.
-/// - Advisor-message iterations become separate entries under their own model. Other iteration
-///   types stay represented only by the parent usage totals, avoiding double-counting.
-/// - Cost mode "auto": a line's `costUSD` when present, else tokens priced through `ModelPricing`.
+/// - Roots: `CLAUDE_CONFIG_DIR` (comma-separated config or `projects/` dirs), else
+///   `$XDG_CONFIG_HOME/claude` and `~/.claude`, plus Cowork session sandboxes.
+/// - Validation: requires `"usage":{`, valid timestamp, semver-ish `version`, non-empty ids/model,
+///   and no `null` in consumed schema fields.
+/// - Dedup: keyed by `(message.id, requestId)` plus sidechain replay detection on `message.id`
+///   (prefers non-sidechain, then larger token total, then presence of `speed`).
+/// - Iterations: only `advisor_message` iterations emit extra entries under their own model.
+/// - Cost: uses carried `costUSD` when present, otherwise prices tokens via `ModelPricing`.
 ///
-/// An actor so the whole scan runs off the main actor. Parsed files are cached by path + size + mtime
-/// in memory and Application Support: refreshes and relaunches parse only changed files, then re-run
-/// the cheap dedup + day aggregation over cached entries before local model-rate estimates.
+/// Runs off the main actor with incremental per-file caching by path, size, and mtime.
 actor ClaudeLogUsageScanner {
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Entry>
     /// Scoped provider instances pass their stable parse-source identity here. Account or time filters
-    /// over the same physical roots deliberately pass the same value and share whole-file records.
+    /// over the same physical roots pass the same value to share whole-file records.
     private let cacheIdentityOverride: String?
-    /// Extra account cards pin the scan to exactly their config dir(s), replacing the standard
-    /// resolution (env override, XDG, `~/.claude`, Cowork sandboxes) entirely — another account's
-    /// logs must never bleed into a scoped card. `nil` keeps the standard walk byte-identical.
+    /// Extra account cards pin the scan to their own config dirs, bypassing standard root resolution.
     private let rootsOverride: [URL]?
-    /// Same-account custom config dirs appended to the DEFAULT card's standard roots, so spend the
-    /// user's own login produced in a side home still counts on its card.
+    /// Same-account custom config dirs appended to the default card's standard roots.
     private let additionalRoots: [URL]
     /// The last scan's dedup + aggregation, reused when nothing changed: same scan revision, same
     /// discovered files, same window start, the same calendar configuration (day keys are
@@ -173,11 +164,9 @@ actor ClaudeLogUsageScanner {
 
     // MARK: - Root and file discovery
 
-    /// Claude config directories that actually contain a `projects/` folder, in ccusage's order:
-    /// every entry of `CLAUDE_CONFIG_DIR` when set (an invalid list logs and yields none), else
-    /// `$XDG_CONFIG_HOME/claude` (default `~/.config/claude`) and `~/.claude`. Cowork's per-session
-    /// `.claude` sandboxes are always appended — they live under the desktop app's own container,
-    /// so `CLAUDE_CONFIG_DIR` (a terminal-CLI override) doesn't speak for them.
+    /// Claude config directories containing a `projects/` folder: `CLAUDE_CONFIG_DIR` entries when
+    /// set (logging if none are valid), else `$XDG_CONFIG_HOME/claude` and `~/.claude`. Cowork
+    /// session sandboxes are always appended because they live under the desktop app container.
     private func claudeRoots() -> [URL] {
         var roots: [URL] = []
         var seen: Set<String> = []
@@ -189,8 +178,7 @@ actor ClaudeLogUsageScanner {
             roots.append(url)
         }
 
-        // A scoped card scans exactly its own config dir(s) — no env resolution, no Cowork walk
-        // (sandboxes belong to the default login until Phase 3 attributes them per account).
+        // A scoped card scans only its own config dirs (Cowork sandboxes belong to the default card).
         if let rootsOverride {
             for root in rootsOverride { addIfValid(root) }
             return roots
@@ -260,8 +248,7 @@ actor ClaudeLogUsageScanner {
         return dirs.sorted { $0.path < $1.path }
     }
 
-    /// Every `*.jsonl` under each root's `projects/`, path-sorted so the dedup pass (keep-first wins)
-    /// is deterministic — the same order ccusage scans in.
+    /// Every `*.jsonl` under each root's `projects/`, path-sorted for deterministic keep-first dedup.
     private static func usageFiles(under roots: [URL]) -> [JSONLScanning.DiscoveredFile] {
         roots
             .flatMap { JSONLScanning.jsonlFiles(under: $0.appendingPathComponent("projects")) }
@@ -288,16 +275,14 @@ actor ClaudeLogUsageScanner {
         return entries
     }
 
-    /// Decode one JSONL line into an `Entry`, mirroring what ccusage's serde model accepts: `usage`
-    /// with numeric `input_tokens`/`output_tokens` is required, everything else optional, and a
-    /// malformed or invalid line is skipped rather than failing the file.
+    /// Decodes one JSONL line into an `Entry`. Requires numeric `input_tokens`/`output_tokens`;
+    /// malformed or invalid lines are skipped.
     static func parseLine(_ data: Data) -> Entry? {
         parseEntries(data).first
     }
 
-    /// A Claude log line can carry nested advisor work in `usage.iterations`. The top-level usage
-    /// remains the main-model entry; only advisor-message iterations become additional entries,
-    /// matching ccusage without recounting the ordinary message iterations that feed that total.
+    /// Emits the top-level usage as the main-model entry plus one additional entry per
+    /// `advisor_message` iteration; other iteration types are already included in the parent total.
     private static func parseEntries(_ data: Data) -> [Entry] {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let timestampRaw = object["timestamp"] as? String,
@@ -354,8 +339,7 @@ actor ClaudeLogUsageScanner {
               let output = usage["output_tokens"] as? NSNumber
         else { return nil }
 
-        // Claude tags fast-mode requests with `speed`; any value outside the known set marks a log
-        // shape we don't understand, so the line is skipped (ccusage's enum parse does the same).
+        // Skip unrecognized `speed` values as unknown log shapes.
         let speed = usage["speed"] as? String
         if let speed, speed != "fast", speed != "standard" { return nil }
 
@@ -380,8 +364,7 @@ actor ClaudeLogUsageScanner {
         ), speed != nil)
     }
 
-    /// ccusage's validity rules: a `version` that isn't semver-ish marks a foreign log format, and
-    /// ids/model that are present but empty mark a malformed line.
+    /// Rejects non-semver `version` values (foreign log formats) and present-but-empty ids/model.
     private static func isValidEntry(_ object: [String: Any], message: [String: Any]) -> Bool {
         if let version = object["version"] as? String, !isSemverPrefix(version) { return false }
         for value in [object["sessionId"], object["requestId"], message["id"], message["model"]] {
@@ -406,10 +389,8 @@ actor ClaudeLogUsageScanner {
         return index < bytes.count && bytes[index].isASCIIDigit
     }
 
-    /// Claude never writes `null` into the schema fields we consume; a line that does is a
-    /// foreign/corrupt shape that ccusage skips. The check is scoped to the exact objects we read
-    /// (top level, `message`, `message.usage`) so unrelated nested keys sharing a name, such as an
-    /// ordinary `usage.iterations[].model`, don't invalidate an otherwise valid record.
+    /// Rejects explicit `null` in consumed schema fields (scoped to top level, `message`, and
+    /// `message.usage` so unrelated nested fields like `usage.iterations[].model` do not reject the record).
     private static func hasUnsupportedNullField(
         _ object: [String: Any], message: [String: Any], usage: [String: Any]
     ) -> Bool {
@@ -431,10 +412,8 @@ actor ClaudeLogUsageScanner {
         var requestID: String?
     }
 
-    /// Drop replayed usage lines, keeping ccusage's preferences. Entries are keyed by
-    /// `(message.id, requestId)`; a second index on `message.id` alone catches sidechain logs that
-    /// replay a parent message under a new request id. On a collision the existing entry is replaced
-    /// only when the candidate wins `shouldReplace`. Entries without a message id are always kept.
+    /// Drops replayed usage lines. Keyed by `(message.id, requestId)`, with a secondary `message.id`
+    /// index to catch sidechain replays under a new request id. Entries without a message id are kept.
     static func dedup(_ entries: [Entry]) -> [Entry] {
         var deduped: [Entry] = []
         var exactIndex: [ExactKey: Int] = [:]

@@ -16,12 +16,8 @@ enum CloudKitUsageSyncError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Runway's private CloudKit database: one `DeviceUsage` record per device, all in one custom zone.
-///
-/// Each device writes and deletes only the record named after its own device ID, so records never
-/// conflict — a save is always last-writer-wins with the same device. Readers fetch the whole zone
-/// from a nil change token and rebuild the peer set from scratch, so there are no change tokens to
-/// persist and a peer's deleted record disappears on the next load.
+/// Private CloudKit store holding one `DeviceUsage` record per device in a custom zone.
+/// Each device writes/deletes only its own record ID; reads fetch the full zone from a nil token.
 actor CloudKitUsageHistoryStore: UsageCloudStoring {
     static let zoneName = "UsageHistory"
     static let recordType = "DeviceUsage"
@@ -65,9 +61,7 @@ actor CloudKitUsageHistoryStore: UsageCloudStoring {
                 return UsageHistoryLoadResult(documents: [], invalidRecordMessages: [])
             }
             for (recordID, result) in changes.modificationResultsByID {
-                // A per-record fetch failure is a SERVICE problem, not bad data: fail the whole
-                // load so the caller keeps the previous peer set and shows the real error, instead
-                // of misreporting the record as malformed and silently dropping that device.
+                // Propagate per-record fetch errors rather than treating a service failure as corrupt data.
                 let record = try result.get().record
                 do {
                     guard let data = record[Self.historyKey] as? Data else {

@@ -6,17 +6,9 @@ import Foundation
 /// derived from its CSV export. The data shape
 /// (`DailyUsageSeries`) is a provider-neutral per-day carrier shared by every source.
 enum SpendTileMapper {
-    /// Append the three spend tiles (Today / Yesterday / Last 30 Days). A period with no usage is left
-    /// unbacked so the tile reads "No data" — a zero here is indistinguishable from "the source hasn't
-    /// accounted for this day yet," and a confident `$0.00 · 0 tokens` contradicts a live session meter
-    /// that proves otherwise. This holds for every source (the Claude/Codex/Grok/Muse log scanners,
-    /// Cursor's CSV export); there's no per-source branching. "No data" is also what a tile shows when
-    /// the source couldn't be read at all (missing log, failed API/CSV), where the caller appends
-    /// nothing. `estimated` controls whether the dollar value carries the local-estimate marker (ⓘ).
-    /// `unknownModelsByDay` maps a `yyyy-MM-dd` day key to the set of model names used that day that no
-    /// pricing source can price. Today / Yesterday pick up their own day's set; Last 30 Days carries the
-    /// union across the whole window. Empty (the default) for sources without unknown-model detection, so
-    /// their tiles never carry unknown-model warnings.
+    /// Appends Today, Yesterday, and Last 30 Days spend tiles. Idle periods are omitted ("No data")
+    /// rather than shown as `$0.00 · 0 tokens`. `estimated` toggles the local-estimate marker (ⓘ);
+    /// `unknownModelsByDay` maps `yyyy-MM-dd` keys to unpriceable model names (unioned for Last 30 Days).
     static func appendTokenUsage(
         _ usage: DailyUsageSeries,
         to lines: inout [MetricLine],

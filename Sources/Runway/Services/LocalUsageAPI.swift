@@ -1,11 +1,8 @@
 import Foundation
 
-/// Routing + JSON for the read-only local usage API, kept pure so it's unit-testable —
-/// `LocalUsageServer` is just the transport. The wire format follows docs/local-http-api.md
-/// (camelCase `providerId`, `color`, `fetchedAt`, type-tagged `lines`, `{"error": code}` bodies).
-/// One deliberate wire-format change, made before multi-account ships: `/v1/usage/:token`
-/// returns an array, and both single-token routes answer by plain string matching (exact card id or
-/// family id) — never by resolving state.
+/// Pure routing and JSON serialization for the read-only local usage API (transport lives in
+/// `LocalUsageServer`). Wire format follows `docs/local-http-api.md`; `/v1/usage/:token` returns an
+/// array, and single-token routes match by exact card id or family id.
 enum LocalUsageAPI {
     /// Everything one request needs, captured from the MainActor stores into a Sendable value.
     struct State: Sendable {
@@ -21,10 +18,8 @@ enum LocalUsageAPI {
         var errors: [String: String] = [:]
         var generatedAt = Date()
 
-        /// Every known card the request token names — an exact card id, or a family id naming all of
-        /// that family's cards. Pure string matching, deliberately: the answer never depends on which
-        /// account is logged in, what's enabled, or any other runtime state. Sorted for stable output.
-        /// Empty means the token names nothing (404).
+        /// Known cards matching `token` by exact card id or family id, sorted for stable output.
+        /// Pure string matching independent of login or enablement state; empty means 404.
         func matchingCardIDs(for token: String) -> [String] {
             knownIDs.filter { $0 == token || ProviderAccountID.family(of: $0) == token }.sorted()
         }
@@ -88,10 +83,8 @@ enum LocalUsageAPI {
 
         case (3, "v1", "usage"):
             guard method == "GET" else { return error(405, "method_not_allowed") }
-            // Same matching as `/v1/limits/:token`, same always-an-array shape as the collection
-            // route: every matched card with a snapshot, `[]` when the matches have no data yet.
-            // (Breaking change from the original single-object shape, made before multi-account
-            // ships so the shape never has to fork on how many cards a token names.)
+            // Same matching as `/v1/limits/:token` and always returns an array (`[]` when matched
+            // cards have no snapshot yet).
             let providerIDs = state.matchingCardIDs(for: segments[2])
             guard !providerIDs.isEmpty else { return error(404, "provider_not_found") }
             let snapshots = providerIDs.compactMap { state.snapshots[$0] }
@@ -157,11 +150,9 @@ enum LocalUsageAPI {
                 try container.encode(color, forKey: .color)        // explicit null, per docs/local-http-api.md
                 try container.encode(subtitle, forKey: .subtitle)
             case .values(let label, let values, let color, let expiriesAt, _, _):
-                // Serialize as the original `text` shape (one combined `value` string) so existing
-                // local-API integrations keep working: dollars in full, counts compact — exactly the
-                // string the mapper used to produce (e.g. "$5.17 · 9.2M tokens").
-                // Per-model hover details are UI-only for now and are intentionally omitted from this
-                // documented public wire shape.
+                // Serialize as a `text` row with one combined `value` string (dollars in full,
+                // counts compact, e.g. "$5.17 · 9.2M tokens"). Per-model hover details are UI-only
+                // and omitted from this wire shape.
                 try container.encode("text", forKey: .type)
                 try container.encode(label, forKey: .label)
                 try container.encode(Self.legacyValueString(values), forKey: .value)

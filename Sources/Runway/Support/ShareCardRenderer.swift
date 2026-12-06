@@ -57,17 +57,9 @@ enum ShareCardRenderer {
         return true
     }
 
-    /// Orchestrates a Share Screenshot action end to end: resolve the provider's visible rows from the data
-    /// store, build the card with the effective appearance, render it, and copy the PNG to the clipboard.
-    /// On a successful copy it asks the layout store to surface a transient "Copied to clipboard" pill —
-    /// a clipboard write gives no other signal that it landed.
-    /// The rows mirror what the dashboard shows — always-shown plus expanded only when the provider's
-    /// caret is open — so the export matches what the user sees.
-    ///
-    /// The render uses the same compact layout as the popover, keeping the exported card consistent
-    /// with the live view.
-    /// `displayName` carries the live card title (a rename can land mid-session, after the
-    /// `Provider`'s own name was baked at launch); `nil` falls back to the baked name.
+    /// Renders a provider card matching its current dashboard state (including expanded rows if open
+    /// and optional live `displayName` override), copies the PNG to the clipboard, and triggers the
+    /// confirmation pill on success.
     @discardableResult
     static func share(
         group: ProviderGroup,
@@ -138,12 +130,8 @@ enum ShareCardRenderer {
         return (message, promote ? expanded : always, promote ? [] : expanded)
     }
 
-    /// The Total Spend counterpart to `share(group:…)`: renders the aggregate card for the
-    /// currently selected period and metric and copies the PNG to the clipboard, with the same compact
-    /// render and the same "Copied to clipboard" confirmation. `total` is passed
-    /// already aggregated — the card computed it for the on-screen breakdown, so the export can't drift
-    /// from the display. Pass `table` for the Table layout: the export is then the grid of every
-    /// period, not one period's breakdown. Returns whether the PNG landed on the pasteboard.
+    /// Renders the pre-aggregated Total Spend card (or multi-period `table` grid) and copies its
+    /// PNG to the clipboard, returning whether the write succeeded.
     @discardableResult
     static func shareTotalSpend(
         total: TotalSpend,

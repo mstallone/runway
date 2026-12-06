@@ -1,9 +1,7 @@
 import Foundation
 
-/// The off-main half of the launch account pass: observe each family's default home, then scan its
-/// custom homes, with the two family chains running concurrently. Split from
-/// `ProviderAccountAssembly` (the main-actor reconciliation half) to keep both files readable —
-/// this half is pure filesystem/keychain IO and owns no state.
+/// Off-main filesystem and keychain I/O for launch account discovery: observes each family's
+/// default home and scans its custom homes concurrently across families.
 extension ProviderAccountAssembly {
     /// The Sendable payload the off-main half hands the main-actor assembly: default-home identity
     /// outcomes plus the custom-home scan results (already gated on those outcomes).
@@ -48,11 +46,9 @@ extension ProviderAccountAssembly {
         guard enabled else { return (nil, nil, false) }
         let outcome = observer.observeClaude()
         var scan: ClaudeConfigDirDiscovery.Result?
-        // Guarded on the default read: when a default login clearly EXISTS but can't be named
-        // (`unresolved`), accepting candidates could render the very account the default card shows
-        // as a second card — skip them this launch instead. A machine with no default login at all
-        // keeps accepting: there is nothing to duplicate, and a custom-dir-only login should still
-        // get its card.
+        // Skip extra-account candidates when a default login exists but cannot be named
+        // (`unresolved`) to avoid rendering the default account as a duplicate card. When no
+        // default login exists, custom-dir logins are still discovered normally.
         if let discovery {
             if case .unresolved = outcome {
                 AppLog.info(.config, "discovery: claude default login present but its identity is unreadable → skipping extra-account candidates this launch")

@@ -2,17 +2,11 @@ import SwiftUI
 import AppKit
 
 extension View {
-    /// Hides the scrollbar on the enclosing `NSScrollView` without losing the native scroll edge
-    /// effect. Apply to content *inside* a `ScrollView`.
-    ///
-    /// On macOS Tahoe the scroll edge effect (the blur as content passes under a `safeAreaBar`) needs
-    /// the scroll view to keep a vertical scroller — so hiding indicators the SwiftUI way
-    /// (`.scrollIndicators(.hidden)`) removes the scroller and kills the effect with it.
-    ///
-    /// The scroll view already uses an *overlay* scroller (which floats and reserves no gutter), so the
-    /// only thing left is to make that scroller invisible. We force overlay and set the existing
-    /// scroller's `alphaValue` to 0. Crucially we do **not** replace `verticalScroller`: assigning a
-    /// custom `NSScroller` flips the view to legacy style, which reserves a ~17pt gutter on the right.
+    /// Hides the enclosing `NSScrollView`'s vertical scrollbar while preserving the macOS 26 scroll
+    /// edge effect (which disappears under `.scrollIndicators(.hidden)`). Forces `.overlay` style
+    /// and sets `alphaValue = 0` on the existing scroller; do not replace `verticalScroller`, as
+    /// assigning a custom `NSScroller` switches AppKit to `NSScroller.Style.legacy` and reserves a
+    /// ~17pt gutter. Apply to content inside a `ScrollView`.
     func invisibleOverlayScroller() -> some View {
         background(InvisibleOverlayScroller())
     }

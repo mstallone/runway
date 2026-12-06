@@ -1,12 +1,7 @@
 import AppKit
 
-/// Presents the standard macOS About panel for the footer menu's "About Runway" item.
-///
-/// As a menu-bar accessory app, Runway is not the active app while the popover is showing, so the
-/// app is activated first — otherwise the panel would open behind whatever app currently owns the
-/// foreground. The panel pulls the app icon, name, and version (`CFBundleShortVersionString` — the
-/// same string `AppInfo.version` surfaces in the footer) straight from the bundle; we only supply the
-/// credits line, naming the maintainers and linking the GitHub repo.
+/// Presents the standard macOS About panel with credits, activating the accessory app first so the
+/// panel opens in front of other windows.
 enum AboutPanel {
     @MainActor
     static func present() {

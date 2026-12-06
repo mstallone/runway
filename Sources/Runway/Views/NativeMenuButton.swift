@@ -1,18 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// A pull-down control that pops a real AppKit `NSMenu` beneath its SwiftUI label.
-///
-/// Exists because SwiftUI's `Menu` popup on macOS measures its item rows asynchronously and can
-/// open at a stale width, middle-truncating item titles ("Cost/MTok" → "Co…Tok") and visibly
-/// re-laying-out as it appears. `NSMenu` sizes synchronously from its item titles before showing,
-/// so the popup is always wide enough and opens in one clean frame — on mouse-down, like every
-/// native menu. The menu's own tracking window is one the panel's outside-click policy already
-/// keeps the popover open for (see `PanelOutsideClickPolicy`).
-///
-/// Items come from a builder closure evaluated at open time, so per-open state (like a checkmark
-/// on the current selection via `NSMenuItem.state`) is always current. Build items with
-/// `ClosureMenuItem` to keep actions inline.
+/// Pull-down control that opens an AppKit `NSMenu` beneath a SwiftUI label on mouse-down. Uses
+/// `NSMenu` directly so items size synchronously before showing without async width truncation.
+/// Evaluates `items` on each open so checkmarks and state stay current.
 struct NativeMenuButton<Label: View>: View {
     private let accessibilityLabel: String
     private let accessibilityValue: String?
@@ -101,26 +92,17 @@ private final class MenuPressView: NSView, NSMenuDelegate {
     /// Gap between the label's bottom edge and the menu's top edge.
     private static let menuGap: CGFloat = 4
 
-    /// Reopen machinery for "click again quickly to reopen" while the menu is open. That gesture is
-    /// mostly invisible: the click that dismisses is consumed by the menu's tracking session, and a
-    /// fast follow-up click gets discarded by AppKit before the app sees any of it (not even a
-    /// local event monitor fires). Three paths cover the speeds:
-    /// - delivered: the follow-up mouseDown actually arrives (slower re-clicks) → `reopenOnMouseUp`
-    ///   parks the reopen until the release, past the old session's teardown;
-    /// - consumed: both downs happened inside the session — the window-server click counter (which
-    ///   counts physical downs no matter who swallowed them) reads ≥2 for the session;
-    /// - discarded: the follow-up down lands after the close but is never delivered — the counter
-    ///   ticks up during the post-close watch window.
-    /// `sessionGeneration` invalidates a pending watch whenever a new session starts or a real
-    /// mouseDown arrives, so only one path can fire.
+    /// Handles rapid dismiss-and-reopen clicks where AppKit's menu tracking session swallows or
+    /// discards the follow-up `mouseDown`: slower delivered clicks defer reopen to `mouseUp`, while
+    /// consumed/discarded clicks are detected via the window-server `leftMouseDown` counter.
+    /// `sessionGeneration` ensures at most one path fires per session.
     private var lastMenuCloseTime: TimeInterval = 0
     private var reopenOnMouseUp = false
     private var sessionGeneration = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        // The surface is the control's accessibility element, with the pop-up role the SwiftUI
-        // `Menu` it replaces had — so VoiceOver announces a choice menu, not a plain button.
+        // Expose pop-up button role so VoiceOver announces a choice menu rather than a plain button.
         setAccessibilityElement(true)
         setAccessibilityRole(.popUpButton)
     }

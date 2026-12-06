@@ -94,11 +94,8 @@ final class CursorProvider: ProviderRuntime {
         do {
             return try await probe(authState: state)
         } catch let error as CursorAuthError where error == .loginRenewalRequired {
-            // The selected token lapsed or was rejected server-side. Runway never refreshes it, but
-            // Cursor's app and its `agent` CLI keep separate copies — try a live one for the SAME
-            // account once before telling the user to sign in again.
-            // Logged here, before the outcome is known, so the log always records WHY a fallback
-            // was attempted — every branch below reports a different result.
+            // The selected token lapsed or was rejected; try a live copy for the same account from
+            // the other local source (app vs `agent` CLI) once before reporting renewal required.
             AppLog.info(
                 LogTag.auth("cursor"),
                 "\(state.source) token was rejected; looking for this account's other local credential"

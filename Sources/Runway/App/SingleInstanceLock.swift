@@ -1,12 +1,9 @@
 import Darwin
 import Foundation
 
-/// Kernel-backed single-instance lock, closing the startup race `SingleInstanceGuard` (#635/#637)
-/// can't: the guard decides from an `NSRunningApplication` snapshot, and when two copies launch
-/// near-simultaneously LaunchServices can hand each a snapshot containing only itself — both
-/// conclude "no older peer" and keep running. An exclusive `flock` on a per-bundle file is atomic
-/// in the kernel: exactly one process holds it no matter how the launches interleave. The kernel
-/// also releases it when the holder exits or crashes, so a stale lock can never block a relaunch.
+/// Kernel-backed single-instance lock using an exclusive non-blocking `flock` on a per-bundle file.
+/// Resolves simultaneous launches atomically where `NSRunningApplication` snapshots can miss a peer,
+/// and releases automatically when the holder exits or crashes.
 enum SingleInstanceLock {
     enum Acquisition {
         case acquired(Token)

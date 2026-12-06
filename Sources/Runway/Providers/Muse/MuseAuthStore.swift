@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reuses Runway's browser cookie reader, including Firefox's unencrypted cookie store. Muse CLI
-/// credentials are deliberately not consulted: subscription reads use the dashboard session.
+/// Reuses Runway's browser cookie reader, including Firefox's unencrypted cookie store.
+/// Subscription reads use the dashboard session cookie rather than Muse CLI credentials.
 struct MuseAuthStore: Sendable {
     static let cookieName = "llama_dev_sess"
     static let cookieHosts = ["dev.meta.ai", ".dev.meta.ai", "meta.ai", ".meta.ai"]

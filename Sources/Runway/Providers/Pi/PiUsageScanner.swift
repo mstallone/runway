@@ -1,18 +1,9 @@
 import Foundation
 
-/// Builds a per-day token/cost series from pi's session logs for one Runway card, so usage that
-/// happened inside pi (e.g. a Claude sub driven through pi) folds into that card's Usage Trend and
-/// spend tiles alongside its native source.
-///
-/// Pi records an authoritative per-message `usage.cost.total` (like OpenCode), so that carried cost is
-/// used when present; when pi logs a `$0` cost (subscription usage it doesn't impute), the tokens are
-/// priced through the shared engine instead — the same `carried cost, else price` rule the Claude and
-/// Codex log scanners use. Pi's usage shape differs from Claude Code's (`usage.input`/`output`,
-/// nested `usage.cost.total`), so it has its own parser rather than routing through those scanners.
-///
-/// An actor holding the versioned incremental parse cache (keyed path + size + mtime) in memory and
-/// Application Support, so refreshes and relaunches parse only changed session files. A single shared
-/// instance is used by every consuming provider, so pi's logs are parsed once rather than once per card.
+/// Scans pi session logs into per-day token/cost series for folding into underlying provider cards.
+/// Uses pi's carried `usage.cost.total` when positive, otherwise prices tokens through the caller's
+/// estimator or shared `ModelPricing`. Shared across consuming providers with incremental per-file
+/// caching by path, size, and mtime.
 actor PiUsageScanner {
     /// How a card prices a pi request that carries no cost of its own. Providers with their own
     /// request rules (Codex's long-context and priority tiers) supply their estimator; the rest use

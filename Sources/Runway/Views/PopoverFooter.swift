@@ -1,17 +1,9 @@
 import SwiftUI
 
-/// Fixed popover footer chrome, shown on the dashboard only: a single compact line with the app
-/// identity, the next-update countdown, and the gear options menu (plus the transient copy
-/// confirmation and pin-limit notice). Keyed on the screen of the page it sits on (never the
-/// destination) — during the screen-switch push both pages are briefly mounted, and each keeps its
-/// own footer as it travels (see `DashboardView.screenView`).
-///
-/// The footer is a **fixed-height safe-area bar** (`pinnedFooter` in `DashboardView.screenView`):
-/// the bar's position is re-derived from the per-frame layout of the animated panel frame, which is
-/// what keeps it hugging the panel's bottom edge on every interpolated frame of a height morph. (A
-/// bottom-aligned overlay on the height frame was tried and reverted — an overlay's position animates
-/// as its own attribute, and when content changes land in one transaction with the height retarget in
-/// a second, that spring runs phase-shifted and the footer visibly trails the moving edge.)
+/// Fixed-height dashboard footer bar: app identity, next-update countdown, gear options menu, and
+/// transient share/pin notices. Keyed on the page's `screen` so each page retains its own footer
+/// during screen switches. Mounted as a safe-area bar (`pinnedFooter`) so its position tracks the
+/// animated panel frame edge on every morph frame.
 struct PopoverFooter: View {
     let screen: PopoverScreen
     let layout: LayoutStore
@@ -22,9 +14,7 @@ struct PopoverFooter: View {
     let height: CGFloat
 
     @Environment(\.popoverIsVisible) private var popoverIsVisible
-    /// Shared 1s clock for the countdown text. Not a gated `TimelineView` — the structural swap on
-    /// open/close rebuilt the button subtree every time (see `DashboardClock`). Optional to match
-    /// `WidgetRowView`'s defensive read; the footer only ever mounts in the popover, where it exists.
+    /// Shared 1s clock from the environment so open/close does not rebuild the button subtree.
     @Environment(DashboardClock.self) private var clock: DashboardClock?
 
     @State private var isRefreshHovered = false

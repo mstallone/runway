@@ -1,7 +1,6 @@
 import AppKit
 
-/// The popover's single compact layout definition. Type, rows, provider sections, and management
-/// controls all use these values so the app keeps one consistent information-dense rhythm.
+/// Compact layout metrics for popover typography, rows, provider sections, and controls.
 enum DensitySetting: Hashable, Sendable {
     case compact
 
@@ -10,22 +9,21 @@ enum DensitySetting: Hashable, Sendable {
     /// Row text: metric names (regular) and their readings (medium) share one size.
     var supportingPointSize: CGFloat { 11 }
 
-    /// Provider name in the section header — a touch larger than the metric label below it so the
-    /// section title reads as the heaviest thing in the group.
+    /// Provider name in the section header.
     var headerPointSize: CGFloat { 13 }
 
     /// Provider mark in the section header.
     var headerIconSize: CGFloat { 14 }
 
-    /// Plan badge beside the provider name — always one step below the supporting text.
+    /// Plan badge beside the provider name.
     var planBadgePointSize: CGFloat { 10 }
 
-    // MARK: - Dimensions (all on the 4pt grid or its 2pt half-steps)
+    // MARK: - Dimensions (4pt grid / 2pt half-steps)
 
-    /// Capsule meter height — a thin hairline like Claude Code's usage bars.
+    /// Capsule meter height.
     var meterHeight: CGFloat { 4 }
 
-    /// Usage Trend sparkline height, kept tight with the rest of the card.
+    /// Usage Trend sparkline height.
     var trendChartHeight: CGFloat { 14 }
 
     /// Vertical padding on a text row.
@@ -34,20 +32,16 @@ enum DensitySetting: Hashable, Sendable {
     /// Vertical padding on the bounded exhausted-week notice line.
     var meterRowPadding: CGFloat { 6 }
 
-    /// Spacing between the dashboard's provider sections. Wider than `sectionSpacing`: the
-    /// outlined cards have no fill to hold them apart, so the gap does that work without pushing
-    /// multi-provider dashboards unnecessarily far down the scroll view.
+    /// Spacing between dashboard provider sections.
     var dashboardSectionSpacing: CGFloat { 12 }
 
-    /// Top padding for a text-only row sitting directly under another text-only row — the
-    /// neighbor-aware rule makes runs of one-liners read as one cluster.
+    /// Tighter top padding when a text row directly follows another text row.
     var condensedTextRowTopPadding: CGFloat { 1 }
 
-    /// Spacing between provider sections, still clearly wider than the in-card rhythm.
+    /// Spacing between provider sections in management screens.
     var sectionSpacing: CGFloat { 8 }
 
-    /// Gap between a grouped provider's header and its card. Wider than a single card's: the
-    /// header names several accounts, so it stands a little further off them.
+    /// Gap between a grouped provider header and its card.
     var groupedHeaderToCardSpacing: CGFloat { 6 }
 
     /// Gap between a provider header and its card.
@@ -66,7 +60,6 @@ enum DensitySetting: Hashable, Sendable {
     /// (row content ≈ 24pt + `controlRowPadding` × 2).
     var estimatedMetricRowHeight: CGFloat { 36 }
 
-    /// Gap between cells in the provider quick-links grid. Kept tight so two narrow cells still read
-    /// as one cluster.
+    /// Gap between cells in the provider quick-links grid.
     var expandedGridSpacing: CGFloat { 4 }
 }

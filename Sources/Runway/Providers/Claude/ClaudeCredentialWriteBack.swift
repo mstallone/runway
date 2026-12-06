@@ -1,15 +1,12 @@
 import Foundation
 import Security
 
-/// The ONE place Runway writes a foreign credential store, used exclusively by token renewal to
-/// persist a rotated Claude credential back to the store it was read from. Every other consumer
-/// holds the read-only `KeychainReading`; keeping the write capability out of that protocol keeps
-/// "only the owner may modify a credential" enforced by the type system everywhere else.
+/// The sole writer to a foreign credential store, used by token renewal to persist a rotated
+/// Claude credential back to its source store. Other consumers use the read-only `KeychainReading`.
 ///
-/// The blob is patched as RAW JSON — only the three rotated fields are replaced — so fields Runway
-/// doesn't model survive byte-for-byte. The output is minified: the legacy edition learned that a
-/// multi-line value is hex-encoded by the `security` tool on write, which Claude Code then cannot
-/// read back (it treats the login as invalid).
+/// Patches raw JSON in place so unmodeled fields survive intact. Output is single-line minified
+/// JSON because `/usr/bin/security` hex-encodes multi-line values on write, which Claude Code
+/// rejects as an invalid login.
 struct ClaudeCredentialWriteBack: Sendable {
     private static let helperPath = "/usr/bin/security"
 
@@ -53,15 +50,11 @@ struct ClaudeCredentialWriteBack: Sendable {
         return text
     }
 
-    /// Write the blob to the item — through the security helper ONLY, over stdin (argv is visible
-    /// to the whole login session and this value is a credential).
+    /// Writes the credential blob via `/usr/bin/security -i` over stdin (keeping secrets out of argv).
     ///
-    /// Never in-process: securityd rewrites an item's PARTITION LIST to the writer's own partition
-    /// on every update. An in-process `SecItemUpdate` therefore stamps the item `teamid:` and
-    /// evicts `apple-tool:` — locking Claude Code's own `security`-based tooling out of its own
-    /// credential and trapping the user in password dialogs (observed live, 2026-08-08). A helper
-    /// write leaves the item in its native `apple-tool:` state: Claude Code keeps silent access,
-    /// and Runway reads on through the partition-wall fallback.
+    /// Must use the helper rather than in-process `SecItemUpdate`: securityd rewrites an item's
+    /// partition list to the writer's partition (`teamid:`), evicting `apple-tool:` and locking
+    /// Claude Code's `security`-based tooling out of its own credential.
     func writeKeychain(service: String, account: String, blob: String) -> Bool {
         guard helperIsSilentlyAuthorized(service, account) else { return false }
         let command = "add-generic-password -U -a \"\(Self.escaped(account))\" -s \"\(Self.escaped(service))\" -w \"\(Self.escaped(blob))\"\n"
@@ -77,8 +70,7 @@ struct ClaudeCredentialWriteBack: Sendable {
         return true
     }
 
-    /// `security -i` lexes double-quoted arguments with backslash escapes (verified round-trip on
-    /// macOS 26.6); the blob is single-line JSON, so quotes and backslashes are the only specials.
+    /// Escapes quotes and backslashes for `security -i`'s double-quoted argument lexer (single-line JSON).
     private static func escaped(_ value: String) -> String {
         value
             .replacingOccurrences(of: "\\", with: "\\\\")

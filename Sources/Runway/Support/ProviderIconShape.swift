@@ -31,12 +31,8 @@ struct ProviderIcon: View {
     }
 }
 
-/// A SwiftUI `Shape` built from an SVG path `d` string, scaled to fit the frame and centered.
-///
-/// It normalizes by the artwork's **true bounding box** (not the declared `viewBox`): some source SVGs
-/// bake whitespace into their viewBox (Claude/Codex/Cursor sit ~10% inside a 100×100 box) while others
-/// run edge-to-edge (Devin, Grok). Fitting the real path bounds gives every provider mark the same
-/// optical weight, then a single shared `inset` adds consistent breathing room so none touch the edge.
+/// SwiftUI `Shape` scaled and centered from an SVG path's true bounding box (rather than `viewBox`)
+/// so all provider marks carry uniform optical weight before applying `inset`.
 struct ProviderIconShape: Shape {
     let mark: ProviderMark
     /// Fraction of the frame kept as margin on every side, so normalized marks have uniform padding.

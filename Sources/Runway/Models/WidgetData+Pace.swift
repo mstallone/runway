@@ -12,22 +12,11 @@ extension WidgetData {
         return (limit, resetsAt, TimeInterval(periodDurationMs) / 1000)
     }
 
-    /// The meter's full visual state for `now` — the single source the row's color, amber tick,
-    /// and warning copy all read from, so they can't drift apart. Precedence, highest first:
-    ///
-    /// 1. **No data** → gray, empty.
-    /// 2. **Spent** → red + "Limit reached", whenever the remainder rounds to zero at the
-    ///    headline's precision (a visibly empty bar always reads spent, pace aside).
-    /// 3. **Live pace verdict** (a reset window): blue `healthy` while ≥10% is projected to spare,
-    ///    amber `closeToLimit` (with the spare copy) when projected inside the last 10% *with a
-    ///    cushion of at least 1%*, red `runningOut` when projected to blow past the limit before reset
-    ///    (with the run-out time) or to land right at it (cushion rounds to 0% → flame alone, no time).
-    /// 4. **Absolute level bands** (no window to project against): yellow once 80% of the limit is
-    ///    used, red once 10% or less is left, rounded to the whole percent the headline shows.
-    ///
-    /// Every band keys off the share *used*, never the displayed fraction, so the color and copy
-    /// don't flip with the Used/Left toggle. The even-pace tick (`paceTick(for:)`) is independent:
-    /// yellow and red always show it when a reset window exists; blue only with "always show pacing".
+    /// Visual state driving bar color, pace tick, and warning copy (keyed off share used so the
+    /// Used/Left toggle never flips severity):
+    /// 1. `.noData`, 2. `.spent` (remainder rounds to 0 at display precision),
+    /// 3. live pace verdict (`.healthy`, `.closeToLimit` with >=1% cushion, `.runningOut`),
+    /// 4. absolute level bands (yellow >=80% used, red >=90% used).
     func meterState(now: Date = Date()) -> MeterState {
         guard hasData, let limit, limit > 0 else { return hasData ? .level(.normal) : .noData }
         if roundedAtDisplayPrecision(limit - used) <= 0 { return .spent }
@@ -67,9 +56,7 @@ extension WidgetData {
         return absoluteLevelState(used: used, limit: limit)
     }
 
-    /// Color from the share used when there's no trustworthy pace projection (no reset window, or a
-    /// projection deliberately distrusted near-empty): yellow at 80% used, red at 90%, blue below.
-    /// Carries no projection copy or tick — a plain level reading.
+    /// Fallback level band when no reliable pace projection is available (yellow >=80%, red >=90%).
     private func absoluteLevelState(used: Double, limit: Double) -> MeterState {
         let percentUsed = (min(max(used / limit, 0), 1) * 100).rounded()
         if percentUsed >= 90 { return .level(.critical) }
@@ -125,23 +112,14 @@ extension WidgetData {
         /// Zero usage with a reset still ahead is the fresh signal: the provider reports a reset instant
         /// even for an untouched window, so `used == 0` is what marks it as fresh.
         case zeroUsage
-        /// A missing reset date is the fresh signal: by the time a row carries a reset instant, the
-        /// window has started. Zero usage is NOT trusted here. OpenCode and `agy -p "/usage"` report
-        /// whole percents, so an in-flight window under 1% also reads 0; their mappers drop the
-        /// placeholder reset reported for an untouched window, so the reset date tells the two apart.
+        /// Missing reset date indicates an untouched window (whole-percent providers like OpenCode
+        /// and `agy` can read 0% while already in flight, so zero usage alone is not trusted).
         case missingResetDate
     }
 
-    /// Session meters only: a "Not started" state for the current window when nothing has been spent
-    /// in it yet, detected through the descriptor's `sessionStartSignal`. Both signals read frozen
-    /// snapshot fields, not a window-timing read — the `resetsAt - now ≈ full period` test is only valid
-    /// the instant the snapshot is captured, then drifts every second until the next refresh, which
-    /// split the headline from the label (headline "100% left" while the label fell back to "Resets in
-    /// 5h"). Codex percentages are preserved verbatim and its rows carry no signal, so a reported 1% is
-    /// not treated as "Not started."
-    /// `.zeroUsage` is additionally gated on `now < resetsAt`: once the reset has passed the snapshot is
-    /// stale, so we drop the "Not started" claim and let the row fall back to the normal "Resets
-    /// soon"/countdown formatting.
+    /// True when a session-window meter has not started yet according to `sessionStartSignal`.
+    /// Reads frozen snapshot fields rather than `resetsAt - now` (which drifts between refreshes);
+    /// `.zeroUsage` additionally requires `now < resetsAt` so expired snapshots fall back.
     func isFreshSessionWindow(now: Date = Date()) -> Bool {
         guard let sessionStartSignal, hasData, limit != nil, used <= 0 else { return false }
         switch sessionStartSignal {

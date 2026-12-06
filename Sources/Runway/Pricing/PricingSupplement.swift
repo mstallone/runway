@@ -42,8 +42,8 @@ struct PricingSupplement: Sendable {
         return nil
     }
 
-    /// Fast multiplier for a resolved base model. Exact key match first, then ccusage's
-    /// normalized-suffix matching so dated keys (`gpt-5.5-2026-04-23`) still find their base entry.
+    /// Fast multiplier for a resolved base model: exact key match first, then normalized-suffix
+    /// matching so dated keys (`gpt-5.5-2026-04-23`) still find their base entry.
     func fastMultiplier(for model: String) -> Double? {
         if let exact = fastMultipliers[model] { return exact }
         let normalized = PricingCatalog.normalizedKey(model)

@@ -1,15 +1,9 @@
 import Foundation
 
-/// Reads the OpenCode credentials already on the machine. Local-only and read-only: never the
-/// network, never a write. The `opencode-go` key is both the first-run detection signal and the
-/// Bearer token for the usage API (`OpenCodeUsageClient`), so it lives behind one loader.
-///
-/// Where a login lives depends on which OpenCode last migrated the database, not on which tables
-/// exist. OpenCode 1 (through 1.18.x) reads and writes only `auth.json`, even though 1.18 already
-/// creates an empty `credential` table. OpenCode 2 reads and writes only the `credential` table of
-/// each release-channel database. Its first run applies the `import_legacy_credentials` migration,
-/// which copies `auth.json` into the table and leaves the file behind, so from then on the file is
-/// stale for that database: a later login or logout only shows up in the table.
+/// Local, read-only loader for OpenCode credentials (`opencode-go` key for detection and usage API).
+/// OpenCode 1 stores logins in `auth.json`. OpenCode 2 migrates `auth.json` into each release-channel
+/// database's `credential` table (leaving the file stale behind), so the migration marker selects
+/// which store is authoritative per database.
 struct OpenCodeAuthStore: Sendable {
     var files: TextFileAccessing
     var environment: EnvironmentReading

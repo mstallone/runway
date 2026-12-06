@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// True inside the readable "party" easter-egg mode, so leaf views (meter bars, provider marks) can
-/// join the party while staying legible. Default `false` everywhere — the windowless ShareCard export
-/// and every normal surface never opt in. (The unreadable "drunk" escalation does not set this; it just
-/// blurs everything.)
+/// True in readable party mode so leaf views (meter bars, provider marks) apply party styling.
+/// Defaults to `false` so ShareCard exports and standard surfaces stay unaffected.
 private struct PopoverPartyModeKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -15,19 +13,8 @@ extension EnvironmentValues {
     }
 }
 
-/// Whether the hosting popover is currently on-screen. The easter-egg animation loops read this to
-/// **mount** their `TimelineView(.animation)` clocks only while the popover is visible and drop to a
-/// static frame when it isn't, so a closed popover with the egg still active runs no display link and
-/// spends no CPU. Default `false`, so the windowless ShareCard export and any non-popover host never
-/// mount the loops. Seeded from `PopoverTransparencyStore.popoverShown`, which `StatusItemController`
-/// flips at its `showPanel`/`hidePanel` chokepoints.
-///
-/// This is a STRUCTURAL mount gate (`if shown { TimelineView } else { static }`), deliberately NOT the
-/// reverted `TimelineView(.animation(paused: !shown))` overload (commit 1ef9c4e): that overload froze
-/// in-place activation because its schedule only re-primes on a window-lifecycle event, never on an
-/// in-place `paused` flip. Mounting a fresh `TimelineView` always attaches its display link, so the egg
-/// starts the instant it's switched on with the popover already open. Do not collapse this back to the
-/// paused overload.
+/// Whether the hosting popover is currently on-screen (seeded from `PopoverTransparencyStore.popoverShown`).
+/// Defaults to `false` so windowless hosts like ShareCard never mount animation loops.
 private struct PopoverIsVisibleKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -39,13 +26,11 @@ extension EnvironmentValues {
     }
 }
 
-/// Renders time-driven `content(t)` under a live `TimelineView(.animation)` while the popover is
-/// on-screen, and at a single static frame (the current instant, matching the live clock's first frame)
-/// when it's hidden — so no display link ticks behind a closed popover, yet the look doesn't snap off on
-/// close. This is the shared home of the STRUCTURAL mount gate every easter-egg loop uses; it is
-/// deliberately NOT the reverted `TimelineView(.animation(paused:))` overload (see `\.popoverIsVisible`).
-/// Both branches carry `.transition(.identity)` so toggling the egg crossfades via the surrounding
-/// `.animation`, never a hard cut. `t` is `timeIntervalSinceReferenceDate`.
+/// Drives `content(t)` with a live `TimelineView(.animation)` while visible and a static frame when
+/// hidden (`t` is `timeIntervalSinceReferenceDate`). Uses structural `if shown` mounting (with
+/// `.transition(.identity)` on both branches so toggles crossfade) so the timeline fully unmounts
+/// when hidden and attaches immediately on in-place activation; do not replace with
+/// `TimelineView(.animation(paused:))`, which stalls on in-place flips and stays mounted.
 struct VisibilityGatedTimeline<Content: View>: View {
     @Environment(\.popoverIsVisible) private var shown
     private let content: (TimeInterval) -> Content
@@ -98,8 +83,6 @@ extension View {
 
 private struct PartyPulseModifier: ViewModifier {
     func body(content: Content) -> some View {
-        // Clock mounts only while the popover is on-screen (see `VisibilityGatedTimeline`); the pulse
-        // starts immediately on reopen / in-place activation and costs nothing when the popover is closed.
         VisibilityGatedTimeline { t in pulse(content, at: t) }
     }
 

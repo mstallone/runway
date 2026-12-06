@@ -1,16 +1,8 @@
 import Foundation
 
-/// Shared auth-status triage, plus the authenticated-fetch sequence for a provider that refreshes
-/// its own token (Grok today): attempt → on 401/403 refresh the token → retry once → a second
-/// 401/403 is a hard auth failure. Anything that isn't an auth failure (success, 429, 5xx) returns untouched for the
-/// provider's mapper to interpret, so rate-limit and server-error handling stay per-provider.
-///
-/// The `refreshAccessToken` closure owns everything provider-specific about refreshing: loading
-/// the refresh token (throw the provider's auth error when there isn't one), calling the token
-/// endpoint, interpreting its body (`invalid_grant`, `shouldLogout`, …), and persisting rotated
-/// credentials. Claude, Codex and Cursor credentials are read-only, so those providers use only
-/// the triage helpers; Devin's 401/403 path switches auth *sources* (credentials file → app
-/// state) rather than refreshing a token.
+/// Shared auth-status triage and single-retry fetch (attempt -> refresh on 401/403 -> retry once).
+/// Non-auth statuses (2xx, 429, 5xx) pass through untouched for the caller's mapper.
+/// `refreshAccessToken` owns provider-specific token loading, refresh, and persistence.
 @MainActor
 enum ProviderAuthRetry {
     /// The statuses that mean "the token is bad" rather than "the request failed".

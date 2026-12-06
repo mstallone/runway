@@ -1,27 +1,15 @@
 import Foundation
 import Security
 
-/// Reads a foreign keychain secret through `/usr/bin/security` when the in-process read is blocked
-/// by the item's PARTITION LIST — and only after proving, from prompt-free ACL metadata, that the
-/// helper is fully authorized, so the subprocess can never raise a dialog.
+/// Fallback reader that fetches a foreign keychain secret via `/usr/bin/security` when an in-process
+/// quiet read hits an item's partition-list wall (`errSecAuthFailed`).
 ///
-/// Background: "Always Allow" entries live in an item's ACL, but macOS also checks the requesting
-/// app's partition (its team id, or `apple-tool:` for Apple's CLI tools) against the item's
-/// partition list — the user-consent layer an app can never edit for itself. Some credential
-/// writers rewrite that list on rotation (Claude Code's updater was observed dropping the
-/// user-consented `teamid:` entry on 2026-08-08): the app's ACL grants survive, but every
-/// in-process read then fails errSecAuthFailed, and repairing the list needs the user's keychain
-/// password. The affected items are CREATED by Apple's `security` tool, though, so the tool's own
-/// partition (`apple-tool:`) and ACL entry survive the rewrite — reading through the helper is
-/// silent, needs no consent, and recovers the provider automatically.
-///
-/// This is deliberately NOT a primary read path: an approval granted to a helper process could
-/// never turn into a durable grant for Runway (see `SecurityKeychainAccessor`). It runs only when
-/// the in-process quiet read reports the approval wall, and only when `helperIsSilentlyAuthorized`
-/// proves from the item's ACL that the helper holds the decrypt right with no passphrase
-/// requirement and its partition is listed. The SecKeychain*/SecACL* calls are deprecated like the
-/// rest of the classic-keychain surface, but they are the only API over these legacy items — and
-/// all of them are metadata-only, incapable of prompting.
+/// Only runs after `helperIsSilentlyAuthorized` proves from prompt-free classic `SecKeychain*`/
+/// `SecACL*` metadata that `/usr/bin/security` holds decrypt access without a passphrase and that
+/// any present partition list includes `apple-tool:`, guaranteeing the subprocess never prompts
+/// (items created by `security` retain its partition and ACL entry across partition rewrites). Used
+/// only as a fallback, not a primary read path, because helper grants do not give Runway durable
+/// in-process approval.
 struct PartitionWallFallbackReader: Sendable {
     private static let helperPath = "/usr/bin/security"
     /// The partition-list ACL tag as `SecACLCopyAuthorizations` reports it (verified on

@@ -1,18 +1,11 @@
 import AppKit
 
-/// The popover panel's backdrop: two full-frame layers built once and switched by visibility.
+/// Popover backdrop: two permanent full-frame layers crossfaded by alpha.
 ///
-/// `.opaque` shows a solid `NSBox` (the `Theme.trayNSColor` tray) so the data region never reveals the
-/// desktop — the app's default look. `.translucent` shows a behind-window `NSVisualEffectView` that
-/// samples the desktop with vibrancy, which is the HIG-correct way to "increase transparency" (SwiftUI
-/// `glassEffect`/`Material` only sample in-app content, so they can't show the desktop).
-///
-/// Both children are permanent and pinned to the full frame: rebuilding on toggle would race the
-/// observer that drives the mode, and a partial frame could reveal a transparent strip during the
-/// panel's height morph. The mode switch is an **alpha crossfade** (both layers stay mounted, one fades
-/// out as the other fades in) so enabling/disabling the egg eases rather than snaps. The vibrancy view
-/// carries a stretchable rounded `maskImage` because behind-window blur is composited by the window
-/// server and doesn't reliably honor a parent layer's corner masking.
+/// `.opaque` displays a solid `NSBox` (`Theme.trayNSColor`); `.translucent` displays a behind-window
+/// `NSVisualEffectView` for desktop vibrancy (SwiftUI materials only sample in-app content). Keeping
+/// both views mounted prevents height-morph gaps, and the vibrancy view uses a stretchable rounded
+/// `maskImage` because window-server blur does not reliably honor a parent layer's corner mask.
 final class PopoverBackdropView: NSView {
     enum Mode { case opaque, translucent }
 
