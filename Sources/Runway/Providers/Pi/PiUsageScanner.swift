@@ -23,7 +23,7 @@ actor PiUsageScanner {
         since: Date,
         calendarKey: String,
         pricing: ModelPricing,
-        scan: LogUsageScan
+        scan: LogUsageScan?
     )] = [:]
 
     private static let sharedScanner = IncrementalJSONLScanner<Entry>(
@@ -126,10 +126,11 @@ actor PiUsageScanner {
             return memo.scan
         }
 
-        let scan = Self.aggregate(
+        let rawScan = Self.aggregate(
             entries: deduped, cardID: cardID, since: since, pricing: pricing,
             estimateCost: estimateCost
         )
+        let scan: LogUsageScan? = (rawScan.series.daily.isEmpty && rawScan.unknownModelsByDay.isEmpty) ? nil : rawScan
         if estimateCost == nil {
             aggregateMemoByCard[cardID] = (
                 cacheIdentity, revision, filesDigest, since, calendarKey, pricing, scan
@@ -143,7 +144,7 @@ actor PiUsageScanner {
     /// Parse every mapped assistant usage line of one session file. Lines for pi providers Runway
     /// doesn't track are dropped here so they never reach aggregation.
     static func parseFile(_ data: Data) -> [Entry] {
-        let marker = Data(#""usage":{"#.utf8)
+        let marker = Data(#""usage""#.utf8)
         var entries: [Entry] = []
         for line in data.split(separator: UInt8(ascii: "\n")) {
             guard line.range(of: marker) != nil, let entry = parseLine(line) else { continue }
@@ -168,7 +169,7 @@ actor PiUsageScanner {
               let cacheRead = ProviderParse.tokenCount(usage["cacheRead"]),
               let cacheWrite = ProviderParse.tokenCount(usage["cacheWrite"]),
               let cacheWrite1h = ProviderParse.tokenCount(usage["cacheWrite1h"]),
-              let reportedTotal = ProviderParse.tokenCount(usage["totalTokens"])
+              let parsedTotal = ProviderParse.tokenCount(usage["totalTokens"])
         else { return nil }
 
         let tokens = TokenBreakdown(
@@ -178,6 +179,7 @@ actor PiUsageScanner {
             cacheRead: cacheRead,
             output: output
         )
+        let reportedTotal = usage["totalTokens"] == nil ? tokens.totalTokens : parsedTotal
 
         let carriedCost = (usage["cost"] as? [String: Any]).flatMap { ProviderParse.number($0["total"]) }
         return Entry(

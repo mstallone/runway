@@ -358,10 +358,35 @@ final class ModelPricingTests: XCTestCase {
 
     func testMostSpecificFastMultiplierWinsForPrefixedAndDatedModels() {
         let supplement = PricingSupplement(fastMultipliers: ["gpt-5": 2, "gpt-5.5": 2.5])
-        for model in ["openai/gpt-5.5", "openai/gpt-5-5", "gpt-5.5-20260423"] {
+        for model in ["openai/gpt-5.5", "openai/gpt-5-5", "gpt-5.5-20260423", "gpt-5.5-2026-04-23"] {
             XCTAssertEqual(supplement.fastMultiplier(for: model), 2.5)
         }
         XCTAssertEqual(supplement.fastMultiplier(for: "openai/gpt-5"), 2)
+        // Sibling variants and newer minor versions must not inherit a base model's fast multiplier.
+        for nonMatching in ["gpt-5-mini", "gpt-5.4-mini", "gpt-5.7", "openai/gpt-5-nano"] {
+            XCTAssertNil(supplement.fastMultiplier(for: nonMatching), "\(nonMatching) must not inherit gpt-5 multiplier")
+        }
+        // Dotted vendor prefixes and revision aliases still match cleanly.
+        let claudeSupplement = PricingSupplement(fastMultipliers: ["claude-opus-4-6": 6])
+        XCTAssertEqual(claudeSupplement.fastMultiplier(for: "us.anthropic.claude-opus-4-6-v1:0"), 6)
+    }
+
+    func testModelsDevNullCacheReadIsNotMarkedExplicit() throws {
+        let json = """
+        {
+          "openai": {
+            "models": {
+              "gpt-5": {
+                "cost": { "input": 2.0, "output": 8.0, "cache_read": null }
+              }
+            }
+          }
+        }
+        """
+        let catalog = try PricingCatalogCodecs.catalogFromModelsDev(Data(json.utf8))
+        let rates = try XCTUnwrap(catalog.entries["gpt-5"])
+        XCTAssertFalse(rates.cacheReadIsExplicit)
+        XCTAssertEqual(rates.cacheReadPerMillion, 0.2, accuracy: 0.0001)
     }
 
     func testBundledSupplementMatchesGeminiNoneEffortShorthand() throws {

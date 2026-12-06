@@ -218,10 +218,13 @@ struct CopilotOrgBillingClient: Sendable {
 }
 
 extension HTTPResponse {
-    var isGitHubRateLimited: Bool {
-        statusCode == 429
-            || header("retry-after") != nil
+    var hasGitHubRateLimitHeaders: Bool {
+        header("retry-after") != nil
             || header("x-ratelimit-remaining")?
                 .trimmingCharacters(in: .whitespacesAndNewlines) == "0"
+    }
+
+    var isGitHubRateLimited: Bool {
+        statusCode == 429 || (statusCode == 403 && hasGitHubRateLimitHeaders)
     }
 }

@@ -113,8 +113,9 @@ final class ResetExpiryNotificationMonitor {
         guard !observing else { return }
         observing = true
         withObservationTracking {
-            _ = settings.resetExpiryReminders
-            _ = dataStore.resetExpiryNotificationMetrics()
+            if settings.resetExpiryReminders {
+                _ = dataStore.resetExpiryNotificationMetrics()
+            }
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.observing = false

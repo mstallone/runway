@@ -23,7 +23,7 @@ final class MuseProvider: ProviderRuntime {
     /// A provider floor applies to automatic and manual reads. Local history still refreshes.
     static let minimumRefreshInterval: TimeInterval = 15 * 60
     private var sessionToken: String?
-    private var rejectedTokens: Set<String> = []
+    private var rejectedTokens: [String: Date] = [:]
     private var lastGood: ProviderSnapshot?
     private var cachedSubscription: ProviderSnapshot?
     private var nextFetchAt: Date?
@@ -97,11 +97,16 @@ final class MuseProvider: ProviderRuntime {
         return finishing(subscription, scan: await localScanTask, now: refreshedAt)
     }
 
-    private func refreshSubscription(at now: Date) async -> ProviderSnapshot {
+    private func refreshSubscription(at now: Date, allowPruningRejected: Bool = true) async -> ProviderSnapshot {
+        if allowPruningRejected, lastGood == nil {
+            rejectedTokens = rejectedTokens.filter { now.timeIntervalSince($0.value) < Self.minimumRefreshInterval }
+        }
+        let previousNextFetchAt = nextFetchAt
         do {
             let allowInteraction = ProviderRefreshContext.isManual
-            let session = try await loadOffMainActor { [authStore, rejectedTokens] in
-                try authStore.loadSession(allowInteraction: allowInteraction, excludingTokens: rejectedTokens)
+            let excluded = Set(rejectedTokens.keys)
+            let session = try await loadOffMainActor { [authStore] in
+                try authStore.loadSession(allowInteraction: allowInteraction, excludingTokens: excluded)
             }
             if sessionToken != session.token {
                 clearSubscription()
@@ -115,10 +120,10 @@ final class MuseProvider: ProviderRuntime {
             let response = try await usageClient.fetchUsage(sessionToken: session.token)
             if ProviderAuthRetry.isAuthFailure(response)
                 || (300..<400).contains(response.statusCode) {
-                rejectedTokens.insert(session.token)
+                rejectedTokens[session.token] = now
                 clearSubscription()
                 AppLog.info(LogTag.auth("muse"), "Meta rejected a session from \(session.browserName); trying another profile")
-                return await refreshSubscription(at: now)
+                return await refreshSubscription(at: now, allowPruningRejected: false)
             }
             if response.statusCode == 429 {
                 let seconds = max(
@@ -142,6 +147,9 @@ final class MuseProvider: ProviderRuntime {
             cachedSubscription = snapshot
             rateLimitedUntil = nil
             return snapshot
+        } catch is CancellationError {
+            nextFetchAt = previousNextFetchAt
+            return lastGood ?? ProviderSnapshot.error(provider: provider, error: CancellationError())
         } catch {
             AppLog.warn(LogTag.auth("muse"), "dashboard usage unavailable: \(error.localizedDescription)")
             if let authError = error as? MuseAuthError {
@@ -155,6 +163,10 @@ final class MuseProvider: ProviderRuntime {
                     return ProviderSnapshot.connectPrompt(provider: provider, error: authError)
                 }
                 return ProviderSnapshot.error(provider: provider, error: authError)
+            }
+            if Task.isCancelled {
+                nextFetchAt = previousNextFetchAt
+                return lastGood ?? ProviderSnapshot.error(provider: provider, error: error)
             }
             let snapshot: ProviderSnapshot
             if var stale = lastGood {

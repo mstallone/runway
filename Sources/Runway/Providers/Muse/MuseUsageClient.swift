@@ -50,9 +50,12 @@ struct MuseUsageClient: Sendable {
 
 /// Use no shared cookie jar or disk cache, and never forward the cookie through a redirect.
 struct MusePortalHTTPClient: HTTPClient {
+    var label: String = "Muse portal"
+
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         if let proxy = ProxyConfig.current {
             configuration.proxyConfigurations = [proxy.proxyConfiguration()]
@@ -61,13 +64,14 @@ struct MusePortalHTTPClient: HTTPClient {
         defer { session.finishTasksAndInvalidate() }
         var urlRequest = URLRequest(url: request.url, timeoutInterval: request.timeout)
         urlRequest.httpMethod = request.method
+        urlRequest.httpBody = request.body
         for (key, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: key) }
         let (data, response) = try await session.data(for: urlRequest)
         guard let response = response as? HTTPURLResponse else { throw HTTPClientError.invalidResponse }
         let headers = Dictionary(response.allHeaderFields.map {
             (String(describing: $0.key).lowercased(), String(describing: $0.value))
         }, uniquingKeysWith: { _, last in last })
-        AppLog.debug(.http, "Muse portal GET -> \(response.statusCode)")
+        AppLog.debug(.http, "\(label) \(request.method) -> \(response.statusCode)")
         return HTTPResponse(statusCode: response.statusCode, headers: headers, body: data)
     }
 }

@@ -294,6 +294,64 @@ final class SakanaProviderTests: XCTestCase {
         XCTAssertTrue(descriptors[3...].allSatisfy(\.isSpendTile))
     }
 
+    func testExpiredNewerProfileFallsThroughToValidProfile() async {
+        let expiredToken = String(repeating: "expired-session-", count: 4)
+        let validToken = token
+        let newerDB = "/arc/newer/Cookies"
+        let olderDB = "/arc/older/Cookies"
+        let expiredRow = "\(Data(SakanaAuthStore.cookieHost.utf8).hex)|99|plain:\(Data(expiredToken.utf8).hex)"
+        let validRow = "\(Data(SakanaAuthStore.cookieHost.utf8).hex)|42|plain:\(Data(validToken.utf8).hex)"
+        struct TwoProfileSQLite: SQLiteAccessing {
+            let rowsByPath: [String: String]
+            func queryValue(path: String, sql: String) throws -> String? { rowsByPath[path] }
+            func queryJSONRows(path: String, sql: String) throws -> String? { nil }
+        }
+        let authStore = SakanaAuthStore(
+            sqlite: TwoProfileSQLite(rowsByPath: [newerDB: expiredRow, olderDB: validRow]),
+            files: FakeFiles([newerDB: "db", olderDB: "db"]),
+            keyReader: SakanaProviderKeyReaderDouble(),
+            sources: {
+                [
+                    SakanaBrowserCookieSource(browserName: "Arc (New)", databasePath: newerDB, safeStorageService: "Arc Safe Storage"),
+                    SakanaBrowserCookieSource(browserName: "Arc (Old)", databasePath: olderDB, safeStorageService: "Arc Safe Storage"),
+                ]
+            }
+        )
+        let current = now
+        let validBilling = billingResponse(status: [
+            "window_usage": [
+                "plan": "pro",
+                "usage_percent": 25.0,
+                "reset_at": "2026-07-26T11:39:23Z",
+            ],
+            "weekly_usage": [
+                "plan": "pro",
+                "usage_percent": 10.0,
+                "reset_at": "2026-07-27T00:00:00Z",
+            ],
+        ])
+        let http = SakanaRecordingHTTPClient { request in
+            let cookie = request.headers["Cookie"] ?? ""
+            if cookie.contains(expiredToken) {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
+            }
+            if request.url == SakanaUsageClient.sessionURL {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"user":{"id":"1"},"expires":"2026-12-31T00:00:00Z"}"#.utf8))
+            }
+            return validBilling
+        }
+        let provider = SakanaProvider(
+            authStore: authStore,
+            usageClient: SakanaUsageClient(http: http),
+            logUsageScanner: SakanaLogUsageScanner(rootsOverride: []),
+            now: { current }
+        )
+        let snapshot = await provider.refresh()
+        XCTAssertNil(snapshot.warning)
+        XCTAssertNotNil(snapshot.line(label: "Five-Hour Usage"))
+        XCTAssertEqual(http.requests.count, 3)
+    }
+
     private func plaintextAuthStore(token: String) -> SakanaAuthStore {
         let database = "/arc/Cookies"
         let row = "\(Data(SakanaAuthStore.cookieHost.utf8).hex)|42|plain:\(Data(token.utf8).hex)"

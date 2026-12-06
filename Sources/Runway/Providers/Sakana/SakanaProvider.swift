@@ -70,13 +70,23 @@ final class SakanaProvider: ProviderRuntime {
 
         do {
             let allowInteraction = ProviderRefreshContext.isManual
-            let session = try await loadOffMainActor { [authStore] in
-                try authStore.loadSession(allowInteraction: allowInteraction)
+            var excludedTokens: Set<String> = []
+            while true {
+                let excluded = excludedTokens
+                let session = try await loadOffMainActor { [authStore] in
+                    try authStore.loadSession(allowInteraction: allowInteraction, excludingTokens: excluded)
+                }
+                let sessionResponse = try await usageClient.fetchSession(token: session.token)
+                do {
+                    try SakanaUsageMapper.validateSession(sessionResponse, now: refreshedAt)
+                    let billingResponse = try await usageClient.fetchBilling(token: session.token)
+                    mapped = try SakanaUsageMapper.mapBilling(billingResponse)
+                    break
+                } catch let authError as SakanaAuthError where authError == .sessionExpired {
+                    excludedTokens.insert(session.token)
+                    AppLog.info(LogTag.auth("sakana"), "Sakana session from \(session.browserName) expired; trying another profile")
+                }
             }
-            let sessionResponse = try await usageClient.fetchSession(token: session.token)
-            try SakanaUsageMapper.validateSession(sessionResponse, now: refreshedAt)
-            let billingResponse = try await usageClient.fetchBilling(token: session.token)
-            mapped = try SakanaUsageMapper.mapBilling(billingResponse)
         } catch {
             subscriptionError = error
         }
