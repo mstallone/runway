@@ -27,6 +27,7 @@ permissions:
 jobs:
   release:
     runs-on: xcode-27
+    timeout-minutes: 60
     # actions: write lets this job dispatch deploy-update-feed.yml the moment the feed is published,
     # instead of waiting for the whole run (the iOS jobs below can keep it open for up to an hour).
     permissions:
@@ -59,8 +60,10 @@ jobs:
 
       - name: Resolve tag and version
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
+          TAG="$INPUT_TAG"
           [ -z "$TAG" ] && TAG="${GITHUB_REF#refs/tags/}"
           VERSION="$("$GITHUB_WORKSPACE/script/validate_release_tag.sh" "$TAG")"
           {

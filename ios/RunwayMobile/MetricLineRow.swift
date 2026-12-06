@@ -5,6 +5,11 @@ import SwiftUI
 /// value strings, charts as mini bar charts. Unsupported (newer) line kinds render nothing.
 struct MetricLineRow: View {
     var line: MetricLineWire
+    var titleOverrides: [String: String]? = nil
+
+    private func displayTitle(for label: String) -> String {
+        titleOverrides?[label] ?? label
+    }
 
     var body: some View {
         switch line {
@@ -14,7 +19,7 @@ struct MetricLineRow: View {
             let remaining = max(limit - used, 0)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(label)
+                    Text(displayTitle(for: label))
                     Spacer()
                     Text(UsageFormat.remaining(remaining, limit: limit, format: format))
                         .foregroundStyle(.secondary)
@@ -39,7 +44,7 @@ struct MetricLineRow: View {
         case .values(let label, let values, let unknownModels, let expiriesAt):
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(label)
+                    Text(displayTitle(for: label))
                     if !unknownModels.isEmpty {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(.orange)
@@ -66,14 +71,14 @@ struct MetricLineRow: View {
             }
 
         case .text(let label, let value, let subtitle):
-            labeledText(label: label, value: value, subtitle: subtitle)
+            labeledText(label: displayTitle(for: label), value: value, subtitle: subtitle)
 
         case .badge(let label, let text, let subtitle):
-            labeledText(label: label, value: text, subtitle: subtitle)
+            labeledText(label: displayTitle(for: label), value: text, subtitle: subtitle)
 
         case .chart(let label, let points, let note):
             VStack(alignment: .leading, spacing: 4) {
-                Text(label)
+                Text(displayTitle(for: label))
                     .font(.subheadline)
                 // Plot by index: the wire points arrive oldest → newest, and a categorical
                 // month-name label axis would re-sort them alphabetically (July before June).

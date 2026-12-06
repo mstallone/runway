@@ -46,7 +46,7 @@ final class UsageCloudModel {
         guard !isLoading else { return }
         isLoading = true
         let startGeneration = generation
-        await performRefresh(startGeneration)
+        let shouldReloadWidgets = await performRefresh(startGeneration)
         isLoading = false
         if startGeneration != generation {
             // The account changed while this fetch was in flight: its results were discarded and
@@ -55,31 +55,35 @@ final class UsageCloudModel {
             return
         }
         // The widgets render the same synced data with their own budgeted refresh cadence; nudge
-        // them whenever the app just pulled fresher state.
-        WidgetCenter.shared.reloadAllTimelines()
+        // them only when the app just pulled fresher state or cleared for an unavailable account.
+        if shouldReloadWidgets {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
-    private func performRefresh(_ startGeneration: Int) async {
+    private func performRefresh(_ startGeneration: Int) async -> Bool {
         do {
             let status = try await reader.accountStatus()
-            guard startGeneration == generation else { return }
+            guard startGeneration == generation else { return false }
             if let message = UsageSyncReader.accountMessage(for: status) {
                 // The account is gone or unreachable: the prior account's private usage must not
                 // keep rendering beneath the notice.
                 clearLoadedState()
                 lastError = message
-                return
+                return true
             }
             let result = try await reader.fetchUsage()
-            guard startGeneration == generation else { return }
+            guard startGeneration == generation else { return false }
             devices = result.devices
             combined = result.combined
             lastError = result.unreadableNotice
             lastRefreshAt = Date()
+            return true
         } catch {
             log.error("CloudKit refresh failed: \(String(describing: error), privacy: .public)")
-            guard startGeneration == generation else { return }
+            guard startGeneration == generation else { return false }
             lastError = error.localizedDescription
+            return false
         }
     }
 }

@@ -32,6 +32,7 @@ jobs:
   ios-gate:
     name: iOS Gate
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       ship: ${{ steps.gate.outputs.ship }}
     steps:
@@ -42,8 +43,10 @@ jobs:
           persist-credentials: false
 
       - name: Validate tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          "$GITHUB_WORKSPACE/script/validate_release_tag.sh" "${{ inputs.tag }}" >/dev/null
+          "$GITHUB_WORKSPACE/script/validate_release_tag.sh" "$INPUT_TAG" >/dev/null
 
       - name: Write App Store Connect API key
         env:
@@ -79,6 +82,7 @@ jobs:
   testflight:
     name: iOS TestFlight
     runs-on: xcode-27
+    timeout-minutes: 45
     needs: ios-gate
     if: needs.ios-gate.outputs.ship == 'true'
     env:
@@ -98,8 +102,10 @@ jobs:
 
       - name: Resolve version and build
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          VERSION="$("$GITHUB_WORKSPACE/script/validate_release_tag.sh" "${{ inputs.tag }}")"
+          VERSION="$("$GITHUB_WORKSPACE/script/validate_release_tag.sh" "$INPUT_TAG")"
           {
             echo "version=$VERSION"
             # Resolve once so the upload and distribution poll cannot disagree about the build.
@@ -186,6 +192,7 @@ jobs:
   distribute:
     name: TestFlight External
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     needs: testflight
     environment:
       name: iOS TestFlight

@@ -221,10 +221,29 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: UsageConfigurationIntent, in context: Context) async -> Timeline<UsageEntry> {
         let entry = await Self.loadEntry(mode: configuration.display)
+        let nextRefresh = entry.date.addingTimeInterval(30 * 60)
+        var entries = [entry]
+        // If local midnight falls before the next budgeted reload, pre-schedule a re-anchored
+        // entry at midnight so yesterday's spend never stays labeled "Today" past midnight.
+        if let usage = entry.usage,
+           let nextMidnight = UsageSyncReader.wireCalendar.nextDate(
+               after: entry.date,
+               matching: DateComponents(hour: 0, minute: 0, second: 0),
+               matchingPolicy: .nextTime
+           ),
+           nextMidnight < nextRefresh {
+            entries.append(UsageEntry(
+                date: nextMidnight,
+                usage: usage.reanchored(to: nextMidnight),
+                notice: entry.notice,
+                mode: entry.mode,
+                stale: entry.stale
+            ))
+        }
         // The Macs publish every five minutes, but WidgetKit budgets reloads — half an hour
         // stays within budget while keeping spend totals close, and the app requests an
         // immediate reload whenever it fetches fresher data in the foreground.
-        return Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(30 * 60)))
+        return Timeline(entries: entries, policy: .after(nextRefresh))
     }
 
     private static func loadEntry(mode: UsageDisplayMode) async -> UsageEntry {
