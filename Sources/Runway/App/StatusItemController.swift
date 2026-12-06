@@ -492,6 +492,9 @@ final class StatusItemController: NSObject {
     }
 
     private func hidePanel() {
+        // `panel.hidesOnDeactivate` is false, so `hidePanel()` is the sole hide path; guarding on
+        // `isVisible` makes redundant dismiss paths idempotent.
+        guard panel.isVisible else { return }
         let closeStart = CFAbsoluteTimeGetCurrent()
         defer {
             if UIProfiler.enabled {

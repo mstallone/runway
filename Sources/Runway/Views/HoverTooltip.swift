@@ -30,7 +30,7 @@ extension View {
 }
 
 /// What a tooltip shows.
-private enum TooltipContent: Equatable {
+enum TooltipContent: Equatable {
     case text(String)
     case detail(WidgetData.TileDetail)
 
@@ -76,13 +76,19 @@ extension EnvironmentValues {
 /// Weak handle to the hovered target's backing `NSView`. The presenter resolves it to a screen rect
 /// lazily at show time (no continuous geometry publishing, and still correct if the popover moved).
 @MainActor
-private final class TooltipAnchor {
+final class TooltipAnchor {
     weak var view: NSView?
     nonisolated init() {}
 
-    /// The target's frame in Cocoa screen coordinates, or `nil` once the view is gone or windowless.
+    /// Whether the anchor's backing view is currently hosted in a visible window.
+    var isWindowVisible: Bool {
+        view?.window?.isVisible == true
+    }
+
+    /// The target's frame in Cocoa screen coordinates, or `nil` once the view is gone, windowless,
+    /// or its hosting window is hidden.
     var screenRect: NSRect? {
-        guard let view, let window = view.window else { return nil }
+        guard let view, let window = view.window, window.isVisible else { return nil }
         return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 }
@@ -116,9 +122,11 @@ private struct HoverTooltipModifier: ViewModifier {
     @State private var id = UUID()
     /// Tracks the target's backing view so the presenter can anchor the bubble to the item itself.
     @State private var anchor = TooltipAnchor()
-    /// Whether the cursor is currently inside this target, so `onChange(of: content)` knows whether to
-    /// act when the tooltip changes without a hover event firing.
+    /// Whether the cursor is currently inside this target, paired with the presenter's dismiss
+    /// generation at hover entry so `dismissAll()` invalidates stale hover state without needing
+    /// per-view observation.
     @State private var isHovering = false
+    @State private var hoverGeneration: UInt64 = 0
 
     @ViewBuilder
     func body(content view: Content) -> some View {
@@ -144,6 +152,7 @@ private struct HoverTooltipModifier: ViewModifier {
                 switch phase {
                 case .active:
                     isHovering = true
+                    hoverGeneration = TooltipPresenter.shared.dismissGeneration
                     syncPresenter()
                 case .ended:
                     // Always exit, regardless of `content`: if it went nil while hovered,
@@ -168,7 +177,10 @@ private struct HoverTooltipModifier: ViewModifier {
     /// Reflect the current hover state into the presenter: show this target's text while hovered, drop
     /// it when there's no text. A no-op when not hovered (so a text change off-hover does nothing).
     private func syncPresenter() {
-        guard isHovering else { return }
+        guard isHovering, hoverGeneration == TooltipPresenter.shared.dismissGeneration else {
+            isHovering = false
+            return
+        }
         if let content {
             TooltipPresenter.shared.enter(id: id, content: content, depth: depth, anchor: anchor)
         } else {
@@ -180,7 +192,7 @@ private struct HoverTooltipModifier: ViewModifier {
 /// Owns the single reused tooltip panel and decides which hovered target is shown. Main-actor isolated:
 /// every entry point is a SwiftUI hover callback (already on the main actor) and it only touches AppKit.
 @MainActor
-private final class TooltipPresenter {
+final class TooltipPresenter {
     static let shared = TooltipPresenter()
 
     private struct Target {
@@ -189,19 +201,22 @@ private final class TooltipPresenter {
         let anchor: TooltipAnchor
     }
 
+    /// Monotonic counter bumped on every `dismissAll()` so retained views whose window hid without
+    /// firing hover-exit invalidate their local `isHovering` state on the next content update.
+    private(set) var dismissGeneration: UInt64 = 0
     /// Targets the cursor is currently inside. More than one only while a hover sits in both a child
     /// and its container; the deepest wins.
     private var active: [UUID: Target] = [:]
     /// The target currently on screen (and its content, to detect a live change), and the one a
     /// pending reveal is scheduled for.
-    private var shownID: UUID?
-    private var shownContent: TooltipContent?
+    private(set) var shownID: UUID?
+    private(set) var shownContent: TooltipContent?
     private var pendingID: UUID?
     private var revealTask: Task<Void, Never>?
 
     /// Consistent hover dwell before showing any new tooltip; no instant reshow on siblings so
     /// sweeping across dense rows does not flash bursts of tooltips.
-    private let revealDelay: Duration = .milliseconds(400)
+    private let revealDelay: Duration
 
     /// Vertical gap between the bubble and the anchor rect.
     private let anchorGap: CGFloat = 10
@@ -217,7 +232,8 @@ private final class TooltipPresenter {
         defer: false
     )
 
-    private init() {
+    init(revealDelay: Duration = .milliseconds(400)) {
+        self.revealDelay = revealDelay
         // Configure the panel up front (not lazily) so the hosting view is in a window from the start
         // and `fittingSize` measures correctly on the first show. Default sizing options stay on so the
         // host has an intrinsic size to report; the bubble reports a determinate size (`.fixedSize()`, or
@@ -238,6 +254,10 @@ private final class TooltipPresenter {
     }
 
     func enter(id: UUID, content: TooltipContent, depth: Int, anchor: TooltipAnchor) {
+        guard anchor.isWindowVisible else {
+            exit(id: id)
+            return
+        }
         active[id] = Target(content: content, depth: depth, anchor: anchor)
         refresh()
     }
@@ -252,6 +272,7 @@ private final class TooltipPresenter {
     /// `orderOut`, so no `.ended`/`.onDisappear` fires for a target the cursor was resting on, and a
     /// shown tooltip would otherwise orphan on screen with a pending reveal possibly firing afterward.
     func dismissAll() {
+        dismissGeneration &+= 1
         active.removeAll()
         cancelPending()
         hide()
@@ -267,8 +288,9 @@ private final class TooltipPresenter {
         }
         if shownID == top.key {                     // already the right target on screen
             if shownContent != top.value.content {  // it changed live — re-present, don't reposition away
-                present(top.value)
-                shownContent = top.value.content
+                if present(top.value) {
+                    shownContent = top.value.content
+                }
             }
             return
         }
@@ -277,10 +299,11 @@ private final class TooltipPresenter {
         // field). Reading `active[shownID]` ties this to the shown target still being hovered, so
         // "deeper" means a genuine parent→child handoff, not a stale depth comparison.
         if let shownID, let shown = active[shownID], top.value.depth > shown.depth {
-            present(top.value)
-            self.shownID = top.key
-            shownContent = top.value.content
             cancelPending()
+            if present(top.value) {
+                self.shownID = top.key
+                shownContent = top.value.content
+            }
             return
         }
         // Any other switch (a same-depth sibling or a shallower target) hides the current bubble and
@@ -292,17 +315,23 @@ private final class TooltipPresenter {
         if pendingID == top.key { return }          // already scheduled for this target
         cancelPending()
         pendingID = top.key
-        let target = top.value
         let id = top.key
         let delay = revealDelay
         revealTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
-            self.present(target)
-            self.shownID = id
-            self.shownContent = target.content
             self.pendingID = nil
             self.revealTask = nil
+            guard let target = self.active[id] else { return }
+            guard target.anchor.isWindowVisible else {
+                self.active[id] = nil
+                self.refresh()
+                return
+            }
+            if self.present(target) {
+                self.shownID = id
+                self.shownContent = target.content
+            }
         }
     }
 
@@ -318,15 +347,19 @@ private final class TooltipPresenter {
         if panel.isVisible { panel.orderOut(nil) }
     }
 
-    private func present(_ target: Target) {
+    var isPanelVisible: Bool { panel.isVisible }
+
+    @discardableResult
+    private func present(_ target: Target) -> Bool {
+        guard let anchorRect = target.anchor.screenRect else {
+            hide()
+            return false
+        }
         let size = measuredSize(for: target)
         panel.setContentSize(size)
-        // Anchor to the hovered item, falling back to a zero-size rect at the cursor if unmounted.
-        let cursor = NSEvent.mouseLocation
-        let anchorRect = target.anchor.screenRect
-            ?? NSRect(x: cursor.x, y: cursor.y, width: 0, height: 0)
         panel.setFrameOrigin(origin(for: size, anchor: anchorRect))
         panel.orderFrontRegardless()                   // show without activating the app or taking key
+        return true
     }
 
     /// Measures the bubble at its natural single-line width; if wider than `maxTooltipWidth`,
