@@ -59,6 +59,7 @@ final class ResetExpiryNotificationEvaluator {
                 states = try JSONDecoder().decode([String: State].self, from: data)
             } catch {
                 AppLog.error(.notifications, "reset reminder history could not be read: \(error.localizedDescription)")
+                defaults.removeObject(forKey: Self.storageKey)
                 storageError = "Couldn’t read reminder history, so a reminder may repeat."
             }
         }
@@ -111,7 +112,11 @@ final class ResetExpiryNotificationEvaluator {
         let expired = states.filter { $0.value.expiry <= now }.map(\.key)
         for id in expired { states.removeValue(forKey: id) }
         changed = changed || !expired.isEmpty
-        if changed { persist() }
+        if changed {
+            persist()
+        } else if !enabled {
+            storageError = nil
+        }
 
         var failed = false
         for credit in active.sorted(by: { $0.expiry < $1.expiry }) {

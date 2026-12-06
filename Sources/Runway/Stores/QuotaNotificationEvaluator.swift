@@ -74,10 +74,10 @@ final class QuotaNotificationEvaluator {
                 }
             }
             if result.fire.contains(where: \.isPace) && !paceDelivered {
-                next.previousBucket = previous.previousBucket
+                next.previousBucket = resetAdvanced ? .untracked : previous.previousBucket
             }
             if result.fire.contains(.underTenPercent) && !underDelivered {
-                next.wasUnderTenPercent = previous.wasUnderTenPercent
+                next.wasUnderTenPercent = resetAdvanced ? false : previous.wasUnderTenPercent
             }
             if !result.fire.isEmpty {
                 AppLog.debug(.notifications, "commit \(key): paceDelivered=\(paceDelivered) underTenDelivered=\(underDelivered) persistedBucket=\(Self.bucketDescription(next.previousBucket)) persistedWasUnderTen=\(next.wasUnderTenPercent) persistedFired=\(Self.milestoneDescription(next.firedMilestones))")

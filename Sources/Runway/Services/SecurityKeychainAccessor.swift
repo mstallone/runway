@@ -239,12 +239,12 @@ struct SecurityKeychainAccessor: KeychainReading {
             return outcome
         }
         // The quiet window was unavailable (a dialog is open or queued, or the UI switch failed).
-        // Fall back to metadata-only classification; the next cycle retries the quiet read.
+        // Mark contention so the coordinator does not trip the 15-minute breaker or evict an
+        // existing cached secret; the next cycle retries the quiet read.
         switch rawGenericPasswordExists(service: service, account: account) {
         case true:
-            // The item exists and was not read: a neutral deferral rather than a denial.
-            coordinator.recordFailureCategory(ticket, category: .manualReadDeferred)
-            AppLog.debug(.keychain, "automatic secret read deferred for service '\(service)'; manual read required")
+            coordinator.recordContention(ticket)
+            AppLog.debug(.keychain, "automatic secret read deferred for service '\(service)'; quiet window busy")
             return .unavailable
         case false:
             return .missing

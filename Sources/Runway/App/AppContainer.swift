@@ -154,14 +154,14 @@ final class AppContainer {
             codexResetServices[providerID] = CodexResetClaimService(
                 authStore: codex.authStore,
                 usageClient: codex.usageClient,
-                refreshAfterClaim: { [weak dataStore] in
+                refreshAfterClaim: { [weak dataStore, enablement] in
                     // 300 1s waits outlast both Codex's request chain (~45s) and the store's 150s
                     // refresh deadline plus any hung-refresh straggler hold (where probes return
                     // `.skipped`). Retry up to 3 transient `.failed` probes before logging loudly so
                     // post-claim meters do not silently stay stale behind a success banner.
                     var failures = 0
                     for attempt in 0..<300 {
-                        guard let dataStore else { return }
+                        guard let dataStore, !Task.isCancelled, enablement.isEnabled(providerID) else { return }
                         switch await dataStore.refresh(providerID: providerID, force: true) {
                         case .refreshed, .cacheHit, .backedOff:
                             return
@@ -171,10 +171,10 @@ final class AppContainer {
                                 AppLog.error(LogTag.plugin("codex"), "\(providerID) post-claim refresh failed \(failures) times; meters may lag until the next cycle")
                                 return
                             }
-                            try? await Task.sleep(for: .seconds(2))
+                            do { try await Task.sleep(for: .seconds(2)) } catch { return }
                         case .skipped:
                             AppLog.info(LogTag.plugin("codex"), "\(providerID) post-claim refresh waiting out an in-flight refresh (attempt \(attempt + 1))")
-                            try? await Task.sleep(for: .seconds(1))
+                            do { try await Task.sleep(for: .seconds(1)) } catch { return }
                         }
                     }
                     AppLog.error(LogTag.plugin("codex"), "\(providerID) post-claim refresh kept being skipped; meters may lag until the next cycle")
