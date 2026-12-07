@@ -178,7 +178,7 @@ final class ClaudeResetGrantsTests: XCTestCase {
         // stricter reset-grants rate limits; the hourly reset-grants call adds cedar_ember=1&skip_spend=1
         // with Claude Code's User-Agent.
         let http = FakeHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8)))
-        let client = ClaudeUsageClient(httpClient: http)
+        let client = ClaudeUsageClient(httpClient: http, cliVersion: { "2.1.337" })
         _ = try await client.fetchUsage(
             accessToken: "token",
             usageURL: URL(string: "https://api.anthropic.com/api/oauth/usage")!
@@ -191,7 +191,7 @@ final class ClaudeResetGrantsTests: XCTestCase {
         XCTAssertEqual(http.requests.count, 2)
         XCTAssertEqual(http.requests[0].method, "GET")
         XCTAssertEqual(http.requests[0].url.absoluteString, "https://api.anthropic.com/api/oauth/usage")
-        XCTAssertEqual(http.requests[0].headers["User-Agent"], "claude-cli/2.1.294 (external, cli)")
+        XCTAssertEqual(http.requests[0].headers["User-Agent"], "claude-cli/2.1.337 (external, cli)")
         XCTAssertEqual(http.requests[0].headers["Authorization"], "Bearer token")
         XCTAssertEqual(http.requests[1].url.absoluteString, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1")
     }

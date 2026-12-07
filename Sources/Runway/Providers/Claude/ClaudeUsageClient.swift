@@ -23,9 +23,14 @@ enum ClaudeUsageError: Error, LocalizedError, Equatable {
 /// credential is always written back to Claude Code's own store.
 struct ClaudeUsageClient: Sendable {
     var httpClient: HTTPClient
+    var cliVersion: @Sendable () async -> String
 
-    init(httpClient: HTTPClient = URLSessionHTTPClient()) {
+    init(
+        httpClient: HTTPClient = URLSessionHTTPClient(),
+        cliVersion: @escaping @Sendable () async -> String = { await ClaudeCLIVersionDetector.shared.resolveVersion() }
+    ) {
         self.httpClient = httpClient
+        self.cliVersion = cliVersion
     }
 
     /// `GET /api/oauth/usage`, the plain usage read Claude Code makes for its own usage display.
@@ -52,7 +57,8 @@ struct ClaudeUsageClient: Sendable {
     }
 
     private func sendUsageRequest(url: URL, accessToken: String) async throws -> HTTPResponse {
-        try await httpClient.send(
+        let version = await cliVersion()
+        return try await httpClient.send(
             HTTPRequest(
                 method: "GET",
                 url: url,
@@ -61,7 +67,7 @@ struct ClaudeUsageClient: Sendable {
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                     "anthropic-beta": "oauth-2025-04-20",
-                    "User-Agent": "claude-cli/2.1.294 (external, cli)"
+                    "User-Agent": "claude-cli/\(version) (external, cli)"
                 ],
                 timeout: 10
             )
