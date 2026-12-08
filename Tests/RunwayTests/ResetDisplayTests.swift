@@ -319,11 +319,18 @@ final class ResetDisplayTests: XCTestCase {
     }
 
     func testCompactDurationAlwaysShowsHoursAtDayScale() {
-        // Day-scale durations always show two units so a whole-day-ish span never reads as a flat "Xd"
-        // that hides the sub-day remainder. Sub-day durations are unchanged.
+        // Day-scale durations under 30 days always show two units so a whole-day-ish span never
+        // reads as a flat "Xd" that hides the sub-day remainder. 30+ day spans roll into months/years.
         XCTAssertEqual(Formatters.compactDuration(4 * 24 * 3600 + 52 * 60), "4d 0h") // 4d 52m -> "4d 0h"
         XCTAssertEqual(Formatters.compactDuration(7 * 24 * 3600), "7d 0h")            // exact week
         XCTAssertEqual(Formatters.compactDuration(9 * 24 * 3600 + 21 * 3600), "9d 21h")
+        XCTAssertEqual(Formatters.compactDuration(30 * 24 * 3600), "1mo")
+        XCTAssertEqual(Formatters.compactDuration(105 * 24 * 3600), "3mo 15d")
+        XCTAssertEqual(Formatters.compactDuration(359 * 24 * 3600), "11mo 29d")
+        XCTAssertEqual(Formatters.compactDuration(360 * 24 * 3600), "1y")
+        XCTAssertEqual(Formatters.compactDuration(365 * 24 * 3600), "1y")
+        XCTAssertEqual(Formatters.compactDuration(425 * 24 * 3600), "1y 2mo")
+        XCTAssertEqual(Formatters.compactDuration(725 * 24 * 3600), "2y")
         XCTAssertEqual(Formatters.compactDuration(5 * 3600), "5h")                    // sub-day unchanged
         XCTAssertEqual(Formatters.compactDuration(52 * 60), "52m")
     }

@@ -3,6 +3,30 @@ import XCTest
 
 @MainActor
 final class LaunchAtLoginSettingTests: XCTestCase {
+    func testCreatingTheSettingMakesNoStatusCheckAndRefreshSyncsStatus() {
+        var statusChecks = 0
+        var systemEnabled = true
+        let setting = LaunchAtLoginSetting(
+            currentStatus: {
+                statusChecks += 1
+                return systemEnabled
+            },
+            setEnabled: { _ in XCTFail("Creating or refreshing the setting must not update the login item") }
+        )
+
+        XCTAssertEqual(statusChecks, 0)
+        XCTAssertFalse(setting.isEnabled)
+
+        setting.refreshStatus()
+        XCTAssertEqual(statusChecks, 1)
+        XCTAssertTrue(setting.isEnabled)
+
+        systemEnabled = false
+        setting.refreshStatus()
+        XCTAssertEqual(statusChecks, 2)
+        XCTAssertFalse(setting.isEnabled)
+    }
+
     func testFailedChangeRollsBackWithoutMakingASecondSystemCall() {
         let systemEnabled = false
         var requestedValues: [Bool] = []

@@ -1,6 +1,6 @@
 # Antigravity
 
-Tracks pool quotas for Antigravity by running `agy -p "/usage"` through the installed `agy` CLI.
+Tracks pool quotas for Antigravity through the installed `agy` CLI (`agy usage --json`, falling back to `agy -p "/usage"` on older CLI builds).
 
 ## What it tracks
 
@@ -21,7 +21,7 @@ When a pool's 5-hour window has no reset timestamp yet (`agy` reports epoch zero
 
 ## Where usage comes from
 
-Runway invokes `agy -p "/usage"` directly and parses its output. Runway does not read Antigravity's Keychain item, inspect running language-server processes, or call Google's OAuth or Cloud Code endpoints itself. Google's terms do not allow third-party apps to use the Antigravity login directly, and `agy` is the only supported way to read usage. Without the `agy` CLI, Runway cannot show Antigravity usage.
+Runway invokes `agy usage --json` (falling back to `agy -p "/usage"` on older `agy` binaries) and parses its output. Runway does not read Antigravity's Keychain item, inspect running language-server processes, or call Google's OAuth or Cloud Code endpoints itself. Google's terms do not allow third-party apps to use the Antigravity login directly, and `agy` is the only supported way to read usage. Without the `agy` CLI, Runway cannot show Antigravity usage.
 
 To locate `agy`, Runway checks:
 
@@ -35,15 +35,15 @@ On first launch, Antigravity is auto-enabled when the `agy` executable is found 
 
 - **"Antigravity CLI (`agy`) not found…"**: install the `agy` CLI and make sure it is executable on your `PATH` (or in `~/.local/bin`, `/opt/homebrew/bin`, or `/usr/local/bin`), then refresh.
 - **"Antigravity is not signed in…" / "Antigravity sign-in expired…"**: run `agy` in a terminal to sign in again, then refresh.
-- **"Couldn't read Antigravity usage from `agy`…"**: `agy -p "/usage"` succeeded, but its output format did not contain any recognizable quota rows. Try updating `agy` and refreshing, or check the diagnostic log.
-- **"Antigravity usage is temporarily unavailable…"**: `agy -p "/usage"` timed out or exited with a transient error. Refresh again shortly.
-- **A meter shows "No data"**: that pool or window was not present in the latest `agy -p "/usage"` output. The other meters still update.
+- **"Couldn't read Antigravity usage from `agy`…"**: `agy` succeeded, but its output format did not contain any recognizable quota rows. Try updating `agy` and refreshing, or check the diagnostic log.
+- **"Antigravity usage is temporarily unavailable…"**: `agy` timed out or exited with a transient error. Refresh again shortly.
+- **A meter shows "No data"**: that pool or window was not present in the latest `agy` usage output. The other meters still update.
 - **No separate Gemini Pro and Flash meters**: both models draw from the shared Gemini pool, shown as `Session` and `Weekly`.
 - **Quotas look full after heavy use**: the 5-hour windows reset on a rolling basis and the weekly windows once a week. The reset time is on each meter.
 
 ## Under the hood
 
-Runway spawns `agy -p "/usage"` with a 20-second timeout. When piped (non-TTY), `agy` prints tab-separated lines with pool name, window (`Five Hour Limit Remaining` / `Weekly Limit Remaining`), remaining percentage, and ISO-8601 UTC reset time. Runway also accepts the space-aligned TTY table format. Remaining percentages convert to percent used (`100 - remaining`), and Unix epoch zero reset timestamps (`1970-01-01T00:00:00Z`) map to an unset reset time.
+Runway spawns `agy usage --json` (with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and a 20-second timeout) to read structured `command.data.groups[].buckets[]` quotas (`remaining_fraction` and ISO-8601 `reset_time`). If an older `agy` binary rejects the `usage` subcommand, Runway automatically falls back to `agy -p "/usage"` and parses its tab-separated or space-aligned table output. Remaining fractions/percentages convert to percent used, and Unix epoch zero reset timestamps (`1970-01-01T00:00:00Z`) map to an unset reset time.
 
 In parallel, Runway scans `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (and `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl` if present) incrementally with an on-disk parse cache. Unchanged transcripts are skipped, active transcripts tail-parse only newly appended lines, and `CHECKPOINT` compaction steps inherit the conversation's active model. Token buckets (`input_tokens`, `cache_read_tokens`, `output_tokens`) are disjoint and priced locally per model.
 

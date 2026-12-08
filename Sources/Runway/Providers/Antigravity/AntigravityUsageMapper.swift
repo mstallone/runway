@@ -1,7 +1,7 @@
 import Foundation
 
-/// Parses `agy -p "/usage"` output into Runway's four Antigravity quota pool meters:
-/// Session, Weekly, Claude, and Claude Weekly.
+/// Parses `agy usage --json` (structured JSON) or legacy `agy -p "/usage"` (TSV / TTY table)
+/// output into Runway's four Antigravity quota pool meters: Session, Weekly, Claude, and Claude Weekly.
 ///
 /// Non-TTY stdout (what `ProcessRunner` receives via pipe) is tab-separated with ISO-8601 UTC resets:
 /// ```
@@ -47,11 +47,78 @@ enum AntigravityUsageMapper {
         case weekly
     }
 
-    /// Parse `agy -p "/usage"` output into ordered `MetricLine`s (`Session`, `Weekly`, `Claude`,
-    /// `Claude Weekly`). Returns `nil` when no recognizable quota rows are present so the caller can
-    /// fail loudly rather than rendering a blank snapshot.
+    /// Parse `agy usage --json` or legacy `agy -p "/usage"` output into ordered `MetricLine`s
+    /// (`Session`, `Weekly`, `Claude`, `Claude Weekly`). Returns `nil` when no recognizable quota rows
+    /// are present so the caller can fail loudly rather than rendering a blank snapshot.
     static func parseUsageOutput(_ output: String) -> [MetricLine]? {
         let clean = stripANSI(output)
+        let trimmed = clean.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{"), let jsonLines = parseJSONUsageOutput(trimmed) {
+            return jsonLines
+        }
+        return parseTextUsageOutput(clean)
+    }
+
+    /// Parses structured `agy usage --json` output (`command.data.groups[].buckets[]`). Falls back to
+    /// parsing the embedded `response` text field when structured groups are absent.
+    private static func parseJSONUsageOutput(_ jsonText: String) -> [MetricLine]? {
+        guard let root = ProviderParse.jsonObject(Data(jsonText.utf8)) else { return nil }
+        var parsed: [Bucket: (used: Double, resetTime: Date?)] = [:]
+
+        if let command = root["command"] as? [String: Any],
+           let data = command["data"] as? [String: Any],
+           let groups = data["groups"] as? [[String: Any]] {
+            for group in groups {
+                let groupName = group["name"] as? String
+                for bucketDict in group["buckets"] as? [[String: Any]] ?? [] {
+                    let bucketID = bucketDict["id"] as? String
+                    let window = bucketDict["window"] as? String
+                    guard let bucket = classifyJSONBucket(id: bucketID, window: window, groupName: groupName),
+                          parsed[bucket] == nil,
+                          let remainingFraction = ProviderParse.number(bucketDict["remaining_fraction"]),
+                          remainingFraction.isFinite
+                    else { continue }
+
+                    let clamped = min(max(remainingFraction, 0), 1)
+                    let used = ((1 - clamped) * 100).rounded()
+                    let resetTime = (bucketDict["reset_time"] as? String).flatMap(parseResetTime)
+                    parsed[bucket] = (used, resetTime)
+                }
+            }
+        }
+
+        if !parsed.isEmpty {
+            return orderedMetricLines(from: parsed)
+        }
+        if let responseText = root["response"] as? String, !responseText.isEmpty {
+            return parseTextUsageOutput(stripANSI(responseText))
+        }
+        return nil
+    }
+
+    private static func classifyJSONBucket(id: String?, window: String?, groupName: String?) -> Bucket? {
+        if let rawID = id?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawID.isEmpty {
+            switch rawID {
+            case "gemini-5h": return .geminiSession
+            case "gemini-weekly": return .geminiWeekly
+            case "3p-5h", "claude-gpt-5h": return .claudeSession
+            case "3p-weekly", "claude-gpt-weekly": return .claudeWeekly
+            default: return nil
+            }
+        }
+        guard let groupName, let pool = classifyPool(groupName), let rawWindow = window?.lowercased() else {
+            return nil
+        }
+        if rawWindow == "5h" || rawWindow.contains("five") {
+            return bucketFor(pool: pool, window: .session)
+        }
+        if rawWindow == "weekly" || rawWindow.contains("week") {
+            return bucketFor(pool: pool, window: .weekly)
+        }
+        return nil
+    }
+
+    private static func parseTextUsageOutput(_ clean: String) -> [MetricLine]? {
         var parsed: [Bucket: (used: Double, resetTime: Date?)] = [:]
 
         for rawLine in clean.split(whereSeparator: \.isNewline) {
@@ -93,8 +160,11 @@ enum AntigravityUsageMapper {
         }
 
         guard !parsed.isEmpty else { return nil }
+        return orderedMetricLines(from: parsed)
+    }
 
-        return Bucket.allCases.compactMap { bucket in
+    private static func orderedMetricLines(from parsed: [Bucket: (used: Double, resetTime: Date?)]) -> [MetricLine] {
+        Bucket.allCases.compactMap { bucket in
             guard let entry = parsed[bucket] else { return nil }
             // Omit `periodDurationMs` when there is no reset instant: `WidgetData.boundedSubtitle`
             // otherwise falls back to a static "Resets in 7d" label on untouched weekly meters,

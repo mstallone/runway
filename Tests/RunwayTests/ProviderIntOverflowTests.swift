@@ -4,7 +4,7 @@ import XCTest
 
 final class ProviderIntOverflowTests: XCTestCase {
     func testCompactDurationClampsHugeSpanInsteadOfTrapping() {
-        XCTAssertEqual(Formatters.compactDuration(1e300), "6405119470038038d 18h")
+        XCTAssertEqual(Formatters.compactDuration(1e300), "17791998527883y 5mo")
     }
 
     func testCodexRejectsOversizedCreditsAndResetCount() throws {

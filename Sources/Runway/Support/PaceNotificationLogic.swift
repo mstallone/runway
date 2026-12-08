@@ -24,7 +24,7 @@ extension PaceMilestone {
         switch self {
         case .underTenPercent: return "Almost Out"
         case .healthyToClose: return "Cutting It Close"
-        case .closeToRunningOut: return "Will Run Out"
+        case .closeToRunningOut: return "Burning Fast"
         case .useItOrLoseIt: return "Use It or Lose It"
         }
     }

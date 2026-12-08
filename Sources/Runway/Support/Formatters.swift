@@ -108,9 +108,10 @@ enum Formatters {
         deadlineLabel("Resets", at: resetsAt, mode: .absolute, now: now, calendar: calendar)
     }
 
-    /// Compact "Xd Yh" / "Xh Ym" / "Xm" duration. At the day scale it always shows two units — the
-    /// hours ride along even when zero ("4d 0h") — so a span 4 days + 52 min out never reads as a flat
-    /// "4d" that hides the sub-day remainder. Minutes are dropped at the day scale.
+    /// Compact duration: `"Xy Ymo"`, `"Xmo Yd"`, `"Xd Yh"`, `"Xh Ym"`, or `"Xm"`. Spans of 30+ days
+    /// (such as multi-month reset-credit expiries) roll into months (`mo`, never colliding with `m`
+    /// minutes) and years (`y`) with zero tails dropped. Under 30 days, day-scale spans keep two units
+    /// (`"4d 0h"`) so a span 4 days + 52 min out never hides its sub-day remainder.
     static func compactDuration(_ seconds: TimeInterval) -> String? {
         guard seconds.isFinite, seconds > 0 else { return nil }
         let totalMinutes = max(1, ProviderParse.nonnegativeInt((seconds / 60).rounded(.up)) ?? .max)
@@ -118,6 +119,16 @@ enum Formatters {
         let hours = (totalMinutes % (24 * 60)) / 60
         let minutes = totalMinutes % 60
 
+        if days >= 30 {
+            let totalMonths = days / 30
+            if totalMonths >= 12 {
+                let years = totalMonths / 12
+                let remMonths = totalMonths % 12
+                return remMonths > 0 ? "\(years)y \(remMonths)mo" : "\(years)y"
+            }
+            let remDays = days % 30
+            return remDays > 0 ? "\(totalMonths)mo \(remDays)d" : "\(totalMonths)mo"
+        }
         if days > 0 {
             return "\(days)d \(hours)h"
         }

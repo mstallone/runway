@@ -628,7 +628,7 @@ final class WidgetDataStoreTests: XCTestCase {
             countSuffix: "requests",
             periodDurationMs: CursorUsageMapper.billingPeriodMs
         )
-        XCTAssertEqual(requests.boundedSubtitle, "Resets in 30d 0h")
+        XCTAssertEqual(requests.boundedSubtitle, "Resets in 1mo")
     }
 
     func testCreditsRenderDollarAndCountCombinedInvariantToMeterStyle() async throws {

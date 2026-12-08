@@ -5,9 +5,23 @@ import SwiftUI
 
 /// Borderless, non-activating panel that can become key immediately on order-front without waiting
 /// for asynchronous `LSUIElement` app activation, so keyboard input works on the first keystroke.
-final class MenuBarPanel: NSPanel {
+class MenuBarPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        let configuredLevel = level
+        super.makeKeyAndOrderFront(sender)
+        // AppKit on macOS 27 can reset a non-activating panel's window level back to `.normal`
+        // inside `makeKeyAndOrderFront`, opening the dashboard behind other apps' windows.
+        level = configuredLevel
+    }
+
+    override func orderFront(_ sender: Any?) {
+        let configuredLevel = level
+        super.orderFront(sender)
+        level = configuredLevel
+    }
 }
 
 /// Owns the menu-bar `NSStatusItem` and dashboard `NSPanel`, providing a reliable key window for

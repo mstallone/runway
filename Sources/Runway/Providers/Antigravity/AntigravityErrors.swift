@@ -1,16 +1,16 @@
 import Foundation
 
-/// Failures the Antigravity provider surfaces to the user when running `agy -p "/usage"`.
+/// Failures the Antigravity provider surfaces to the user when running the `agy` CLI.
 enum AntigravityError: Error, LocalizedError, Equatable {
     /// The `agy` executable was not found on `PATH` or in standard install directories.
     case cliNotFound
-    /// `agy -p "/usage"` reported that the user is not signed in.
+    /// `agy` reported that the user is not signed in.
     case notSignedIn
-    /// `agy -p "/usage"` reported that the saved sign-in has expired.
+    /// `agy` reported that the saved sign-in has expired.
     case authExpired
-    /// `agy -p "/usage"` exited 0, but its output had no recognizable quota rows.
+    /// `agy` exited 0, but its output had no recognizable quota rows.
     case invalidOutput
-    /// `agy -p "/usage"` timed out, failed to launch, or exited non-zero due to a transient error.
+    /// `agy` timed out, failed to launch, or exited non-zero due to a transient error.
     case unavailable
 
     var errorDescription: String? {
