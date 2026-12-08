@@ -37,6 +37,9 @@ struct ProviderSectionHeader: View {
     var isExpanded: Bool? = nil
     /// Optional expand toggle run when the trailing chevron is clicked.
     var onToggleExpand: (() -> Void)? = nil
+    /// Soonest reset-credit expiry hidden behind this card's On Demand section, if any. Drives a
+    /// yellow (≤ 7d) or red (≤ 48h) indicator dot beside the chevron while the card is collapsed.
+    var onDemandResetExpiry: Date? = nil
 
     /// Header type and icon use the same compact layout definition as the rows beneath them.
     private let density = DensitySetting.compact
@@ -63,6 +66,7 @@ struct ProviderSectionHeader: View {
     /// Party easter egg: pulse the provider mark. Off by default everywhere else.
     @Environment(\.popoverPartyMode) private var partyMode
     @Environment(\.popoverCloseCount) private var popoverCloseCount
+    @Environment(DashboardClock.self) private var clock: DashboardClock?
     @State private var isHovered = false
     /// Hidden while a refresh is in flight: the spinner already says "working on it".
     private var showsWarning: Bool { warning != nil && !refreshing }
@@ -81,7 +85,8 @@ struct ProviderSectionHeader: View {
         accountTitle: String? = nil,
         isUnavailable: Bool = false,
         isExpanded: Bool? = nil,
-        onToggleExpand: (() -> Void)? = nil
+        onToggleExpand: (() -> Void)? = nil,
+        onDemandResetExpiry: Date? = nil
     ) {
         self.provider = provider
         self.plan = plan
@@ -94,6 +99,7 @@ struct ProviderSectionHeader: View {
         self.isUnavailable = isUnavailable
         self.isExpanded = isExpanded
         self.onToggleExpand = onToggleExpand
+        self.onDemandResetExpiry = onDemandResetExpiry
     }
 
     /// An account whose week is spent fades, like its icon in the menu bar, whether standalone or
@@ -107,7 +113,23 @@ struct ProviderSectionHeader: View {
     /// The rows' horizontal inset, which an account sub-header aligns to on both edges.
     private static let accountHorizontalPadding: CGFloat = MeterTileLayout.horizontalPadding
 
+    /// Yellow (≤ 7d) or red (≤ 48h) urgency for a reset credit hidden behind a collapsed card's
+    /// On Demand fold; `nil` when the card is open, has no hidden reset, or the soonest reset is
+    /// beyond a week (blue).
+    static func hiddenResetExpirySeverity(
+        isExpanded: Bool?,
+        soonestExpiry: Date?,
+        now: Date = Date()
+    ) -> WidgetData.MeterSeverity? {
+        guard isExpanded == false, let soonestExpiry else { return nil }
+        let severity = WidgetData.expirySeverity(secondsRemaining: soonestExpiry.timeIntervalSince(now))
+        return severity == .normal ? nil : severity
+    }
+
     var body: some View {
+        // Subscribe to the 30s dashboard clock only while this collapsed header hides an On Demand
+        // reset expiry, so crossing the 7d / 48h threshold updates live without waking static cards.
+        let _ = (isExpanded == false && onDemandResetExpiry != nil) ? clock?.halfMinute : nil
         // One baseline-aligned row. The words (name, stale tag, plan) share the name's text baseline;
         // the glyphs (provider mark, spinner, notice) have no baseline of their own, so each is
         // centered on the name's cap height instead — see `centeredOnHeaderCapHeight`.
@@ -172,6 +194,16 @@ struct ProviderSectionHeader: View {
                     // Keep the warning click target above the trailing chevron's padded hit area
                     // so clicking the triangle's right edge refreshes instead of toggling expand.
                     .zIndex(1)
+            }
+            if let severity = Self.hiddenResetExpirySeverity(
+                isExpanded: isExpanded,
+                soonestExpiry: onDemandResetExpiry
+            ) {
+                Circle()
+                    .fill(Theme.meterFill(severity))
+                    .frame(width: 6, height: 6)
+                    .centeredOnHeaderCapHeight()
+                    .accessibilityLabel(WidgetData.expiryStatusAccessibilityLabel(severity))
             }
             if let isExpanded {
                 expandChevron(isExpanded: isExpanded)

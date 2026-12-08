@@ -59,6 +59,16 @@ struct ResolvedCard: Identifiable {
         MeterTileLayout.limitGridSize(alwaysRows, data: \.data)
     }
 
+    /// Soonest reset-credit expiry sitting behind the card's On Demand fold, or `nil` when no
+    /// On Demand reset-expiry row has available credits. Always Visible reset rows are already on
+    /// screen, so they never surface here.
+    var soonestOnDemandResetExpiry: Date? {
+        expandedRows
+            .filter { $0.data.showsResetExpiries && $0.data.hasData }
+            .compactMap { $0.data.expiriesAt.min() }
+            .min()
+    }
+
     /// What the card draws, top to bottom. One stable list, so a row dragged across the caret
     /// boundary stays alive. The provider's quick links sit at the bottom of the expanded
     /// section and collapse with it; the divider exists only while the card is open.

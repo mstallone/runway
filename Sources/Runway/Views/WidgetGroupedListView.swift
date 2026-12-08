@@ -113,7 +113,8 @@ struct WidgetGroupedListView: View {
             accountTitle: accountTitle,
             isUnavailable: AccountAvailability.isExhausted(card),
             isExpanded: card.hasExpandedContent ? card.isExpanded : nil,
-            onToggleExpand: accountTitle == nil ? toggleExpand : nil
+            onToggleExpand: accountTitle == nil ? toggleExpand : nil,
+            onDemandResetExpiry: card.soonestOnDemandResetExpiry
         )
         .highPriorityGesture(providerDragGesture(for: card, in: section, accountTitle: accountTitle))
         .contextMenu {
