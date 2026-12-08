@@ -141,7 +141,7 @@ struct TileDetailView: View {
         VStack(alignment: .leading, spacing: 5) {
             HoverDetailHeader(title: detail.title) {
                 if let status = detail.status {
-                    HoverStatusBadge(label: status.label, severity: status.severity)
+                    HoverStatusBadge(label: status.label, severity: status.severity, symbol: status.symbol)
                 }
             }
             HoverDetailDivider()

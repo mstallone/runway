@@ -84,6 +84,7 @@ extension WidgetData {
         struct Status: Equatable {
             let label: String
             let severity: MeterSeverity?
+            var symbol: String? = nil
         }
 
         struct Row: Equatable {
@@ -140,7 +141,7 @@ extension WidgetData {
         case .closeToLimit:
             return .init(label: "Near Limit", severity: .warning)
         case .runningOut:
-            return .init(label: "Burning Fast", severity: .critical)
+            return .init(label: "Burning Fast", severity: .critical, symbol: "flame.fill")
         case .spent:
             return .init(label: "Exhausted", severity: .critical)
         case .level, .noData:
