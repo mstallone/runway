@@ -327,6 +327,14 @@ struct WidgetData: Hashable {
         return .normal
     }
 
+    static func expiryStatusAccessibilityLabel(_ severity: MeterSeverity) -> String {
+        switch severity {
+        case .normal: return "Reset credits expire in more than 7 days"
+        case .warning: return "A reset credit expires within 7 days"
+        case .critical: return "A reset credit expires within 48 hours"
+        }
+    }
+
     /// Visual status for rows carrying reset-credit expiries. Recomputes on the popover's 30s tick because
     /// the row keeps ticking while it carries expiries.
     func expirySeverity(now: Date = Date()) -> MeterSeverity? {

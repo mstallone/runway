@@ -13,6 +13,7 @@ struct ReorderLift {
         var errorAllowsRefresh: Bool = true
         var isUnavailable: Bool = false
         var isExpanded: Bool? = nil
+        var onDemandResetCredits: OnDemandResetCredits? = nil
     }
 
     enum Payload {
@@ -151,7 +152,8 @@ struct ReorderLiftPreview: View {
             plan: card.plan,
             accountTitle: card.accountTitle,
             isUnavailable: card.isUnavailable,
-            isExpanded: card.isExpanded
+            isExpanded: card.isExpanded,
+            onDemandResetCredits: card.onDemandResetCredits
         )
     }
 

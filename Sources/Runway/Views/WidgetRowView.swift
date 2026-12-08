@@ -235,15 +235,7 @@ struct WidgetRowView: View {
             Circle()
                 .fill(severityColor(severity))
                 .frame(width: 6, height: 6)
-                .accessibilityLabel(expiryStatusAccessibilityLabel(severity))
-        }
-    }
-
-    private func expiryStatusAccessibilityLabel(_ severity: WidgetData.MeterSeverity) -> String {
-        switch severity {
-        case .normal: return "Reset credits expire in more than 7 days"
-        case .warning: return "A reset credit expires within 7 days"
-        case .critical: return "A reset credit expires within 48 hours"
+                .accessibilityLabel(WidgetData.expiryStatusAccessibilityLabel(severity))
         }
     }
 
