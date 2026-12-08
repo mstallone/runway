@@ -137,7 +137,9 @@ extension WidgetData {
         Formatters.whenLabel(at: date, mode: mode, now: now, calendar: calendar)
             .map { formatted in
                 let labeled = Self.labeled(when: formatted, mode: mode)
-                return mode == .absolute ? Self.capitalizedFirst(labeled) : labeled
+                return (mode == .absolute && formatted != Formatters.imminent)
+                    ? Self.capitalizedFirst(labeled)
+                    : labeled
             }
     }
 

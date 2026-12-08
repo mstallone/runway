@@ -16,14 +16,17 @@ extension WidgetData {
     }
 
     /// Hover inspect card for an exhausted-week row: names the metric and `Exhausted` status, and
-    /// gives the reset in the complementary time format (matching spent limit tiles).
+    /// gives the reset in the complementary time format (matching spent limit tiles). Returns `nil`
+    /// when the reset time is unavailable or already past-due ("Resets soon" on the row already says
+    /// everything).
     func exhaustedWeeklyDetail(
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> TileDetail? {
-        guard exhaustedWeeklyTitle != nil, let resetsAt else { return nil }
+        guard exhaustedWeeklyTitle != nil, let resetsAt, resetsAt.timeIntervalSince(now) > 0 else { return nil }
         let other: ResetDisplayMode = resetDisplayMode == .relative ? .absolute : .relative
-        guard let resets = Self.detailWhenLabel(at: resetsAt, mode: other, now: now, calendar: calendar) else {
+        guard let resets = Self.detailWhenLabel(at: resetsAt, mode: other, now: now, calendar: calendar),
+              resets != Formatters.imminent else {
             return nil
         }
         return TileDetail(

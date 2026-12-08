@@ -73,6 +73,7 @@ struct WidgetRowView: View {
             .lineLimit(1)
             .opacity(Theme.unavailableOpacity)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
             .hoverDetail(data.exhaustedWeeklyDetail())
         } else if data.isChart, data.hasData {
             // The sparkline owns its own label + bars; a chart with no real points falls through to the

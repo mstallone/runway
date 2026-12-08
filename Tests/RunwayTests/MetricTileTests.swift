@@ -318,9 +318,37 @@ final class MetricTileTests: XCTestCase {
             )
         )
 
-        exhausted.resetsAt = now.addingTimeInterval(60)
+        // Imminent future reset (<= 5m): countdown reads "Resets soon" while exact-time mode shows
+        // the clock time (matching limit tiles); hover still offers the exact time from countdown mode.
+        let imminentFuture = now.addingTimeInterval(60)
+        exhausted.resetsAt = imminentFuture
         exhausted.resetDisplayMode = .relative
         XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets soon")
+        XCTAssertNotNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+        exhausted.resetDisplayMode = .absolute
+        XCTAssertEqual(
+            exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar),
+            "Resets \(TimeFormatSetting.current.shortTime(imminentFuture))"
+        )
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+
+        // Past-due reset: both modes read "Resets soon" and suppress a redundant hover card.
+        exhausted.resetsAt = now.addingTimeInterval(-60)
+        exhausted.resetDisplayMode = .relative
+        XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets soon")
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+        exhausted.resetDisplayMode = .absolute
+        XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets soon")
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+
+        // 7+ days out in exact-time mode shows the month/day label without a time.
+        let nextWeek = now.addingTimeInterval(7 * 86_400)
+        exhausted.resetsAt = nextWeek
+        exhausted.resetDisplayMode = .absolute
+        XCTAssertEqual(
+            exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar),
+            "Resets \(Formatters.monthDayLabel(nextWeek))"
+        )
     }
 
     // MARK: - Account availability
