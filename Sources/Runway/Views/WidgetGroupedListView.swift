@@ -45,6 +45,8 @@ struct WidgetGroupedListView: View {
             if cleared {
                 activeProviderID = nil
                 activeMetricID = nil
+            } else {
+                HoverPopoverState.dismissAll()
             }
         }
     }
@@ -114,8 +116,9 @@ struct WidgetGroupedListView: View {
             isUnavailable: AccountAvailability.isExhausted(card),
             isExpanded: card.hasExpandedContent ? card.isExpanded : nil,
             onToggleExpand: accountTitle == nil ? toggleExpand : nil,
-            onDemandResetExpiry: card.soonestOnDemandResetExpiry
+            onDemandResetCredits: card.onDemandResetCredits
         )
+        .environment(\.codexResetClaim, container.codexResetClaims.service(for: group.provider.id))
         .highPriorityGesture(providerDragGesture(for: card, in: section, accountTitle: accountTitle))
         .contextMenu {
             let name = container.displayName(for: group.provider)

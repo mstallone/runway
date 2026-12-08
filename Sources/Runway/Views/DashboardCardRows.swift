@@ -35,6 +35,15 @@ enum DashboardMetricCardRow: Identifiable {
     }
 }
 
+/// Reset credits hidden behind a card's On Demand fold: carries the soonest expiry for the
+/// collapsed header indicator dot and the full count + expiry list for the hover timeline popover.
+struct OnDemandResetCredits: Equatable {
+    let count: Int
+    let expiries: [Date]
+
+    var soonestExpiry: Date? { expiries.min() }
+}
+
 /// A card's pre-resolved rows for one render pass, shared across condensing, header state, and row views.
 struct ResolvedCard: Identifiable {
     let group: ProviderGroup
@@ -59,14 +68,16 @@ struct ResolvedCard: Identifiable {
         MeterTileLayout.limitGridSize(alwaysRows, data: \.data)
     }
 
-    /// Soonest reset-credit expiry sitting behind the card's On Demand fold, or `nil` when no
-    /// On Demand reset-expiry row has available credits. Always Visible reset rows are already on
-    /// screen, so they never surface here.
-    var soonestOnDemandResetExpiry: Date? {
-        expandedRows
-            .filter { $0.data.showsResetExpiries && $0.data.hasData }
-            .compactMap { $0.data.expiriesAt.min() }
-            .min()
+    /// Reset credits sitting behind the card's On Demand fold, or `nil` when no On Demand
+    /// reset-expiry row has available credits with expiries. Always Visible reset rows are already
+    /// on screen, so they never surface here.
+    var onDemandResetCredits: OnDemandResetCredits? {
+        let rows = expandedRows.filter { $0.data.showsResetExpiries && $0.data.hasData }
+        guard !rows.isEmpty else { return nil }
+        let expiries = rows.flatMap(\.data.expiriesAt)
+        guard !expiries.isEmpty else { return nil }
+        let count = rows.reduce(0) { $0 + $1.data.resetCreditCount }
+        return OnDemandResetCredits(count: count, expiries: expiries)
     }
 
     /// What the card draws, top to bottom. One stable list, so a row dragged across the caret

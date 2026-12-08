@@ -78,7 +78,7 @@ Enable **Reset Expiry Reminders** in [Notifications settings](../settings.md#res
 
 ### Using a reset from the popover
 
-You can spend a reset credit from that popover, the same claim the Codex CLI's "Usage limit resets" picker performs. Hover a credit in the timeline and a **Use** button appears. Clicking it expands that credit into an inline confirmation ("Immediately reset your usage limits. This can't be undone.") with **Reset** / **Cancel**. Confirming claims that credit from that card's account and resets its 5-hour and weekly windows. The app then refreshes only that Codex card so the meters and remaining count update before the success line ("Reset claimed. Enjoy!") appears.
+You can spend a reset credit from that popover (opened either from the **Rate Limit Resets** row or from a collapsed card header's expiring-reset indicator), the same claim the Codex CLI's "Usage limit resets" picker performs. Hover a credit in the timeline and a **Use** button appears. Clicking it expands that credit into an inline confirmation ("Immediately reset your usage limits. This can't be undone.") with **Reset** / **Cancel**. Confirming claims that credit from that card's account and resets its 5-hour and weekly windows. The app then refreshes only that Codex card so the meters and remaining count update before the success line ("Reset claimed. Enjoy!") appears.
 
 Safeguards, because a claim is irreversible:
 

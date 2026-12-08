@@ -37,9 +37,9 @@ struct ProviderSectionHeader: View {
     var isExpanded: Bool? = nil
     /// Optional expand toggle run when the trailing chevron is clicked.
     var onToggleExpand: (() -> Void)? = nil
-    /// Soonest reset-credit expiry hidden behind this card's On Demand section, if any. Drives a
-    /// yellow (≤ 7d) or red (≤ 48h) indicator dot beside the chevron while the card is collapsed.
-    var onDemandResetExpiry: Date? = nil
+    /// Reset credits hidden behind this card's On Demand section, if any. Drives the yellow (≤ 7d)
+    /// or red (≤ 48h) dot left of the plan title while collapsed, plus its hover timeline popover.
+    var onDemandResetCredits: OnDemandResetCredits? = nil
 
     /// Header type and icon use the same compact layout definition as the rows beneath them.
     private let density = DensitySetting.compact
@@ -66,8 +66,11 @@ struct ProviderSectionHeader: View {
     /// Party easter egg: pulse the provider mark. Off by default everywhere else.
     @Environment(\.popoverPartyMode) private var partyMode
     @Environment(\.popoverCloseCount) private var popoverCloseCount
+    @Environment(\.codexResetClaim) private var codexResetClaim
     @Environment(DashboardClock.self) private var clock: DashboardClock?
     @State private var isHovered = false
+    @State private var isOverWarning = false
+    @State private var resetHover = HoverPopoverState()
     /// Hidden while a refresh is in flight: the spinner already says "working on it".
     private var showsWarning: Bool { warning != nil && !refreshing }
 
@@ -86,7 +89,7 @@ struct ProviderSectionHeader: View {
         isUnavailable: Bool = false,
         isExpanded: Bool? = nil,
         onToggleExpand: (() -> Void)? = nil,
-        onDemandResetExpiry: Date? = nil
+        onDemandResetCredits: OnDemandResetCredits? = nil
     ) {
         self.provider = provider
         self.plan = plan
@@ -99,7 +102,7 @@ struct ProviderSectionHeader: View {
         self.isUnavailable = isUnavailable
         self.isExpanded = isExpanded
         self.onToggleExpand = onToggleExpand
-        self.onDemandResetExpiry = onDemandResetExpiry
+        self.onDemandResetCredits = onDemandResetCredits
     }
 
     /// An account whose week is spent fades, like its icon in the menu bar, whether standalone or
@@ -129,7 +132,13 @@ struct ProviderSectionHeader: View {
     var body: some View {
         // Subscribe to the 30s dashboard clock only while this collapsed header hides an On Demand
         // reset expiry, so crossing the 7d / 48h threshold updates live without waking static cards.
-        let _ = (isExpanded == false && onDemandResetExpiry != nil) ? clock?.halfMinute : nil
+        let soonestExpiry = onDemandResetCredits?.soonestExpiry
+        let _ = (isExpanded == false && soonestExpiry != nil) ? clock?.halfMinute : nil
+        let expirySeverity = Self.hiddenResetExpirySeverity(
+            isExpanded: isExpanded,
+            soonestExpiry: soonestExpiry
+        )
+        let hasResetHoverPopover = expirySeverity != nil && onDemandResetCredits != nil
         // One baseline-aligned row. The words (name, stale tag, plan) share the name's text baseline;
         // the glyphs (provider mark, spinner, notice) have no baseline of their own, so each is
         // centered on the name's cap height instead — see `centeredOnHeaderCapHeight`.
@@ -177,37 +186,75 @@ struct ProviderSectionHeader: View {
             // Owns the header's spare width, so the hover target spans the row even with a short
             // title and everything after it is pinned to the trailing edge.
             Spacer(minLength: 0)
-            // The plan always sits at the trailing edge, so every card's is found in one place
-            // whatever the name's length.
-            if let plan {
-                ProviderPlanBadge(plan: plan)
-                    .opacity(nameOpacity)
-                    .fixedSize(horizontal: true, vertical: false)
+            // Trailing cluster (`• Plan ›`): hovering this compact block when an expiring reset dot
+            // is showing opens the same RateLimitResetsDetail timeline popover as the row itself.
+            HStack(alignment: .firstTextBaseline, spacing: Self.itemSpacing) {
+                // Expiring On Demand reset indicator sits just left of the plan title so every card's
+                // plan label stays aligned on the same trailing column (and never jumps on expand).
+                if let severity = expirySeverity {
+                    Circle()
+                        .fill(Theme.meterFill(severity))
+                        .frame(width: 6, height: 6)
+                        .centeredOnHeaderCapHeight()
+                        .accessibilityLabel(WidgetData.expiryStatusAccessibilityLabel(severity))
+                }
+                // The plan always sits at the trailing edge, so every card's is found in one place
+                // whatever the name's length.
+                if let plan {
+                    ProviderPlanBadge(plan: plan)
+                        .opacity(nameOpacity)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                // The warning sits at the far trailing edge — a header-level status instead of crowding
+                // the name.
+                // Hidden while a refresh is in flight: the spinner already says "working on it", and the
+                // refresh may be about to clear the error.
+                if showsWarning, let warning {
+                    warningTriangle(warning)
+                        .centeredOnHeaderCapHeight()
+                        // Keep the warning click target above the trailing chevron's padded hit area
+                        // so clicking the triangle's right edge refreshes instead of toggling expand.
+                        .zIndex(1)
+                        .onHover { hovering in
+                            isOverWarning = hovering
+                            if hovering, !resetHover.isPinned { resetHover.dismiss() }
+                        }
+                }
+                if let isExpanded {
+                    expandChevron(isExpanded: isExpanded)
+                        .centeredOnHeaderCapHeight()
+                }
             }
-            // The warning sits at the far trailing edge — a header-level status instead of crowding
-            // the name.
-            // Hidden while a refresh is in flight: the spinner already says "working on it", and the
-            // refresh may be about to clear the error.
-            if showsWarning, let warning {
-                warningTriangle(warning)
-                    .centeredOnHeaderCapHeight()
-                    // Keep the warning click target above the trailing chevron's padded hit area
-                    // so clicking the triangle's right edge refreshes instead of toggling expand.
-                    .zIndex(1)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                guard hasResetHoverPopover, !(isOverWarning && showsWarning) else {
+                    if !resetHover.isPinned { resetHover.dismiss() }
+                    return
+                }
+                if case .active = phase {
+                    resetHover.inlineHover(true)
+                } else {
+                    resetHover.inlineHover(false)
+                }
             }
-            if let severity = Self.hiddenResetExpirySeverity(
-                isExpanded: isExpanded,
-                soonestExpiry: onDemandResetExpiry
+            .popover(
+                isPresented: Binding(
+                    get: { resetHover.isPresented },
+                    set: { if !$0 { resetHover.dismiss() } }
+                ),
+                arrowEdge: .top
             ) {
-                Circle()
-                    .fill(Theme.meterFill(severity))
-                    .frame(width: 6, height: 6)
-                    .centeredOnHeaderCapHeight()
-                    .accessibilityLabel(WidgetData.expiryStatusAccessibilityLabel(severity))
-            }
-            if let isExpanded {
-                expandChevron(isExpanded: isExpanded)
-                    .centeredOnHeaderCapHeight()
+                RateLimitResetsDetail(
+                    count: onDemandResetCredits?.count ?? 0,
+                    expiries: onDemandResetCredits?.expiries ?? [],
+                    onHoverChange: { inside in resetHover.detailHover(inside) },
+                    onPinChange: { pinned in resetHover.setPinned(pinned) },
+                    claim: codexResetClaim.map { service in
+                        { expiry, redeemRequestID in
+                            await service.claim(creditExpiringAt: expiry, redeemRequestID: redeemRequestID)
+                        }
+                    }
+                )
             }
         }
         // Standalone headers land on the card's corner radius; account sub-headers inside a grouped
@@ -228,7 +275,19 @@ struct ProviderSectionHeader: View {
         // session, which read as the name "starting from the middle".
         .onChange(of: popoverCloseCount) { _, _ in
             isHovered = false
+            isOverWarning = false
+            resetHover.dismiss()
         }
+        .onChange(of: showsWarning) { _, visible in
+            if !visible { isOverWarning = false }
+        }
+        .onChange(of: isExpanded) { _, expanded in
+            if expanded == true { resetHover.dismiss() }
+        }
+        .onChange(of: onDemandResetCredits) { _, _ in
+            if !resetHover.isPinned { resetHover.dismiss() }
+        }
+        .onDisappear { resetHover.dismiss() }
     }
 
     /// Quiet disclosure chevron at the header's trailing edge: signals that the card has On Demand

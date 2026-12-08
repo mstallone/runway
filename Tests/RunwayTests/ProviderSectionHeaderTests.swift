@@ -65,7 +65,7 @@ final class ProviderSectionHeaderTests: XCTestCase {
         XCTAssertNil(ProviderSectionHeader.hiddenResetExpirySeverity(isExpanded: false, soonestExpiry: nil, now: now))
     }
 
-    func testResolvedCardSoonestOnDemandResetExpiryOnlyInspectsOnDemandRowsWithData() {
+    func testResolvedCardOnDemandResetCreditsOnlyInspectsOnDemandRowsWithData() {
         let provider = Provider(id: "claude", displayName: "Claude", icon: .providerMark("claude"))
         let descriptor = WidgetDescriptor.values(
             id: "claude.rateLimitResets",
@@ -80,6 +80,7 @@ final class ProviderSectionHeaderTests: XCTestCase {
 
         var withExpiries = descriptor.sample
         withExpiries.hasData = true
+        withExpiries.values = [MetricValue(number: 2, kind: .count, label: "available")]
         withExpiries.expiriesAt = [later, soon]
         let onDemandRow = ResolvedRow(widget: widget, descriptor: descriptor, data: withExpiries)
 
@@ -90,7 +91,7 @@ final class ProviderSectionHeaderTests: XCTestCase {
 
         let group = ProviderGroup(provider: provider, alwaysShownWidgets: [], expandedWidgets: [widget])
 
-        // On Demand with data -> surfaces soonest expiry.
+        // On Demand with data -> surfaces count, expiries, and soonest expiry.
         let onDemandCard = ResolvedCard(
             group: group,
             message: nil,
@@ -100,7 +101,8 @@ final class ProviderSectionHeaderTests: XCTestCase {
             expandedRows: [onDemandRow],
             condensedIDs: []
         )
-        XCTAssertEqual(onDemandCard.soonestOnDemandResetExpiry, soon)
+        XCTAssertEqual(onDemandCard.onDemandResetCredits, OnDemandResetCredits(count: 2, expiries: [later, soon]))
+        XCTAssertEqual(onDemandCard.onDemandResetCredits?.soonestExpiry, soon)
 
         // Always Visible (above On Demand) -> does NOT surface in header.
         let alwaysVisibleCard = ResolvedCard(
@@ -112,7 +114,7 @@ final class ProviderSectionHeaderTests: XCTestCase {
             expandedRows: [],
             condensedIDs: []
         )
-        XCTAssertNil(alwaysVisibleCard.soonestOnDemandResetExpiry)
+        XCTAssertNil(alwaysVisibleCard.onDemandResetCredits)
 
         // On Demand row with no data -> does NOT surface.
         let emptyCard = ResolvedCard(
@@ -124,6 +126,6 @@ final class ProviderSectionHeaderTests: XCTestCase {
             expandedRows: [emptyRow],
             condensedIDs: []
         )
-        XCTAssertNil(emptyCard.soonestOnDemandResetExpiry)
+        XCTAssertNil(emptyCard.onDemandResetCredits)
     }
 }
