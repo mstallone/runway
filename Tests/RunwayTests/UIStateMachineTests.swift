@@ -477,6 +477,26 @@ final class UIStateMachineTests: XCTestCase {
         XCTAssertEqual(hint, "On Pace, Projected ~40% left")
     }
 
+    func testMenuBarPanelRestoresWindowLevelIfAppKitResetsIt() {
+        let panel = LevelResettingMenuBarPanel(
+            contentRect: NSRect(x: -4000, y: -4000, width: 320, height: 300),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.alphaValue = 0
+        panel.level = .popUpMenu
+        panel.hidesOnDeactivate = false
+        defer { panel.orderOut(nil) }
+
+        panel.makeKeyAndOrderFront(nil)
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(panel.didResetLevel)
+        XCTAssertEqual(panel.level, .popUpMenu)
+    }
+
     // MARK: - MemoryStore concurrent reload (#10)
 
     func testConcurrentMemoryStoreReloadDiscardsStaleScanAndWaitsForLatest() async throws {
@@ -564,6 +584,19 @@ final class UIStateMachineTests: XCTestCase {
 
         layout.clearPinLimitNotice()
         XCTAssertNil(layout.pinLimitNotice)
+    }
+}
+
+private final class LevelResettingMenuBarPanel: MenuBarPanel {
+    private(set) var didResetLevel = false
+
+    override var canBecomeKey: Bool { false }
+
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        super.order(place, relativeTo: otherWin)
+        guard place == .above else { return }
+        level = .normal
+        didResetLevel = true
     }
 }
 

@@ -211,7 +211,7 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
         XCTAssertEqual(recorder.posts.map(\.0), ["test.healthyToClose"])
 
         // Usage worsens to running-out, and the provider is disabled before the next evaluation:
-        // the pass skips it, so Will Run Out does not fire.
+        // the pass skips it, so Burning Fast does not fire.
         runtime.snapshot = snapshot(used: 95)
         await store.refreshAll(force: true)
         enabled.value = false
@@ -219,7 +219,7 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
         XCTAssertEqual(recorder.posts.count, 1, "a disabled provider is skipped")
 
         // Re-enabled while still running out: the disable dropped its state, so this is a fresh
-        // baseline that records without firing. Stale "close" state would fire Will Run Out here.
+        // baseline that records without firing. Stale "close" state would fire Burning Fast here.
         enabled.value = true
         await store.evaluateNotifications(now: base)
         XCTAssertEqual(recorder.posts.count, 1, "re-enabling starts from a fresh baseline")

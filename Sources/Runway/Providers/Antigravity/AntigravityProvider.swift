@@ -1,7 +1,8 @@
 import Foundation
 
-/// Tracks pool quota for Antigravity by running `agy -p "/usage"`, plus local token/spend activity
-/// scanned incrementally from Antigravity's local conversation transcripts.
+/// Tracks pool quota for Antigravity via the `agy` CLI (`agy usage --json`, falling back to
+/// `agy -p "/usage"` on older versions), plus local token/spend activity scanned incrementally from
+/// Antigravity's local conversation transcripts.
 ///
 /// Quotas are shown as up to four percent meters: the shared Gemini pool (`Session`, `Weekly`) and
 /// the shared non-Gemini pool (`Claude`, `Claude Weekly`), each with a rolling 5-hour and weekly
@@ -59,7 +60,7 @@ final class AntigravityProvider: ProviderRuntime {
         let refreshedAt = now()
         do {
             try Task.checkCancellation()
-            // Run the local incremental transcript scan concurrently with `agy -p "/usage"` so
+            // Run the local incremental transcript scan concurrently with `agy` usage lookup so
             // local activity adds no wait time to the refresh.
             async let usageOutputTask: AntigravityCLIOutput = loadOffMainActor { [usageClient] in
                 try Task.checkCancellation()
@@ -78,13 +79,13 @@ final class AntigravityProvider: ProviderRuntime {
                 if let authError = AntigravityUsageClient.classifyAuthError(in: combined) {
                     AppLog.warn(
                         LogTag.plugin("antigravity"),
-                        "agy -p \"/usage\" exited 0 with auth error\(preview.isEmpty ? "" : ": \(preview)")"
+                        "agy usage exited 0 with auth error\(preview.isEmpty ? "" : ": \(preview)")"
                     )
                     throw authError
                 }
                 AppLog.warn(
                     LogTag.plugin("antigravity"),
-                    "agy -p \"/usage\" returned no recognizable quota rows\(preview.isEmpty ? "" : ": \(preview)")"
+                    "agy usage returned no recognizable quota rows\(preview.isEmpty ? "" : ": \(preview)")"
                 )
                 throw AntigravityError.invalidOutput
             }

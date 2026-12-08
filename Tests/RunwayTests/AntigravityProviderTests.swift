@@ -338,14 +338,178 @@ final class AntigravityProviderTests: XCTestCase {
         XCTAssertNil(snapshot.plan)
         XCTAssertEqual(runner.invocations.count, 1)
         XCTAssertEqual(runner.invocations.first?.executable, "/Users/test/.local/bin/agy")
-        XCTAssertEqual(runner.invocations.first?.arguments, ["-p", "/usage"])
+        XCTAssertEqual(runner.invocations.first?.arguments, ["usage", "--json"])
         XCTAssertEqual(runner.invocations.first?.environment["NO_COLOR"], "1")
+        XCTAssertEqual(runner.invocations.first?.environment["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
         XCTAssertEqual(
             runner.invocations.first?.environment["PATH"],
             "/Users/test/.local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
         )
         XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
         XCTAssertEqual(snapshot.lines.map { used($0) }, [8, 69, 0, 0])
+    }
+
+    func testParseStructuredJSONUsageMapsFourPoolsAndIgnoresExtraBuckets() throws {
+        let json = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "id": "gemini-weekly",
+                      "window": "weekly",
+                      "remaining_fraction": 0.4445,
+                      "reset_time": "2026-12-12T21:51:37Z"
+                    },
+                    {
+                      "id": "gemini-5h",
+                      "window": "5h",
+                      "remaining_fraction": 0.7561,
+                      "reset_time": "2026-12-08T23:56:59Z"
+                    },
+                    {
+                      "id": "gemini-argon-wtu-weekly",
+                      "window": "weekly",
+                      "remaining_fraction": 0.1,
+                      "reset_time": "2026-12-15T00:00:00Z"
+                    }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {
+                      "id": "3p-weekly",
+                      "window": "weekly",
+                      "remaining_fraction": 1,
+                      "reset_time": "1970-01-01T00:00:00Z"
+                    },
+                    {
+                      "id": "3p-5h",
+                      "window": "5h",
+                      "remaining_fraction": 0.9,
+                      "reset_time": "2026-12-09T01:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+
+        let lines = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(json))
+        XCTAssertEqual(lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
+        XCTAssertEqual(lines.map { used($0) }, [24, 56, 10, 0])
+        // Epoch zero maps to nil reset and nil periodDurationMs.
+        if case .progress(_, _, _, _, let reset, let periodMs, _) = lines[3] {
+            XCTAssertNil(reset)
+            XCTAssertNil(periodMs)
+        } else {
+            XCTFail("expected progress line")
+        }
+    }
+
+    @MainActor
+    func testRefreshFallsBackToLegacyPrintUsageWhenCLILacksUsageSubcommand() async {
+        let runner = RecordingProcessRunner(results: [
+            .success(ProcessResult(exitCode: 2, stdout: "", stderr: #"error: unexpected argument "usage" found"#)),
+            .success(ProcessResult(exitCode: 0, stdout: sampleTSV, stderr: ""))
+        ])
+        let client = AntigravityUsageClient(
+            processRunner: runner,
+            processPath: { "/opt/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { $0 == "/opt/bin/agy" }
+        )
+        let provider = AntigravityProvider(usageClient: client, logUsageScanner: makeEmptyScanner())
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertNil(snapshot.errorText)
+        XCTAssertEqual(runner.invocations.map(\.arguments), [["usage", "--json"], ["-p", "/usage"]])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude", "Claude Weekly"])
+        XCTAssertEqual(snapshot.lines.map { used($0) }, [8, 69, 0, 0])
+    }
+
+    func testParseJSONFallsBackToResponseTextAndGroupWindowWithoutID() throws {
+        // When structured groups are absent, falls back to the embedded TSV `response` string.
+        let responseOnly = """
+        {
+          "status": "SUCCESS",
+          "response": "Gemini Models\\tFive Hour Limit Remaining\\t80%\\t2026-12-08T23:00:00Z\\n"
+        }
+        """
+        let fromResponse = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(responseOnly))
+        XCTAssertEqual(fromResponse.map(\.label), ["Session"])
+        XCTAssertEqual(fromResponse.map { used($0) }, [20])
+
+        // When a structured bucket omits `id`, falls back to group name + window.
+        let noIDJSON = """
+        {
+          "command": {
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    { "window": "5h", "remaining_fraction": 0.6, "reset_time": "2026-12-08T23:00:00Z" }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    { "window": "weekly", "remaining_fraction": 0.25, "reset_time": "2026-12-12T00:00:00Z" }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+        let fromGroupWindow = try XCTUnwrap(AntigravityUsageMapper.parseUsageOutput(noIDJSON))
+        XCTAssertEqual(fromGroupWindow.map(\.label), ["Session", "Claude Weekly"])
+        XCTAssertEqual(fromGroupWindow.map { used($0) }, [40, 75])
+    }
+
+    @MainActor
+    func testRefreshAuthErrorDoesNotFallBackAndFailingLegacyFallbackReportsError() async {
+        // Non-zero `usage --json` exit with an auth error surfaces immediately without running `-p /usage`.
+        let authRunner = RecordingProcessRunner(results: [
+            .success(ProcessResult(exitCode: 1, stdout: "", stderr: "Please sign in to view account usage"))
+        ])
+        let authClient = AntigravityUsageClient(
+            processRunner: authRunner,
+            processPath: { "/opt/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { $0 == "/opt/bin/agy" }
+        )
+        let authSnapshot = await AntigravityProvider(usageClient: authClient, logUsageScanner: makeEmptyScanner()).refresh()
+        XCTAssertEqual(authSnapshot.errorText, AntigravityError.notSignedIn.localizedDescription)
+        XCTAssertEqual(authRunner.invocations.map(\.arguments), [["usage", "--json"]])
+
+        // Unsupported `usage` subcommand falls back to `-p /usage`, and a failure there surfaces its error.
+        let fallbackFailRunner = RecordingProcessRunner(results: [
+            .success(ProcessResult(exitCode: 2, stdout: "", stderr: "unknown command: usage")),
+            .success(ProcessResult(exitCode: 1, stdout: "", stderr: "Token expired. Please sign in again."))
+        ])
+        let fallbackFailClient = AntigravityUsageClient(
+            processRunner: fallbackFailRunner,
+            processPath: { "/opt/bin" },
+            loginShellPath: { nil },
+            fallbackDirectories: [],
+            isExecutableFile: { $0 == "/opt/bin/agy" }
+        )
+        let fallbackSnapshot = await AntigravityProvider(usageClient: fallbackFailClient, logUsageScanner: makeEmptyScanner()).refresh()
+        XCTAssertEqual(fallbackSnapshot.errorText, AntigravityError.authExpired.localizedDescription)
+        XCTAssertEqual(fallbackFailRunner.invocations.map(\.arguments), [["usage", "--json"], ["-p", "/usage"]])
     }
 
     @MainActor
@@ -473,11 +637,15 @@ private final class RecordingProcessRunner: ProcessRunning, @unchecked Sendable 
     }
 
     private let lock = NSLock()
-    private let result: Result<ProcessResult, Error>
+    private let results: [Result<ProcessResult, Error>]
     private var _invocations: [Invocation] = []
 
     init(result: Result<ProcessResult, Error>) {
-        self.result = result
+        self.results = [result]
+    }
+
+    init(results: [Result<ProcessResult, Error>]) {
+        self.results = results
     }
 
     var invocations: [Invocation] {
@@ -493,8 +661,10 @@ private final class RecordingProcessRunner: ProcessRunning, @unchecked Sendable 
         timeout: TimeInterval
     ) throws -> ProcessResult {
         lock.lock()
+        let index = _invocations.count
         _invocations.append(Invocation(executable: executable, arguments: arguments, environment: environment, timeout: timeout))
         lock.unlock()
+        let result = results[min(index, results.count - 1)]
         return try result.get()
     }
 }

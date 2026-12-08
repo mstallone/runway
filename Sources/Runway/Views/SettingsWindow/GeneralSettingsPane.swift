@@ -1,3 +1,4 @@
+import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
@@ -37,6 +38,10 @@ struct GeneralSettingsPane: View {
                 }
                 SettingsCaption("While your screen is shared or recorded, the menu bar shows “Runway” instead of your usage.")
             }
+        }
+        .onAppear { launchAtLogin.refreshStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            launchAtLogin.refreshStatus()
         }
     }
 }

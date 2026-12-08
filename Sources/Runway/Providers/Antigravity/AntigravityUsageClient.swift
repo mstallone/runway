@@ -1,6 +1,7 @@
 import Foundation
 
-/// Output captured from a successful `agy -p "/usage"` invocation.
+/// Output captured from a successful Antigravity CLI usage invocation (`agy usage --json` or
+/// legacy `agy -p "/usage"`).
 struct AntigravityCLIOutput: Sendable, Equatable {
     var stdout: String
     var stderr: String
@@ -13,10 +14,12 @@ struct AntigravityCLIOutput: Sendable, Equatable {
     }
 }
 
-/// Locates the `agy` CLI and runs `agy -p "/usage"` to read Antigravity quota usage.
+/// Locates the `agy` CLI and reads Antigravity quota usage via `agy usage --json` (falling back to
+/// `agy -p "/usage"` on older CLI versions without the `usage` subcommand).
 struct AntigravityUsageClient: Sendable {
     static let executableName = "agy"
-    static let usageArguments = ["-p", "/usage"]
+    static let jsonUsageArguments = ["usage", "--json"]
+    static let legacyUsageArguments = ["-p", "/usage"]
     static let commandTimeout: TimeInterval = 20
     static let defaultFallbackDirectories = [
         "~/.local/bin",
@@ -67,42 +70,85 @@ struct AntigravityUsageClient: Sendable {
         return nil
     }
 
-    /// Execute `agy -p "/usage"` and return its stdout/stderr. Blocking subprocess I/O — call off
-    /// the main actor.
+    /// Execute `agy usage --json` (falling back to `agy -p "/usage"` on older `agy` binaries) and
+    /// return its stdout/stderr. Blocking subprocess I/O — call off the main actor.
     func fetchUsage() throws -> AntigravityCLIOutput {
         guard let executable = resolveExecutable() else {
             AppLog.info(LogTag.plugin("antigravity"), "agy CLI not found on PATH or in standard locations")
             throw AntigravityError.cliNotFound
         }
 
-        let result: ProcessResult
+        let environment = subprocessEnvironment(executable: executable)
+        let jsonResult = try runCLI(executable: executable, arguments: Self.jsonUsageArguments, environment: environment)
+        let jsonOutput = AntigravityCLIOutput(stdout: jsonResult.stdout, stderr: jsonResult.stderr)
+        if jsonResult.succeeded {
+            return jsonOutput
+        }
+
+        let combined = jsonOutput.combined
+        if Self.isUnsupportedUsageSubcommand(in: combined) {
+            AppLog.info(LogTag.plugin("antigravity"), "agy CLI lacks 'usage --json'; falling back to '-p /usage'")
+            let legacyResult = try runCLI(executable: executable, arguments: Self.legacyUsageArguments, environment: environment)
+            let legacyOutput = AntigravityCLIOutput(stdout: legacyResult.stdout, stderr: legacyResult.stderr)
+            guard legacyResult.succeeded else {
+                try throwFailure(for: legacyResult, output: legacyOutput, commandLabel: "agy -p \"/usage\"")
+            }
+            return legacyOutput
+        }
+
+        try throwFailure(for: jsonResult, output: jsonOutput, commandLabel: "agy usage --json")
+    }
+
+    private func runCLI(
+        executable: String,
+        arguments: [String],
+        environment: [String: String]
+    ) throws -> ProcessResult {
         do {
-            result = try processRunner.run(
+            return try processRunner.run(
                 executable: executable,
-                arguments: Self.usageArguments,
-                environment: subprocessEnvironment(executable: executable),
+                arguments: arguments,
+                environment: environment,
                 timeout: Self.commandTimeout
             )
         } catch {
-            AppLog.warn(LogTag.plugin("antigravity"), "agy -p \"/usage\" failed to run: \(error.localizedDescription)")
-            throw AntigravityError.unavailable
-        }
-
-        let output = AntigravityCLIOutput(stdout: result.stdout, stderr: result.stderr)
-        guard result.succeeded else {
-            let combined = output.combined
-            let preview = LogRedaction.bodyPreview(combined)
             AppLog.warn(
                 LogTag.plugin("antigravity"),
-                "agy -p \"/usage\" exited \(result.exitCode)\(preview.isEmpty ? "" : ": \(preview)")"
+                "agy \(arguments.joined(separator: " ")) failed to run: \(error.localizedDescription)"
             )
-            if let authError = Self.classifyAuthError(in: combined) {
-                throw authError
-            }
             throw AntigravityError.unavailable
         }
+    }
 
-        return output
+    private func throwFailure(
+        for result: ProcessResult,
+        output: AntigravityCLIOutput,
+        commandLabel: String
+    ) throws -> Never {
+        let combined = output.combined
+        let preview = LogRedaction.bodyPreview(combined)
+        AppLog.warn(
+            LogTag.plugin("antigravity"),
+            "\(commandLabel) exited \(result.exitCode)\(preview.isEmpty ? "" : ": \(preview)")"
+        )
+        if let authError = Self.classifyAuthError(in: combined) {
+            throw authError
+        }
+        throw AntigravityError.unavailable
+    }
+
+    /// True when an older `agy` CLI rejects the `usage --json` subcommand introduced in 1.5.22.
+    static func isUnsupportedUsageSubcommand(in text: String) -> Bool {
+        let lower = AntigravityUsageMapper.stripANSI(text).lowercased()
+        let rejectsSyntax = [
+            "unexpected argument",
+            "unknown command",
+            "unrecognized subcommand",
+            "unknown option",
+            "unexpected option",
+            "unrecognized option"
+        ].contains(where: { lower.contains($0) })
+        return rejectsSyntax && (lower.contains("usage") || lower.contains("--json"))
     }
 
     /// Inspect CLI error text for login/expiry signals so the UI can distinguish "sign in again"
@@ -162,7 +208,11 @@ struct AntigravityUsageClient: Sendable {
         let path = Self.absoluteDirectories(directories)
             .filter { seen.insert($0).inserted }
             .joined(separator: ":")
-        return ["NO_COLOR": "1", "PATH": path]
+        return [
+            "NO_COLOR": "1",
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+            "PATH": path
+        ]
     }
 
     private static func splitPath(_ path: String?) -> [String] {
