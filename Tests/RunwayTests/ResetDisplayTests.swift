@@ -64,7 +64,7 @@ final class ResetDisplayTests: XCTestCase {
         data.alwaysShowPacing = true
         let state = data.meterState(now: now)
         XCTAssertEqual(state, .level(.normal))
-        XCTAssertNil(state.projection)
+        XCTAssertNil(state.projection(for: .remaining))
         XCTAssertNil(data.paceTick(for: state, now: now))
     }
 

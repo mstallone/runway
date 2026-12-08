@@ -152,7 +152,7 @@ struct WidgetRowView: View {
                         // fighting over the same hover reads as two competing surfaces, and the panel's
                         // per-model tooltips carry the exact figures instead. The resets row likewise
                         // drops its tooltip — the timeline popover replaces it.
-                        .hoverTooltip(hasHoverPopover ? nil : data.unboundedValueTooltip)
+                        .hoverTooltip(hasHoverPopover ? nil : data.unboundedValueStructuredTooltip)
                 }
                 if let subtitle = data.unboundedSubtitle {
                     // Secondary, not tertiary: the subtitle is informational ("on-device estimate"),
@@ -194,23 +194,21 @@ struct WidgetRowView: View {
                     modelHover.inlineHover(false)
                 }
             }
-            .popover(
-                isPresented: Binding(
-                    get: { hasHoverPopover && modelHover.isPresented },
-                    // A click-outside dismiss removes the detail view without an `.ended` hover event,
-                    // so a plain assignment would strand `overDetail == true` and block future hides.
-                    set: { if !$0 { modelHover.dismiss() } }
-                ),
-                arrowEdge: .top
+            .hoverCard(
+                state: modelHover,
+                isEnabled: hasHoverPopover,
+                updateKey: HoverCardKey(
+                    title: data.title,
+                    breakdown: data.modelBreakdown,
+                    resetCount: data.resetCreditCount,
+                    expiries: data.expiriesAt
+                )
             ) {
                 if let breakdown = data.modelBreakdown {
-                    ModelUsageDetail(title: data.title, breakdown: breakdown) { inside in
-                        modelHover.detailHover(inside)
-                    }
+                    ModelUsageDetail(title: data.title, breakdown: breakdown)
                 } else if data.showsResetExpiries {
                     RateLimitResetsDetail(
                         count: data.resetCreditCount, expiries: data.expiriesAt,
-                        onHoverChange: { inside in modelHover.detailHover(inside) },
                         onPinChange: { pinned in modelHover.setPinned(pinned) },
                         // Codex cards bind a claim service; Claude, Grok, Z.ai, and static renders receive nil, so
                         // the timeline stays read-only (Runway never spends Claude, Grok, or Z.ai resets).
@@ -221,6 +219,9 @@ struct WidgetRowView: View {
                         }
                     )
                 }
+            }
+            .onChange(of: hasHoverPopover) { _, hasPopover in
+                if !hasPopover { modelHover.dismiss() }
             }
         }
     }
@@ -261,8 +262,15 @@ struct WidgetRowView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: density.supportingPointSize - 1))
                 .foregroundStyle(severityColor(.warning))
-                .hoverTooltip(data.unknownModelTooltip)
+                .hoverTooltip(data.unknownModelStructuredTooltip)
                 .accessibilityLabel("This period used a model with unknown pricing")
         }
+    }
+
+    private struct HoverCardKey: Equatable {
+        let title: String
+        let breakdown: ModelUsageBreakdown?
+        let resetCount: Int
+        let expiries: [Date]
     }
 }

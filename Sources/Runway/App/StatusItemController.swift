@@ -29,7 +29,10 @@ final class StatusItemController: NSObject {
         statusItem: statusItem,
         isMorphing: { [weak self] in self?.heightController.isMorphing ?? false },
         visualHeight: { [weak self] in self?.heightController.visualHeight ?? 0 },
-        onInsidePanelClick: { [weak self] in self?.clearStrayFocus() },
+        onInsidePanelClick: { [weak self] in
+            self?.clearStrayFocus()
+            HoverPopoverState.dismissAll()
+        },
         onDismiss: { [weak self] in self?.hidePanel() }
     )
     /// Keeps the app reachable when the menu bar overflows and macOS parks the status item under

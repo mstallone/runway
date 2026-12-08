@@ -337,10 +337,16 @@ final class TotalSpendAggregatorTests: XCTestCase {
         let names = ["Claude", "Codex"]
         let scope = "Only includes Claude and Codex."
         XCTAssertEqual(
-            TotalSpendInfo.tooltip(providerNames: names, metric: .cost, isEstimated: true),
-            "\(scope) \(WidgetData.localEstimateNote)."
+            TotalSpendInfo.structuredTooltip(providerNames: names, metric: .cost, isEstimated: true),
+            StructuredTooltip(title: "Total Spend", lines: [scope], footnote: "\(WidgetData.localEstimateNote).")
         )
-        XCTAssertEqual(TotalSpendInfo.tooltip(providerNames: names, metric: .tokens, isEstimated: true), scope)
-        XCTAssertEqual(TotalSpendInfo.tooltip(providerNames: names, metric: .cost, isEstimated: false), scope)
+        XCTAssertEqual(
+            TotalSpendInfo.structuredTooltip(providerNames: names, metric: .tokens, isEstimated: true),
+            StructuredTooltip(title: "Total Spend", lines: [scope], footnote: nil)
+        )
+        XCTAssertEqual(
+            TotalSpendInfo.structuredTooltip(providerNames: names, metric: .cost, isEstimated: false),
+            StructuredTooltip(title: "Total Spend", lines: [scope], footnote: nil)
+        )
     }
 }

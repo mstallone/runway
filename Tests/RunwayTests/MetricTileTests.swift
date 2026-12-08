@@ -135,13 +135,17 @@ final class MetricTileTests: XCTestCase {
         XCTAssertEqual(runOut?.full.hasPrefix("Out in "), true)
         XCTAssertEqual(runOut?.compact.hasPrefix("Out "), false)
 
-        // Hovering shows the complementary exact times for both Runs Out and Resets.
+        // Hovering shows header + status + Projected, Est. Run-Out, and Resets in complementary format.
         let detail = data.tileDetail(for: state, now: now, calendar: calendar)
-        XCTAssertEqual(detail?.rows.first?.label, "Runs Out")
-        XCTAssertEqual(detail?.rows.first?.value.hasPrefix("today at "), true)
+        XCTAssertEqual(detail?.title, "Weekly")
+        XCTAssertEqual(detail?.status, .init(label: "Burning Fast", severity: .critical))
+        XCTAssertEqual(detail?.rows.map(\.label), ["Projected", "Est. Run-Out", "Resets"])
+        XCTAssertEqual(detail?.rows[1].value.hasPrefix("Today at "), true)
+        let expectedReset = Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!
+        let capitalizedReset = expectedReset.prefix(1).uppercased() + expectedReset.dropFirst()
         XCTAssertEqual(
             detail?.rows.last,
-            Row(label: "Resets", value: Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!)
+            Row(label: "Resets", value: capitalizedReset)
         )
 
         // Projected to land right at reset (no run-out before reset) shows no run-out cue.
@@ -156,24 +160,47 @@ final class MetricTileTests: XCTestCase {
         XCTAssertNil(noData.tileDetail(for: .noData, now: now, calendar: calendar))
 
         var data = meter(used: 60)
+        data.displayMode = .remaining
         let reset = now.addingTimeInterval(2 * 86_400)
         data.resetsAt = reset
-        let exact = Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!
-        // The tile counts down, so the detail gives the exact time.
+        let rawExact = Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!
+        let exact = rawExact.prefix(1).uppercased() + rawExact.dropFirst()
+        // The tile counts down, so the detail gives the exact time and respects Used/Left mode.
+        let healthyRemaining = data.tileDetail(for: .healthy(projectedFraction: 0.65), now: now, calendar: calendar)
+        XCTAssertEqual(healthyRemaining?.title, "Weekly")
+        XCTAssertEqual(healthyRemaining?.status, .init(label: "On Pace", severity: .normal))
         XCTAssertEqual(
-            data.tileDetail(for: .healthy(projectedFraction: 0.65), now: now, calendar: calendar)?.rows,
-            [Row(label: "At Reset", value: "~35% left"), Row(label: "Resets", value: exact)]
+            healthyRemaining?.rows,
+            [Row(label: "Projected", value: "~35% left"), Row(label: "Resets", value: exact)]
         )
+        // Switching to Used mode flips Projected to % used rather than mixing left/used.
+        data.displayMode = .used
+        let healthyUsed = data.tileDetail(for: .healthy(projectedFraction: 0.65), now: now, calendar: calendar)
         XCTAssertEqual(
-            data.tileDetail(for: .spent, now: now, calendar: calendar)?.rows,
-            [Row(label: "Resets", value: exact)]
+            healthyUsed?.rows,
+            [Row(label: "Projected", value: "~65% used"), Row(label: "Resets", value: exact)]
         )
+        let spent = data.tileDetail(for: .spent, now: now, calendar: calendar)
+        XCTAssertEqual(spent?.status, .init(label: "Exhausted", severity: .critical))
+        XCTAssertEqual(spent?.rows, [Row(label: "Resets", value: exact)])
         // And the other way round.
         data.resetDisplayMode = .absolute
+        let runningOut = data.tileDetail(for: .runningOut(eta: nil, projectedFraction: 1.12), now: now, calendar: calendar)
+        XCTAssertEqual(runningOut?.status, .init(label: "Burning Fast", severity: .critical))
         XCTAssertEqual(
-            data.tileDetail(for: .runningOut(eta: nil, projectedFraction: 1.12), now: now, calendar: calendar)?.rows,
-            [Row(label: "At Reset", value: "~12% over limit"), Row(label: "Resets", value: "in 2d 0h")]
+            runningOut?.rows,
+            [Row(label: "Projected", value: "~12% over limit"), Row(label: "Resets", value: "in 2d 0h")]
         )
+
+        // Fresh session carries a "Not Started" header status plus its explanation note.
+        var fresh = meter("Session", used: 0)
+        fresh.sessionStartSignal = .zeroUsage
+        fresh.periodDurationMs = MetricPeriod.sessionMs
+        fresh.resetsAt = now.addingTimeInterval(4 * 3_600)
+        let freshDetail = fresh.tileDetail(for: .level(.normal), now: now, calendar: calendar)
+        XCTAssertEqual(freshDetail?.title, "Session")
+        XCTAssertEqual(freshDetail?.status, .init(label: "Not Started", severity: nil))
+        XCTAssertEqual(freshDetail?.note, WidgetData.freshSessionTooltip)
     }
 
     func testExhaustedWeekIsNotATile() {

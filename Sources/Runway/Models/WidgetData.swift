@@ -155,25 +155,28 @@ struct WidgetData: Hashable {
             }
         }
 
-        /// Where pace lands at reset: the one figure a tile does not print, shown in its hover
-        /// detail. Blue → the projected cushion ("~35% left"); amber → projected usage ("~92%
-        /// used"); red → the overage ("~12% over limit"), or "~100% used" when projected to land
-        /// right at the limit (the promoted-onTrack case, ≤ limit, so there's no overage). `nil`
-        /// where there's no pace story (no data, a plain absolute-band level, or spent).
-        var projection: String? {
+        /// Projected reading at reset formatted for the user's active Used/Left display mode, or
+        /// `nil` for non-paced states (`.noData`, `.level`, `.spent`). Over-limit projections always
+        /// read `~X% over limit` regardless of mode; landing right at the limit reads `~0% left` or
+        /// `~100% used`.
+        func projection(for mode: WidgetDisplayMode) -> String? {
             switch self {
             case .noData, .level, .spent: return nil
-            case .healthy(let projectedFraction):
-                let left = Int(((1 - projectedFraction) * 100).rounded())
-                return "~\(left)% left"
-            case .closeToLimit(_, let projectedFraction):
-                let used = Int((projectedFraction * 100).rounded())
-                return "~\(used)% used"
+            case .healthy(let projectedFraction), .closeToLimit(_, let projectedFraction):
+                switch mode {
+                case .remaining:
+                    let left = max(0, Int(((1 - projectedFraction) * 100).rounded()))
+                    return "~\(left)% left"
+                case .used:
+                    let used = max(0, Int((projectedFraction * 100).rounded()))
+                    return "~\(used)% used"
+                }
             case .runningOut(_, let projectedFraction):
-                guard projectedFraction > 1 else { return "~100% used" }
-                // Floored to 1% so a bar projected even slightly over never reads "~0% over limit".
-                let over = max(1, Int(((projectedFraction - 1) * 100).rounded()))
-                return "~\(over)% over limit"
+                if projectedFraction > 1 {
+                    let over = max(1, Int(((projectedFraction - 1) * 100).rounded()))
+                    return "~\(over)% over limit"
+                }
+                return mode == .remaining ? "~0% left" : "~100% used"
             }
         }
 
@@ -375,13 +378,15 @@ struct WidgetData: Hashable {
         hasData && !unknownModels.isEmpty
     }
 
-    /// Hover copy for the unknown-model warning triangle: a header naming the problem, then each unpriced
-    /// model on its own line. Singular/plural header to read naturally. `nil` when the period priced every
-    /// model it used (the common case), so the triangle and its tooltip stay off.
-    var unknownModelTooltip: String? {
+    /// Structured hover tooltip for the unknown-model warning triangle: clear title, left-aligned
+    /// bulleted model names, and a muted footnote explaining why they're flagged.
+    var unknownModelStructuredTooltip: StructuredTooltip? {
         guard hasUnknownModels else { return nil }
-        let header = unknownModels.count == 1 ? "Unknown model found" : "Unknown models found"
-        return ([header] + unknownModels.map { "- \($0)" }).joined(separator: "\n")
+        return StructuredTooltip(
+            title: unknownModels.count == 1 ? "Unpriced Model" : "Unpriced Models",
+            lines: unknownModels.map { "• \($0)" },
+            footnote: "Excluded from spend total"
+        )
     }
 
     /// Secondary line under an unbounded row's detail (e.g. "on-device estimate"); nil with no real data.
@@ -407,22 +412,23 @@ struct WidgetData: Hashable {
         return selected.map { MetricFormatter.string(for: $0, style: .full) }.joined(separator: " · ")
     }
 
-    /// Hover text for an unbounded row's **value** (and the expiry-warning icon): the per-credit expiry
-    /// breakdown on a reset-credit row, else the exact figures the compact value shortens plus any
-    /// source note. `nil` for a small, already-full, non-zero row with no note.
-    var unboundedValueTooltip: String? {
-        // The reset-credit row's per-credit expiry breakdown takes precedence (it's the whole point of
-        // hovering "2 available"); its tiny count never has a figures tooltip anyway.
-        if let expiry = expiryTooltip { return expiry }
+    /// Structured hover tooltip for an unbounded row's value: separates exact figures (or "No usage
+    /// in this period") from the muted estimate/source footnote instead of mashing them together.
+    /// `nil` for a small, already-full, non-zero row with no note, or a depleted non-usage balance.
+    var unboundedValueStructuredTooltip: StructuredTooltip? {
+        if let expiry = expiryTooltip {
+            let parts = expiry.split(separator: "\n").map(String.init)
+            if parts.count > 1 {
+                return StructuredTooltip(title: parts[0], lines: Array(parts.dropFirst()))
+            }
+            return StructuredTooltip(lines: parts)
+        }
         if isZeroUsage && isUsagePeriod {
-            return (["No usage in this period"] + [unboundedTooltipNote].compactMap { $0 }).joined(separator: "\n")
+            return StructuredTooltip(lines: ["No usage in this period"], footnote: unboundedTooltipNote)
         }
         if let figures = unboundedTooltip {
-            return ([figures] + [unboundedTooltipNote].compactMap { $0 }).joined(separator: "\n")
+            return StructuredTooltip(lines: [figures], footnote: unboundedTooltipNote)
         }
-        // The "no usage" note only fits a spend period (Today / Yesterday / Last 30 Days), where a zero
-        // genuinely means nothing was used. A balance row that reads 0 (Codex Rate Limit Resets, an
-        // exhausted Extra Usage credit) is depleted, not idle, so it gets no note.
         return nil
     }
 

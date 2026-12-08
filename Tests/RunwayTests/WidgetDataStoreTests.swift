@@ -947,11 +947,20 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertEqual(combinedData.infoNote, WidgetData.localEstimateNote)
 
         // The value hover carries exact figures plus the source note.
-        XCTAssertEqual(combinedData.unboundedValueTooltip, "$478.00 · 891,000 tokens\n\(WidgetData.localEstimateNote)")
-        XCTAssertEqual(costData.unboundedValueTooltip, "$478.00\n\(WidgetData.localEstimateNote)")
+        XCTAssertEqual(
+            combinedData.unboundedValueStructuredTooltip,
+            StructuredTooltip(lines: ["$478.00 · 891,000 tokens"], footnote: WidgetData.localEstimateNote)
+        )
+        XCTAssertEqual(
+            costData.unboundedValueStructuredTooltip,
+            StructuredTooltip(lines: ["$478.00"], footnote: WidgetData.localEstimateNote)
+        )
         // The measured tokens tile has no source note, so it has only the exact-number value hover.
         XCTAssertNil(tokenData.infoNote)
-        XCTAssertEqual(tokenData.unboundedValueTooltip, "891,000 tokens")
+        XCTAssertEqual(
+            tokenData.unboundedValueStructuredTooltip,
+            StructuredTooltip(lines: ["891,000 tokens"])
+        )
 
         // An unpriced day (real tokens, no dollar): the cost-only tile finds no dollar value, so it reads
         // "No data" rather than a fabricated $0.00.
@@ -984,7 +993,10 @@ final class WidgetDataStoreTests: XCTestCase {
         let data = store.data(for: combined)
         XCTAssertEqual(data.unboundedDetail, "$15.80 · 8.1B tokens")
         XCTAssertNil(data.infoNote)
-        XCTAssertEqual(data.unboundedValueTooltip, "$15.80 · 8,100,000,000 tokens\n\(WidgetData.cursorUsageHistoryNote)")
+        XCTAssertEqual(
+            data.unboundedValueStructuredTooltip,
+            StructuredTooltip(lines: ["$15.80 · 8,100,000,000 tokens"], footnote: WidgetData.cursorUsageHistoryNote)
+        )
     }
 
     func testUsesFreshCachedSnapshotInsteadOfRefreshingProvider() async {

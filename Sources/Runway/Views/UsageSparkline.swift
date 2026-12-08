@@ -50,14 +50,11 @@ struct UsageSparkline: View {
                 .onContinuousHover { phase in
                     if case .active = phase { hover.inlineHover(true) } else { hover.inlineHover(false) }
                 }
-                // Dismissing from outside (click-away) removes the detail view without an `.ended`
-                // hover event, so a plain assignment would strand `overDetail == true` and block
-                // future hides — reset the whole hover state instead.
-                .popover(isPresented: Binding(get: { hover.isPresented }, set: { if !$0 { hover.dismiss() } }),
-                         arrowEdge: .top) {
-                    UsageTrendDetail(title: data.title, points: points, note: data.chartNote) { inside in
-                        hover.detailHover(inside)
-                    }
+                .hoverCard(
+                    state: hover,
+                    updateKey: TrendHoverKey(title: data.title, points: points, note: data.chartNote)
+                ) {
+                    UsageTrendDetail(title: data.title, points: points, note: data.chartNote)
                 }
         }
         .accessibilityElement(children: .ignore)
@@ -102,5 +99,11 @@ struct UsageSparkline: View {
         guard let peak = points.max(by: { $0.value < $1.value }),
               let first = points.first, let last = points.last else { return data.title }
         return "\(data.title): \(points.count) days, \(first.label) to \(last.label), peak \(peak.readout)."
+    }
+
+    private struct TrendHoverKey: Equatable {
+        let title: String
+        let points: [MetricChartPoint]
+        let note: String?
     }
 }

@@ -15,32 +15,39 @@ extension View {
         modifier(HoverTooltipModifier(content: text.flatMap { $0.isEmpty ? nil : .text($0) }))
     }
 
-    /// The same tooltip — same dwell, same placement, no animation, click-through — showing a
-    /// tile's detail card (label/value pairs) instead of a line of text. Note-only details ride
-    /// the standard text bubble; `nil` shows nothing.
+    /// Shows a structured multi-part tooltip (optional title, left-aligned lines, optional muted
+    /// footnote) in the shared floating tooltip panel. `nil` shows nothing.
+    func hoverTooltip(_ structured: StructuredTooltip?) -> some View {
+        modifier(HoverTooltipModifier(content: structured.map { .structured($0) }))
+    }
+
+    /// Shows a limit tile's inspect card in the shared floating card chrome — same dwell, same
+    /// placement, click-through so clicking the tile still expands/collapses the card immediately.
     func hoverDetail(_ detail: WidgetData.TileDetail?) -> some View {
-        let content: TooltipContent? = detail.flatMap { detail in
-            if detail.rows.isEmpty {
-                return detail.note.flatMap { $0.isEmpty ? nil : .text($0) }
-            }
-            return .detail(detail)
-        }
-        return modifier(HoverTooltipModifier(content: content))
+        modifier(HoverTooltipModifier(content: detail.map { .detail($0) }))
     }
 }
 
 /// What a tooltip shows.
 enum TooltipContent: Equatable {
     case text(String)
+    case structured(StructuredTooltip)
     case detail(WidgetData.TileDetail)
 
-    /// What VoiceOver reads as the target's hint — the part `.help()` gave it.
+    /// What VoiceOver reads as the target's hint — the part `.help()` gave it. Drops `detail.title`
+    /// for `.detail` because the limit tile's own accessibility label already announces its title.
     var accessibilityHint: String {
         switch self {
         case .text(let text):
             return text
+        case .structured(let structured):
+            return structured.accessibilityHint
         case .detail(let detail):
-            return (detail.rows.map { "\($0.label) \($0.value)" } + [detail.note].compactMap { $0 }).joined(separator: ", ")
+            var parts: [String] = []
+            if let status = detail.status?.label { parts.append(status) }
+            parts.append(contentsOf: detail.rows.map { "\($0.label) \($0.value)" })
+            if let note = detail.note { parts.append(note) }
+            return parts.joined(separator: ", ")
         }
     }
 }
@@ -95,7 +102,7 @@ final class TooltipAnchor {
 
 /// Invisible background view whose only job is to hand its `NSView` (sized to the hover target by
 /// `.background`) to the anchor. Hit-test transparent so it can never swallow the hover or clicks.
-private struct TooltipAnchorView: NSViewRepresentable {
+struct TooltipAnchorView: NSViewRepresentable {
     let anchor: TooltipAnchor
     let onAttach: @MainActor () -> Void
 
@@ -134,6 +141,7 @@ private struct HoverTooltipModifier: ViewModifier {
     let content: TooltipContent?
     @Environment(\.tooltipDepth) private var depth
     @Environment(\.hoverTooltipsDisabled) private var disabled
+    @Environment(\.popoverSurfaceTreatment) private var treatment
     /// Stable per-target identity, so the presenter can track which targets are currently hovered and
     /// drop this one on exit.
     @State private var id = UUID()
@@ -189,6 +197,7 @@ private struct HoverTooltipModifier: ViewModifier {
             // state on its 30s tick), with no hover event to react to — reconcile so the bubble updates
             // or clears.
             .onChange(of: content) { syncPresenter() }
+            .onChange(of: treatment) { syncPresenter() }
             // A row can be torn down (scroll, screen switch, popover close) without an `.ended`, so
             // clear our entry here too or the panel could linger.
             .onDisappear {
@@ -206,7 +215,13 @@ private struct HoverTooltipModifier: ViewModifier {
             return
         }
         if let content {
-            TooltipPresenter.shared.enter(id: id, content: content, depth: depth, anchor: anchor)
+            TooltipPresenter.shared.enter(
+                id: id,
+                content: content,
+                depth: depth,
+                anchor: anchor,
+                treatment: treatment
+            )
         } else {
             TooltipPresenter.shared.exit(id: id)
         }
@@ -223,6 +238,7 @@ final class TooltipPresenter {
         let content: TooltipContent
         let depth: Int
         let anchor: TooltipAnchor
+        let treatment: PopoverSurfaceTreatment
     }
 
     /// Monotonic counter bumped on every `dismissAll()` so retained views whose window hid without
@@ -242,8 +258,8 @@ final class TooltipPresenter {
     /// sweeping across dense rows does not flash bursts of tooltips.
     private let revealDelay: Duration
 
-    /// Vertical gap between the bubble and the anchor rect.
-    private let anchorGap: CGFloat = 10
+    /// Vertical gap between the floating surface and the anchor rect.
+    private let anchorGap: CGFloat = HoverDetailMetrics.anchorGap
 
     /// Maximum bubble width before wrapping; kept below the 320pt popover width.
     private let maxTooltipWidth: CGFloat = 280
@@ -264,8 +280,9 @@ final class TooltipPresenter {
         // a fixed width plus `fixedSize(vertical:)` once wrapped), so that equals the size we set and the
         // host can't grow the panel out from under us.
         panel.isFloatingPanel = true
-        // One level above `.popUpMenu` so clicking the popover cannot reorder it over the tooltip.
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        // Above both `.popUpMenu` (dashboard) and `.popUpMenu + 1` (`HoverCardPanel`) so tooltips
+        // inside an interactive inspect card float cleanly above the card.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 2)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.ignoresMouseEvents = true                   // click-through; never intercepts the hover
@@ -277,12 +294,18 @@ final class TooltipPresenter {
         panel.contentView = host
     }
 
-    func enter(id: UUID, content: TooltipContent, depth: Int, anchor: TooltipAnchor) {
+    func enter(
+        id: UUID,
+        content: TooltipContent,
+        depth: Int,
+        anchor: TooltipAnchor,
+        treatment: PopoverSurfaceTreatment = .opaque
+    ) {
         guard anchor.isWindowVisible else {
             exit(id: id)
             return
         }
-        active[id] = Target(content: content, depth: depth, anchor: anchor)
+        active[id] = Target(content: content, depth: depth, anchor: anchor, treatment: treatment)
         refresh()
     }
 
@@ -369,6 +392,10 @@ final class TooltipPresenter {
         shownID = nil
         shownContent = nil
         if panel.isVisible { panel.orderOut(nil) }
+        panel.alphaValue = 1
+        // Drop the hosted tree when hidden so a translucent `NSVisualEffectView` never stays active
+        // off-screen.
+        host.rootView = AnyView(EmptyView())
     }
 
     var isPanelVisible: Bool { panel.isVisible }
@@ -379,10 +406,34 @@ final class TooltipPresenter {
             hide()
             return false
         }
+        if case .detail = target.content {
+            HoverCardPresenter.shared.dismissUnpinned()
+        }
+        let wasVisible = panel.isVisible
+        let previousSize = panel.frame.size
+        if let hostAppearance = target.anchor.view?.window?.effectiveAppearance {
+            panel.appearance = hostAppearance
+        }
         let size = measuredSize(for: target)
+        let sizeChanged = abs(previousSize.width - size.width) > 0.5
+            || abs(previousSize.height - size.height) > 0.5
         panel.setContentSize(size)
         panel.setFrameOrigin(origin(for: size, anchor: anchorRect))
-        panel.orderFrontRegardless()                   // show without activating the app or taking key
+        if !wasVisible || sizeChanged {
+            panel.invalidateShadow()
+        }
+        if wasVisible || Motion.reduceMotionEnabled {
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        } else {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.10
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        }
         return true
     }
 
@@ -390,8 +441,9 @@ final class TooltipPresenter {
     /// binary-searches the narrowest width that keeps the same wrapped line count to balance line
     /// lengths and prevent orphan words. Leaves the final view installed on `host.rootView`.
     private func measuredSize(for target: Target) -> CGSize {
+        let treatment = target.treatment
         func fit(_ view: some View) -> CGSize {
-            host.rootView = AnyView(view)
+            host.rootView = AnyView(view.environment(\.popoverSurfaceTreatment, treatment))
             host.layoutSubtreeIfNeeded()
             return host.fittingSize
         }
@@ -399,8 +451,9 @@ final class TooltipPresenter {
         switch target.content {
         case .text(let string):
             text = string
+        case .structured(let structured):
+            return fit(StructuredTooltipBubble(tooltip: structured))
         case .detail(let detail):
-            // A detail card sizes snugly to its Grid columns, so its fitting size is final.
             return fit(TileDetailBubble(detail: detail))
         }
         func fit(maxTextWidth: CGFloat?) -> CGSize {
@@ -462,42 +515,4 @@ enum HoverTooltips {
 private final class NonKeyPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-}
-
-/// The bubble drawn inside the panel: a solid fill with a hairline border (the popover is opaque, so
-/// the tooltip matches it rather than sampling glass). Sizes to its content (`fittingSize` drives the
-/// panel size); the panel's window shadow supplies the drop shadow.
-private struct TooltipBubble: View {
-    let text: String
-    /// When set, the text wraps to this width (long tooltips); `nil` keeps it a snug single line.
-    let maxTextWidth: CGFloat?
-
-    /// Inner horizontal padding around the text. `TooltipPresenter` subtracts it when deriving the
-    /// text wrap width from the bubble's max width.
-    static let horizontalPadding: CGFloat = 8
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        label
-            .padding(.horizontal, Self.horizontalPadding)
-            .padding(.vertical, 4)
-            .background { shape.fill(Color(nsColor: .windowBackgroundColor)) }
-            .overlay { shape.strokeBorder(.separator, lineWidth: 0.5) }
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        let content = Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.primary)
-            .multilineTextAlignment(.center)
-        if let maxTextWidth {
-            // A fixed width (not `maxWidth`) so the wrapped height measures deterministically via
-            // `fittingSize`; `fixedSize(vertical:)` pins the bubble to that ideal wrapped height.
-            content.frame(width: maxTextWidth, alignment: .center)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            content.fixedSize()
-        }
-    }
 }

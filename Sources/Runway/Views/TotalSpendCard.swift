@@ -188,8 +188,8 @@ private struct TotalSpendCardBody: View {
     /// Names the providers actually feeding the total — the enabled spend-capable set — instead of a
     /// hardcoded list, so disabling a provider (or a new spend provider shipping) can't make the
     /// tooltip lie about what the total reflects.
-    private func infoTooltip(projections: [TotalSpendProjection]) -> String {
-        TotalSpendInfo.tooltip(
+    private func infoTooltip(projections: [TotalSpendProjection]) -> StructuredTooltip {
+        TotalSpendInfo.structuredTooltip(
             providerNames: localProviderNames,
             metric: metric,
             isEstimated: projections.contains(where: \.isEstimated)
