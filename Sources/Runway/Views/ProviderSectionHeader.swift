@@ -237,17 +237,14 @@ struct ProviderSectionHeader: View {
                     resetHover.inlineHover(false)
                 }
             }
-            .popover(
-                isPresented: Binding(
-                    get: { resetHover.isPresented },
-                    set: { if !$0 { resetHover.dismiss() } }
-                ),
-                arrowEdge: .top
+            .hoverCard(
+                state: resetHover,
+                isEnabled: hasResetHoverPopover,
+                updateKey: onDemandResetCredits
             ) {
                 RateLimitResetsDetail(
                     count: onDemandResetCredits?.count ?? 0,
                     expiries: onDemandResetCredits?.expiries ?? [],
-                    onHoverChange: { inside in resetHover.detailHover(inside) },
                     onPinChange: { pinned in resetHover.setPinned(pinned) },
                     claim: codexResetClaim.map { service in
                         { expiry, redeemRequestID in

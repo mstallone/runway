@@ -20,9 +20,9 @@ When Claude reports your plan name, Runway shows it in the provider's header. Ru
 
 Anthropic occasionally grants free usage-limit resets, for example one reset for Pro and Max subscribers when a new model launches. Using one refills your session and weekly limits right away.
 
-The Rate Limit Resets row counts the resets you have left (`1 available`) with a colored dot for the soonest deadline: blue beyond a week, yellow within a week, red within 48 hours. Hover the value for a timeline of those resets, soonest first: a numbered color dot, the exact deadline, and the countdown. This is the same popover Codex and Grok use. A grant with several resets left shows one entry per reset, all with the same deadline. A reset whose grant has no deadline still counts but has no date to show. A paused grant still counts. Grants past their deadline, or with no resets left, are not counted.
+The Rate Limit Resets row counts the resets you have left (`1 available`) with a colored dot for the soonest deadline: blue beyond a week, yellow within a week, red within 48 hours. Hover the value for a floating timeline card listing those resets, soonest first: a numbered color dot, the exact deadline, and the countdown (`Expires in …`). This is the same card Codex and Grok use. A grant with several resets left shows one entry per reset, all with the same deadline. A reset whose grant has no deadline still counts but has no date to show. A paused grant still counts. Grants past their deadline, or with no resets left, are not counted.
 
-Accounts outside the program read `0 available`, and the popover says `You have no rate limit resets`. If Anthropic does not report the program at all for your plan, the row reads **No data**.
+Accounts outside the program read `0 available`, and the card says `You have no rate limit resets`. If Anthropic does not report the program at all for your plan, the row reads **No data**.
 
 The row is on by default and sits in the expanded section, above Usage Trend. It is not pinned to the menu bar.
 

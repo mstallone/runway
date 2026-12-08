@@ -268,6 +268,215 @@ final class UIStateMachineTests: XCTestCase {
         monitor.stop()
     }
 
+    func testOutsideClickMonitorKeepsOverlappingHoverCardOpenWithoutFiringInsidePanelClick() {
+        let panel = MenuBarPanel(
+            contentRect: NSRect(x: 100, y: 100, width: 320, height: 400),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        defer { NSStatusBar.system.removeStatusItem(statusItem) }
+
+        var insidePanelClicks = 0
+        var dismissCount = 0
+        let monitor = PanelOutsideClickMonitor(
+            panel: panel,
+            statusItem: statusItem,
+            isMorphing: { false },
+            visualHeight: { 400 },
+            onInsidePanelClick: { insidePanelClicks += 1 },
+            onDismiss: { dismissCount += 1 }
+        )
+        monitor.start()
+        defer { monitor.stop() }
+
+        let hoverCard = HoverCardPanel(
+            contentRect: NSRect(x: 120, y: 200, width: 260, height: 140),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        hoverCard.isReleasedWhenClosed = false
+
+        // Click inside `HoverCardPanel` even when its frame overlaps `MenuBarPanel`: must neither
+        // dismiss the menu-bar panel nor trigger `onInsidePanelClick` (which dismisses hover cards).
+        monitor.handleClick(
+            sessionID: monitor.sessionID,
+            windowID: ObjectIdentifier(hoverCard),
+            windowTypeName: String(describing: type(of: hoverCard)),
+            screenPoint: NSPoint(x: 200, y: 260)
+        )
+        XCTAssertEqual(dismissCount, 0)
+        XCTAssertEqual(insidePanelClicks, 0)
+
+        // Click directly inside `MenuBarPanel`: keeps panel open and notifies `onInsidePanelClick`.
+        monitor.handleClick(
+            sessionID: monitor.sessionID,
+            windowID: ObjectIdentifier(panel),
+            windowTypeName: String(describing: type(of: panel)),
+            screenPoint: NSPoint(x: 200, y: 260)
+        )
+        XCTAssertEqual(dismissCount, 0)
+        XCTAssertEqual(insidePanelClicks, 1)
+    }
+
+    func testHoverCardPlacementClampsAndPreservesSideDuringResize() {
+        let visible = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let anchor = NSRect(x: 920, y: 740, width: 60, height: 20)
+        // Too close to the top edge to fit above -> flips below and clamps horizontally into visibleFrame.
+        let initial = HoverCardPresenter.frame(
+            for: CGSize(width: 260, height: 120),
+            anchor: anchor,
+            preferredPlacement: nil,
+            visibleFrame: visible
+        )
+        XCTAssertEqual(initial.placement, .below)
+        XCTAssertEqual(initial.frame.maxX, visible.maxX)
+        XCTAssertEqual(initial.frame.maxY, anchor.minY - HoverDetailMetrics.anchorGap)
+
+        // Expanding while pinned below keeps the top edge anchored instead of flipping above.
+        let resized = HoverCardPresenter.frame(
+            for: CGSize(width: 260, height: 180),
+            anchor: anchor,
+            preferredPlacement: initial.placement,
+            visibleFrame: visible
+        )
+        XCTAssertEqual(resized.placement, .below)
+        XCTAssertEqual(resized.frame.maxY, initial.frame.maxY)
+    }
+
+    func testHoverPopoverStateBumpsPresentationIDOnReopenOnly() {
+        let state = HoverPopoverState(revealDelay: .milliseconds(1), hideGrace: .milliseconds(1))
+        let initial = state.presentationID
+        state.isPresented = true
+        let firstOpen = state.presentationID
+        XCTAssertNotEqual(firstOpen, initial)
+
+        // Re-setting true while already open must keep the same presentationID (preserves in-card state).
+        state.isPresented = true
+        XCTAssertEqual(state.presentationID, firstOpen)
+
+        state.dismiss()
+        state.isPresented = true
+        XCTAssertNotEqual(state.presentationID, firstOpen, "reopening mints a fresh presentationID")
+    }
+
+    func testPinnedHoverCardRefusesTakeoverByAnotherHoverCard() {
+        let presenter = HoverCardPresenter()
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 120),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let anchorView = NSView(frame: NSRect(x: 10, y: 10, width: 60, height: 20))
+        window.contentView?.addSubview(anchorView)
+        window.orderFront(nil)
+        defer {
+            presenter.dismissAll()
+            window.orderOut(nil)
+        }
+        let anchor = TooltipAnchor()
+        anchor.view = anchorView
+
+        let pinnedID = UUID()
+        var pinnedForceDismissed = false
+        presenter.present(
+            id: pinnedID,
+            presentationID: UUID(),
+            anchor: anchor,
+            treatment: .opaque,
+            isPinned: { true },
+            onHoverChange: { _ in },
+            onForceDismiss: { pinnedForceDismissed = true },
+            content: AnyView(Text("Pinned").frame(width: 120, height: 40))
+        )
+        XCTAssertEqual(presenter.shownID, pinnedID)
+        XCTAssertTrue(presenter.isPanelVisible)
+
+        // Another hover card trying to open while the first is pinned must be refused cleanly.
+        let rivalID = UUID()
+        var rivalForceDismissed = false
+        presenter.present(
+            id: rivalID,
+            presentationID: UUID(),
+            anchor: anchor,
+            treatment: .opaque,
+            isPinned: { false },
+            onHoverChange: { _ in },
+            onForceDismiss: { rivalForceDismissed = true },
+            content: AnyView(Text("Rival").frame(width: 120, height: 40))
+        )
+        XCTAssertEqual(presenter.shownID, pinnedID)
+        XCTAssertFalse(pinnedForceDismissed)
+        XCTAssertTrue(rivalForceDismissed)
+    }
+
+    func testZeroSizeHoverCardTearsDownInsteadOfLeavingInvisiblePanel() {
+        let presenter = HoverCardPresenter()
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 120),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let anchorView = NSView(frame: NSRect(x: 10, y: 10, width: 60, height: 20))
+        window.contentView?.addSubview(anchorView)
+        window.orderFront(nil)
+        defer {
+            presenter.dismissAll()
+            window.orderOut(nil)
+        }
+        let anchor = TooltipAnchor()
+        anchor.view = anchorView
+
+        let id = UUID()
+        let presentationID = UUID()
+        var forceDismissed = false
+        presenter.present(
+            id: id,
+            presentationID: presentationID,
+            anchor: anchor,
+            treatment: .opaque,
+            isPinned: { false },
+            onHoverChange: { _ in },
+            onForceDismiss: { forceDismissed = true },
+            content: AnyView(Text("Visible").frame(width: 120, height: 40))
+        )
+        XCTAssertTrue(presenter.isPanelVisible)
+
+        // Updating to empty content must hide the panel and dismiss the owning state.
+        presenter.present(
+            id: id,
+            presentationID: presentationID,
+            anchor: anchor,
+            treatment: .opaque,
+            isPinned: { false },
+            onHoverChange: { _ in },
+            onForceDismiss: { forceDismissed = true },
+            content: AnyView(EmptyView())
+        )
+        XCTAssertFalse(presenter.isPanelVisible)
+        XCTAssertNil(presenter.shownID)
+        XCTAssertTrue(forceDismissed)
+    }
+
+    func testTileDetailAccessibilityHintOmitsDuplicateTitle() {
+        let detail = WidgetData.TileDetail(
+            title: "Weekly",
+            status: .init(label: "On Pace", severity: .normal),
+            rows: [.init(label: "Projected", value: "~40% left")],
+            note: nil
+        )
+        let hint = TooltipContent.detail(detail).accessibilityHint
+        XCTAssertFalse(hint.contains("Weekly"), "tile label already announces the metric title")
+        XCTAssertEqual(hint, "On Pace, Projected ~40% left")
+    }
+
     // MARK: - MemoryStore concurrent reload (#10)
 
     func testConcurrentMemoryStoreReloadDiscardsStaleScanAndWaitsForLatest() async throws {

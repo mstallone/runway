@@ -168,9 +168,13 @@ struct TotalSpendTable: Equatable {
 /// The header's info note: which providers feed the total, plus the local-estimate caveat when a
 /// dollar-backed metric includes imputed spend.
 enum TotalSpendInfo {
-    static func tooltip(providerNames: [String], metric: TotalSpendMetric, isEstimated: Bool) -> String {
+    static func structuredTooltip(
+        providerNames: [String],
+        metric: TotalSpendMetric,
+        isEstimated: Bool
+    ) -> StructuredTooltip {
         let scope = "Only includes \(providerNames.formatted(.list(type: .and)))."
-        guard isEstimated, metric.usesDollarEstimateNote else { return scope }
-        return "\(scope) \(WidgetData.localEstimateNote)."
+        let footnote = (isEstimated && metric.usesDollarEstimateNote) ? "\(WidgetData.localEstimateNote)." : nil
+        return StructuredTooltip(title: "Total Spend", lines: [scope], footnote: footnote)
     }
 }

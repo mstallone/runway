@@ -130,31 +130,37 @@ struct MetricTileView: View {
     }
 }
 
-/// A tile's hover detail: only the facts the tile does not print, in the dashboard's own 11pt
-/// row hierarchy (quiet secondary labels, medium monospaced values), sized snugly to its content.
-/// Shown in the tooltip panel (see `hoverDetail`).
+/// A tile's hover inspect card: shared header (metric title + pace status), hairline divider, and
+/// aligned label/value pairs in the dashboard's 11pt row hierarchy.
 struct TileDetailView: View {
     let detail: WidgetData.TileDetail
 
     private let density = DensitySetting.compact
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+            HoverDetailHeader(title: detail.title) {
+                if let status = detail.status {
+                    HoverStatusBadge(label: status.label, severity: status.severity)
+                }
+            }
+            HoverDetailDivider()
             if !detail.rows.isEmpty {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     ForEach(detail.rows, id: \.label) { row in
-                        GridRow {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text(row.label)
                                 .foregroundStyle(.secondary)
+                                .fixedSize()
+                            Spacer(minLength: 8)
                             Text(row.value)
                                 .foregroundStyle(.primary)
                                 .fontWeight(.medium)
                                 .monospacedDigit()
-                                .gridColumnAlignment(.trailing)
+                                .fixedSize()
                         }
                     }
                 }
-                .fixedSize()
             }
             if let note = detail.note {
                 Text(note)
@@ -163,21 +169,26 @@ struct TileDetailView: View {
             }
         }
         .font(.system(size: density.supportingPointSize))
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, HoverDetailMetrics.horizontalPadding)
+        .padding(.vertical, HoverDetailMetrics.verticalPadding)
+        .frame(
+            minWidth: 184,
+            idealWidth: detail.note == nil ? nil : 216,
+            maxWidth: 236,
+            alignment: .leading
+        )
+        .fixedSize(horizontal: detail.note == nil, vertical: true)
     }
 }
 
-/// A tile's detail card styled to match Runway's outlined dashboard surfaces: the same opaque
-/// page fill (`Theme.traySurface`), 10pt continuous corners, and 1pt `.separator` hairline.
+/// A tile's inspect card wrapped in the shared floating card shell (`HoverCardSurface`).
 struct TileDetailBubble: View {
     let detail: WidgetData.TileDetail
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        TileDetailView(detail: detail)
-            .background { shape.fill(Theme.traySurface) }
-            .overlay { shape.strokeBorder(.separator, lineWidth: 1) }
+        HoverCardSurface {
+            TileDetailView(detail: detail)
+        }
     }
 }
 

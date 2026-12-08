@@ -1,82 +1,95 @@
 import SwiftUI
 
-/// Hover detail for a spend period: a flat ranked list of models, each two text lines (name/cost,
-/// share percent/tokens) over a proportional share bar. Rows carry no tooltips — everything shown is
-/// already on the row. The header carries only the period name — the hovered row right below already
-/// shows the period total, so repeating it here would duplicate (and wrap on) long figures. Mirrors
-/// `UsageTrendDetail`'s calm — header + flat list + source note.
+/// Hover inspect card for a spend period: header with exact un-abbreviated totals and share basis,
+/// a ranked list of models (name/cost, tokens/share percent, proportional share bar), and a left-
+/// aligned provenance footer matching every other inspect card.
 struct ModelUsageDetail: View {
     let title: String
     let breakdown: ModelUsageBreakdown
-    var onHoverChange: (Bool) -> Void
 
     private let density = DensitySetting.compact
 
-    private static let width: CGFloat = 280
+    private static let width: CGFloat = 244
 
     var body: some View {
         let shares = Self.shares(for: breakdown.models)
         let percents = Self.wholePercents(shares)
-        VStack(alignment: .leading, spacing: 8) {
-            header
+        VStack(alignment: .leading, spacing: HoverDetailMetrics.sectionSpacing) {
+            HoverDetailHeader(title: title, subtitle: Self.shareSubtitle(for: breakdown.models)) {
+                exactTotalSummary
+            }
+            HoverDetailDivider()
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(breakdown.models.indices, id: \.self) { index in
                     modelRow(breakdown.models[index], share: shares[index], percent: percents[index])
                 }
             }
-            PopoverSourceNote(text: breakdown.sourceNote)
+            HoverDetailFooter(text: breakdown.sourceNote)
         }
-        .padding(14)
+        .padding(.horizontal, HoverDetailMetrics.horizontalPadding)
+        .padding(.vertical, HoverDetailMetrics.verticalPadding)
         .frame(width: Self.width)
-        .onContinuousHover { phase in
-            switch phase {
-            case .active:
-                onHoverChange(true)
-            case .ended:
-                onHoverChange(false)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Exact un-abbreviated period total in the header so hovering a shortened row (`$2.06K · 1.5B`)
+    /// reveals full precision alongside the per-model split.
+    private var exactTotalSummary: some View {
+        VStack(alignment: .trailing, spacing: 0.5) {
+            if let cost = breakdown.totalCostUSD {
+                Text(MetricFormatter.number(cost, kind: .dollars, style: .full))
+                    .font(.system(size: density.supportingPointSize, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Text(Self.fullTokenString(breakdown.totalTokens))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            } else {
+                Text(Self.fullTokenString(breakdown.totalTokens))
+                    .font(.system(size: density.supportingPointSize, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
         }
     }
 
-    private var header: some View {
-        Text(title)
-            .font(.system(size: density.headerPointSize, weight: .semibold))
-            .foregroundStyle(.primary)
-    }
-
-    /// Two text lines and the bar: model name / cost on top, share percent / tokens beneath. The name
-    /// only competes with the short cost figure, so it almost never truncates; the percent line answers
-    /// what the bar can't say precisely.
+    /// Two text lines and the share bar: model name / cost on top, tokens / share percent beneath so
+    /// each row's dollar amount pairs vertically with its percentage share.
     private func modelRow(_ model: ModelUsageEntry, share: Double, percent: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1.5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(model.model)
-                    .font(.system(size: density.supportingPointSize, weight: .semibold))
+                    .font(.system(size: density.supportingPointSize, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if let cost = model.costUSD {
                     Text(MetricFormatter.number(cost, kind: .dollars, style: .row))
+                        .font(.system(size: density.supportingPointSize, weight: .medium))
                         .foregroundStyle(.primary)
                         .monospacedDigit()
                 } else {
                     Text("\u{2014}")
+                        .font(.system(size: density.supportingPointSize))
                         .foregroundStyle(.tertiary)
                 }
             }
-            .font(.system(size: density.supportingPointSize))
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(percent)%")
-                    .monospacedDigit()
-                Spacer(minLength: 8)
                 Text(MetricFormatter.string(
                     for: MetricValue(number: Double(model.totalTokens), kind: .count, label: "tokens"),
                     style: .row
                 ))
                 .monospacedDigit()
+                Spacer(minLength: 8)
+                Text("\(percent)%")
+                    .monospacedDigit()
             }
-            .font(.system(size: density.supportingPointSize))
+            .font(.system(size: 9.5))
             .foregroundStyle(.secondary)
 
             GeometryReader { proxy in
@@ -88,10 +101,25 @@ struct ModelUsageDetail: View {
                             .frame(width: proxy.size.width * share)
                     }
             }
-            .frame(height: density.meterHeight)
-            .padding(.top, 2)
+            .frame(height: 3)
+            .padding(.top, 1.5)
         }
-        .padding(.vertical, density.textRowPadding)
+        .padding(.vertical, 2.5)
+    }
+
+    private static func fullTokenString(_ tokens: Int) -> String {
+        MetricFormatter.string(
+            for: MetricValue(number: Double(tokens), kind: .count, label: "tokens"),
+            style: .full
+        )
+    }
+
+    /// Names the share basis explicitly so the user knows whether the row percentages represent
+    /// share of cost (when all listed models are priced) or share of tokens (fallback).
+    static func shareSubtitle(for models: [ModelUsageEntry]) -> String {
+        let allPriced = models.allSatisfy { $0.costUSD != nil }
+        let costTotal = models.reduce(0.0) { $0 + ($1.costUSD ?? 0) }
+        return (allPriced && costTotal > 0) ? "By Model · Cost Share" : "By Model · Token Share"
     }
 
     /// Share against the sum of the listed models' own (display-rounded) figures, not the spend row's

@@ -112,6 +112,7 @@ final class ModelUsageHoverTests: XCTestCase {
         ]
 
         XCTAssertEqual(ModelUsageDetail.shares(for: models), [0.75, 0.25])
+        XCTAssertEqual(ModelUsageDetail.shareSubtitle(for: models), "By Model · Cost Share")
     }
 
     func testSharesUseTokensForEveryModelWhenOneIsUnpriced() {
@@ -121,6 +122,7 @@ final class ModelUsageHoverTests: XCTestCase {
         ]
 
         XCTAssertEqual(ModelUsageDetail.shares(for: models), [0.25, 0.75])
+        XCTAssertEqual(ModelUsageDetail.shareSubtitle(for: models), "By Model · Token Share")
     }
 
     func testSharesAreZeroWhenThereIsNoCostOrTokenTotal() {

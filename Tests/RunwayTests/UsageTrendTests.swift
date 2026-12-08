@@ -180,6 +180,25 @@ final class UsageTrendTests: XCTestCase {
         XCTAssertFalse(data.hasData)
     }
 
+    func testUsageTrendDetailReadoutAndAverageLabels() {
+        let points = [
+            MetricChartPoint(value: 1_000_000, label: "Jun 19", valueLabel: "1M tokens"),
+            MetricChartPoint(value: 5_000_000, label: "Jun 20", valueLabel: "5M tokens"),
+            MetricChartPoint(value: 3_000_000, label: "Jun 21", valueLabel: "3M tokens")
+        ]
+
+        let resting = UsageTrendDetail.readout(for: points, activeIndex: nil)
+        XCTAssertEqual(resting.value, "5M tokens")
+        XCTAssertEqual(resting.caption, "Peak · Jun 20")
+
+        let hovered = UsageTrendDetail.readout(for: points, activeIndex: 0)
+        XCTAssertEqual(hovered.value, "1M tokens")
+        XCTAssertEqual(hovered.caption, "Jun 19")
+
+        XCTAssertEqual(UsageTrendDetail.dailyAverageLabel(for: points), "Avg 3M/day")
+        XCTAssertNil(UsageTrendDetail.dailyAverageLabel(for: []))
+    }
+
     // The hover-reveal coordinator is now the shared `HoverPopoverState`, covered once in
     // ModelUsageHoverTests (open/close-around-both-regions, quick-pass, dismiss).
 

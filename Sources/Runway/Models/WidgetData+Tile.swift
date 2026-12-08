@@ -78,21 +78,30 @@ extension WidgetData {
 }
 
 extension WidgetData {
-    /// What hovering a tile adds: only what its four lines do not already say.
+    /// What hovering a limit tile shows: a clear header naming the metric and its pace/lifecycle
+    /// status, followed by the complementary timing and pace figures the tile does not print.
     struct TileDetail: Equatable {
+        struct Status: Equatable {
+            let label: String
+            let severity: MeterSeverity?
+        }
+
         struct Row: Equatable {
             let label: String
             let value: String
         }
 
+        let title: String
+        var status: Status?
         var rows: [Row] = []
-        /// A sentence that is not a label-and-value pair.
+        /// A sentence that is not a label-and-value pair (e.g. fresh session explanation).
         var note: String?
     }
 
-    /// - A limit on course to run out: when, in the complementary format (exact time when the tile
-    ///   shows a countdown, and vice versa).
-    /// - A limit being paced: where it lands at reset.
+    /// - Header names the metric (`title`) plus a plain-English status (`On Pace`, `Near Limit`,
+    ///   `Burning Fast`, `Exhausted`, or `Not Started`).
+    /// - A limit being paced: projected reading at reset in the user's active Used/Left mode.
+    /// - A limit on course to run out: estimated run-out in the complementary format.
     /// - Any limit with a reset: the reset in the complementary format.
     /// - A session that has not started: why there is no countdown.
     /// `nil` when the tile already says everything (a level bar with no reset, no data).
@@ -101,19 +110,47 @@ extension WidgetData {
         let other: ResetDisplayMode = resetDisplayMode == .relative ? .absolute : .relative
         func when(_ date: Date) -> String? {
             Formatters.whenLabel(at: date, mode: other, now: now, calendar: calendar)
-                .map { Self.labeled(when: $0, mode: other) }
+                .map { formatted in
+                    let labeled = Self.labeled(when: formatted, mode: other)
+                    return other == .absolute ? Self.capitalizedFirst(labeled) : labeled
+                }
         }
-        var detail = TileDetail(note: notStartedTooltip(now: now))
+        let note = notStartedTooltip(now: now)
+        let status = Self.tileDetailStatus(for: state, isNotStarted: note != nil)
+        var detail = TileDetail(title: title, status: status, note: note)
+        if let projection = state.projection(for: displayMode) {
+            detail.rows.append(.init(label: "Projected", value: projection))
+        }
         if case .runningOut(_?, _) = state, let runsOut = runOutDate(now: now).flatMap(when) {
-            detail.rows.append(.init(label: "Runs Out", value: runsOut))
-        }
-        if let projection = state.projection {
-            detail.rows.append(.init(label: "At Reset", value: projection))
+            detail.rows.append(.init(label: "Est. Run-Out", value: runsOut))
         }
         if hasResetLabel(now: now), let resets = resetsAt.flatMap(when) {
             detail.rows.append(.init(label: "Resets", value: resets))
         }
         return detail.rows.isEmpty && detail.note == nil ? nil : detail
+    }
+
+    private static func tileDetailStatus(for state: MeterState, isNotStarted: Bool) -> TileDetail.Status? {
+        if isNotStarted {
+            return .init(label: "Not Started", severity: nil)
+        }
+        switch state {
+        case .healthy:
+            return .init(label: "On Pace", severity: .normal)
+        case .closeToLimit:
+            return .init(label: "Near Limit", severity: .warning)
+        case .runningOut:
+            return .init(label: "Burning Fast", severity: .critical)
+        case .spent:
+            return .init(label: "Exhausted", severity: .critical)
+        case .level, .noData:
+            return nil
+        }
+    }
+
+    private static func capitalizedFirst(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.uppercased() + text.dropFirst()
     }
 }
 

@@ -6,7 +6,17 @@ import Foundation
 @MainActor
 @Observable
 final class HoverPopoverState {
-    var isPresented = false
+    var isPresented = false {
+        didSet {
+            if isPresented, !oldValue {
+                presentationID = UUID()
+            }
+        }
+    }
+
+    /// Fresh identity minted each time `isPresented` flips from false to true so `HoverCardPresenter`
+    /// keeps in-card `@State` alive across live data updates and resets it cleanly on reopen.
+    @ObservationIgnored private(set) var presentationID = UUID()
 
     /// Every live coordinator, so the menu-bar panel's close path can dismiss any open hover popover —
     /// the dashboard view tree (and this `@State`) survives the panel's `orderOut`, so `.onDisappear`
@@ -15,6 +25,7 @@ final class HoverPopoverState {
 
     static func dismissAll() {
         for state in live.allObjects { state.dismiss() }
+        HoverCardPresenter.shared.dismissAll()
     }
 
     /// Observed inline-hover flag for driving hover highlights. Cleared in `dismiss()` so panel

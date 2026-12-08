@@ -94,30 +94,33 @@ final class PaceTests: XCTestCase {
     }
 
     func testTooltipShowsNumericProjectionAtReset() {
-        XCTAssertEqual(weeklyData(used: 30).meterState(now: now).projection, "~40% left")
-        XCTAssertEqual(weeklyData(used: 46).meterState(now: now).projection, "~92% used")
-        XCTAssertEqual(weeklyData(used: 60).meterState(now: now).projection, "~20% over limit")
+        XCTAssertEqual(weeklyData(used: 30).meterState(now: now).projection(for: .remaining), "~40% left")
+        XCTAssertEqual(weeklyData(used: 30).meterState(now: now).projection(for: .used), "~60% used")
+        XCTAssertEqual(weeklyData(used: 46).meterState(now: now).projection(for: .remaining), "~8% left")
+        XCTAssertEqual(weeklyData(used: 46).meterState(now: now).projection(for: .used), "~92% used")
+        XCTAssertEqual(weeklyData(used: 60).meterState(now: now).projection(for: .remaining), "~20% over limit")
+        XCTAssertEqual(weeklyData(used: 60).meterState(now: now).projection(for: .used), "~20% over limit")
     }
 
     func testZeroUsageFallsBackToPlainLevelBar() {
         // An untouched meter has no pace story: calm level bar, no projection tooltip.
         XCTAssertEqual(weeklyData(used: 0).meterState(now: now), .level(.normal))
-        XCTAssertNil(weeklyData(used: 0).meterState(now: now).projection)
+        XCTAssertNil(weeklyData(used: 0).meterState(now: now).projection(for: .remaining))
     }
 
     func testTooltipRedOverageFlooredToOnePercent() {
-        XCTAssertEqual(weeklyData(used: 50.2).meterState(now: now).projection, "~1% over limit")
+        XCTAssertEqual(weeklyData(used: 50.2).meterState(now: now).projection(for: .used), "~1% over limit")
     }
 
     func testSpentReadsLimitReached() {
         XCTAssertEqual(weeklyData(used: 100).meterState(now: now), .spent)
-        XCTAssertNil(weeklyData(used: 100).meterState(now: now).projection)
+        XCTAssertNil(weeklyData(used: 100).meterState(now: now).projection(for: .remaining))
         let nearlyEmpty = WidgetData(title: "Credits", icon: .providerMark("codex"), kind: .dollars,
                                      used: 99.999, limit: 100)
         XCTAssertEqual(nearlyEmpty.meterState(now: now), .spent)
         let withHeadroom = WidgetData(title: "Credits", icon: .providerMark("codex"), kind: .dollars,
                                       used: 99.0, limit: 100)
-        XCTAssertNil(withHeadroom.meterState(now: now).projection)
+        XCTAssertNil(withHeadroom.meterState(now: now).projection(for: .remaining))
     }
 
     func testSpareCopyOnlyWhenAmber() {
@@ -144,7 +147,8 @@ final class PaceTests: XCTestCase {
         XCTAssertNil(eta)
         XCTAssertNotNil(tick(data))
         XCTAssertNil(spare(data))
-        XCTAssertEqual(data.meterState(now: now).projection, "~100% used")
+        XCTAssertEqual(data.meterState(now: now).projection(for: .used), "~100% used")
+        XCTAssertEqual(data.meterState(now: now).projection(for: .remaining), "~0% left")
     }
 
     func testProjectedExactlyAtLimitIsRedNotAmber() {
@@ -279,7 +283,7 @@ final class PaceTests: XCTestCase {
         // "~100% left at reset" plus an even-pace tick when Always Show Pacing was on.
         let data = pacedData(used: 0, elapsed: 0.03, alwaysShowPacing: true)
         XCTAssertEqual(data.meterState(now: now), .level(.normal))
-        XCTAssertNil(data.meterState(now: now).projection)
+        XCTAssertNil(data.meterState(now: now).projection(for: .remaining))
         XCTAssertNil(tick(data))
     }
 
@@ -288,6 +292,6 @@ final class PaceTests: XCTestCase {
                               used: 12, limit: 20)
         data.alwaysShowPacing = true
         XCTAssertNil(tick(data))
-        XCTAssertNil(data.meterState(now: now).projection)
+        XCTAssertNil(data.meterState(now: now).projection(for: .remaining))
     }
 }

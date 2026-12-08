@@ -147,6 +147,10 @@ struct PopoverKeyReader: NSViewRepresentable {
                     case .return:
                         return self.onReturn?() ?? false
                     case .escape:
+                        if HoverCardPresenter.shared.isPanelVisible {
+                            HoverPopoverState.dismissAll()
+                            return true
+                        }
                         if self.onEscape?() == true {
                             return true
                         }

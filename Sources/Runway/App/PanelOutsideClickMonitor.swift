@@ -103,7 +103,12 @@ final class PanelOutsideClickMonitor {
         )
 
         if PanelOutsideClickPolicy.shouldKeepOpen(context) {
-            if isInsidePanel { onInsidePanelClick() }
+            // Don't fire `onInsidePanelClick` when the click landed inside a floating child window
+            // (such as an interactive `HoverCardPanel` overlapping the dashboard frame), otherwise
+            // `onInsidePanelClick` would dismiss the card before its button's mouse-up fires.
+            if isInsidePanel, !PanelOutsideClickPolicy.isFloatingChildWindow(context) {
+                onInsidePanelClick()
+            }
             return
         }
         onDismiss()
@@ -143,6 +148,12 @@ enum PanelOutsideClickPolicy {
         )
     }
 
+    static func isFloatingChildWindow(_ context: PanelOutsideClickContext) -> Bool {
+        guard let name = context.eventWindowTypeName else { return false }
+        return name.localizedCaseInsensitiveContains("popover")
+            || name.localizedCaseInsensitiveContains("HoverCardPanel")
+    }
+
     static func shouldKeepOpen(_ context: PanelOutsideClickContext) -> Bool {
         context.isMorphing
             || context.hasAttachedSheet
@@ -151,11 +162,10 @@ enum PanelOutsideClickPolicy {
             || context.isPanelWindow
             || context.isStatusItemWindow
             || context.eventWindowTypeName?.localizedCaseInsensitiveContains("menu") == true
-            // A hover popover (model breakdown, usage trend, resets timeline) is its own window that
-            // floats *outside* the panel frame, so a click on an interactive control inside it — e.g.
-            // the resets "Use" button — otherwise reads as an outside click and tears the panel down
-            // before the control's mouse-up fires. Its backing window class is `_NSPopoverWindow`.
-            || context.eventWindowTypeName?.localizedCaseInsensitiveContains("popover") == true
+            // A floating hover inspect card (`HoverCardPanel`) or system popover (`_NSPopoverWindow`)
+            // is its own window that can extend outside the panel frame, so clicking a control inside
+            // it — e.g. the resets "Use" button — must keep the menu-bar panel open.
+            || isFloatingChildWindow(context)
     }
 
     /// Status-button hit test matching macOS menu-bar click routing so outside-click dismissal never
