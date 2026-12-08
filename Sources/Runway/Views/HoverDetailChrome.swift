@@ -200,16 +200,22 @@ struct HoverDetailFooter: View {
     }
 }
 
-/// Compact severity dot + label used in inspect-card headers (e.g. `• On Pace`, `• Burning Fast`).
-/// Uses a colored dot with high-contrast secondary text rather than colored text so yellow stays
-/// legible in both Light and Dark appearances.
+/// Compact severity indicator + label used in inspect-card headers (e.g. `• On Pace`, `🔥 Burning Fast`).
+/// Uses a colored dot (or SF Symbol such as `flame.fill`) with high-contrast secondary text so
+/// yellow stays legible in both Light and Dark appearances.
 struct HoverStatusBadge: View {
     let label: String
     var severity: WidgetData.MeterSeverity?
+    var symbol: String?
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let severity {
+        HStack(spacing: symbol == nil ? 4 : 3) {
+            if let symbol, let severity {
+                Image(systemName: symbol)
+                    .font(.system(size: 9))
+                    .foregroundStyle(Theme.meterFill(severity))
+                    .accessibilityHidden(true)
+            } else if let severity {
                 Circle()
                     .fill(Theme.meterFill(severity))
                     .frame(width: 5.5, height: 5.5)

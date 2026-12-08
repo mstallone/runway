@@ -138,7 +138,7 @@ final class MetricTileTests: XCTestCase {
         // Hovering shows header + status + Projected, Est. Run-Out, and Resets in complementary format.
         let detail = data.tileDetail(for: state, now: now, calendar: calendar)
         XCTAssertEqual(detail?.title, "Weekly")
-        XCTAssertEqual(detail?.status, .init(label: "Burning Fast", severity: .critical))
+        XCTAssertEqual(detail?.status, .init(label: "Burning Fast", severity: .critical, symbol: "flame.fill"))
         XCTAssertEqual(detail?.rows.map(\.label), ["Projected", "Est. Run-Out", "Resets"])
         XCTAssertEqual(detail?.rows[1].value.hasPrefix("Today at "), true)
         let expectedReset = Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!
@@ -186,7 +186,7 @@ final class MetricTileTests: XCTestCase {
         // And the other way round.
         data.resetDisplayMode = .absolute
         let runningOut = data.tileDetail(for: .runningOut(eta: nil, projectedFraction: 1.12), now: now, calendar: calendar)
-        XCTAssertEqual(runningOut?.status, .init(label: "Burning Fast", severity: .critical))
+        XCTAssertEqual(runningOut?.status, .init(label: "Burning Fast", severity: .critical, symbol: "flame.fill"))
         XCTAssertEqual(
             runningOut?.rows,
             [Row(label: "Projected", value: "~12% over limit"), Row(label: "Resets", value: "in 2d 0h")]
