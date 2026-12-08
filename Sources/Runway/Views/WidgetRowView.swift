@@ -59,20 +59,21 @@ struct WidgetRowView: View {
     private var rowContent: some View {
         if let title = data.exhaustedWeeklyTitle {
             // The one shape that is not a tile: an account that cannot be used is a single faded
-            // line — the message, and when it is back.
+            // line — the message, and when it is back (following the user's Reset Times setting,
+            // with the complementary format in the shared hover inspect card).
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(title)
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 0)
-                ViewThatFits(in: .horizontal) {
-                    Text(data.exhaustedWeeklyResetNote())
-                    Text(data.exhaustedWeeklyResetNote(countdownOnly: true))
-                }
+                Text(data.exhaustedWeeklyResetNote())
+                    .monospacedDigit()
             }
             .font(supportingFont)
             .foregroundStyle(.primary)
             .lineLimit(1)
             .opacity(Theme.unavailableOpacity)
+            .contentShape(Rectangle())
+            .hoverDetail(data.exhaustedWeeklyDetail())
         } else if data.isChart, data.hasData {
             // The sparkline owns its own label + bars; a chart with no real points falls through to the
             // unbounded "No data" row below (and so descriptor template data never leaks here).
