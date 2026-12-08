@@ -109,26 +109,38 @@ extension WidgetData {
     func tileDetail(for state: MeterState, now: Date = Date(), calendar: Calendar = .current) -> TileDetail? {
         guard isLimitTile else { return nil }
         let other: ResetDisplayMode = resetDisplayMode == .relative ? .absolute : .relative
-        func when(_ date: Date) -> String? {
-            Formatters.whenLabel(at: date, mode: other, now: now, calendar: calendar)
-                .map { formatted in
-                    let labeled = Self.labeled(when: formatted, mode: other)
-                    return other == .absolute ? Self.capitalizedFirst(labeled) : labeled
-                }
-        }
         let note = notStartedTooltip(now: now)
         let status = Self.tileDetailStatus(for: state, isNotStarted: note != nil)
         var detail = TileDetail(title: title, status: status, note: note)
         if let projection = state.projection(for: displayMode) {
             detail.rows.append(.init(label: "Projected", value: projection))
         }
-        if case .runningOut(_?, _) = state, let runsOut = runOutDate(now: now).flatMap(when) {
+        if case .runningOut(_?, _) = state,
+           let runsOut = runOutDate(now: now).flatMap({ Self.detailWhenLabel(at: $0, mode: other, now: now, calendar: calendar) }) {
             detail.rows.append(.init(label: "Est. Run-Out", value: runsOut))
         }
-        if hasResetLabel(now: now), let resets = resetsAt.flatMap(when) {
+        if hasResetLabel(now: now),
+           let resets = resetsAt.flatMap({ Self.detailWhenLabel(at: $0, mode: other, now: now, calendar: calendar) }) {
             detail.rows.append(.init(label: "Resets", value: resets))
         }
         return detail.rows.isEmpty && detail.note == nil ? nil : detail
+    }
+
+    /// Formats a deadline for an inspect card row (`Today at 6:00 PM`, `Dec 10 at 6:00 PM`, or
+    /// `in 2d 6h`), shared between limit tiles and exhausted-week rows.
+    static func detailWhenLabel(
+        at date: Date,
+        mode: ResetDisplayMode,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String? {
+        Formatters.whenLabel(at: date, mode: mode, now: now, calendar: calendar)
+            .map { formatted in
+                let labeled = Self.labeled(when: formatted, mode: mode)
+                return (mode == .absolute && formatted != Formatters.imminent)
+                    ? Self.capitalizedFirst(labeled)
+                    : labeled
+            }
     }
 
     private static func tileDetailStatus(for state: MeterState, isNotStarted: Bool) -> TileDetail.Status? {

@@ -65,6 +65,6 @@ Spend tiles and the trend read `model_completed` events from the local journals.
 - **Spend tiles show No data**: complete a Muse Code turn so a session journal is saved under `~/.local/share/muse/sessions/` (or `$XDG_DATA_HOME/muse/sessions/`).
 - **Changed `XDG_DATA_HOME`**: relaunch Runway; shell home overrides are pinned for one app launch.
 
-When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
+When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and its reset time (matching your Reset Times setting, with the complementary format on hover), and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
 
 If this account is pinned and its login becomes unavailable, its menu-bar icon stays visible but faded, with no usage values, until a refresh confirms a usable login. See [Menu Bar](../menu-bar.md#login-unavailable).

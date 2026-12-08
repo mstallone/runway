@@ -95,7 +95,7 @@ In the [CLI](../cli.md) and [local API](../local-http-api.md), extra cards appea
 
 When the 5-hour session window has no usage yet, the Session row shows **Not started**. Hover it for an explanation.
 
-When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and a live countdown plus the reset date and time, and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
+When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and its reset time (matching your Reset Times setting, with the complementary format on hover), and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved. See [Dashboard](../dashboard.md) for details.
 
 ### Rate limits right after launch
 

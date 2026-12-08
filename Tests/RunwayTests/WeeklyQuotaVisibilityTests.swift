@@ -17,13 +17,12 @@ final class WeeklyQuotaVisibilityTests: XCTestCase {
         data.resetsAt = Date(timeIntervalSince1970: 1_800_000_000)
         let dated = WeeklyQuotaVisibility.presentation(data, descriptor: weekly)
         let reset = data.resetsAt!
-        // The note pairs the countdown with the exact time; the exact part is covered with a fixed
-        // calendar in `MetricTileTests`, so this checks the countdown through the presentation.
+        // Reset note follows ResetDisplayMode; default is countdown, covered across both modes in `MetricTileTests`.
         for (seconds, expected) in [(190_800.0, "Resets in 2d 5h"), (10_800.0, "Resets in 3h"),
                                     (1_200.0, "Resets in 20m"), (60.0, "Resets soon"),
                                     (-60.0, "Resets soon")] {
             XCTAssertEqual(
-                dated.exhaustedWeeklyResetNote(now: reset.addingTimeInterval(-seconds), countdownOnly: true),
+                dated.exhaustedWeeklyResetNote(now: reset.addingTimeInterval(-seconds)),
                 expected
             )
         }

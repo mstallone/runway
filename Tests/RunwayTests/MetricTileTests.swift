@@ -281,21 +281,74 @@ final class MetricTileTests: XCTestCase {
         XCTAssertEqual(cards, [3, 1], "Plain values stay rows so the limit grid still reports its real size")
     }
 
-    func testExhaustedWeekNotePairsCountdownAndExactTime() {
+    func testExhaustedWeekNoteFollowsResetModeAndHoverShowsComplementaryFormat() {
+        typealias Row = WidgetData.TileDetail.Row
         var exhausted = meter(used: 100)
         exhausted.exhaustedWeeklyTitle = "Usage Exhausted"
         XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Reset Time Unavailable")
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+
         let reset = now.addingTimeInterval(2 * 86_400)
         exhausted.resetsAt = reset
+        let rawExact = Formatters.whenLabel(at: reset, mode: .absolute, now: now, calendar: calendar)!
+        let exact = rawExact.prefix(1).uppercased() + rawExact.dropFirst()
+
+        exhausted.resetDisplayMode = .relative
+        XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets in 2d 0h")
+        XCTAssertEqual(
+            exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar),
+            WidgetData.TileDetail(
+                title: "Weekly",
+                status: .init(label: "Exhausted", severity: .critical),
+                rows: [Row(label: "Resets", value: exact)]
+            )
+        )
+
+        exhausted.resetDisplayMode = .absolute
         XCTAssertEqual(
             exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar),
-            "Resets in 2d 0h · Sat \(TimeFormatSetting.current.shortTime(reset))"
+            "Resets Sat \(TimeFormatSetting.current.shortTime(reset))"
         )
         XCTAssertEqual(
-            exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar, countdownOnly: true), "Resets in 2d 0h"
+            exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar),
+            WidgetData.TileDetail(
+                title: "Weekly",
+                status: .init(label: "Exhausted", severity: .critical),
+                rows: [Row(label: "Resets", value: "in 2d 0h")]
+            )
         )
-        exhausted.resetsAt = now.addingTimeInterval(60)
+
+        // Imminent future reset (<= 5m): countdown reads "Resets soon" while exact-time mode shows
+        // the clock time (matching limit tiles); hover still offers the exact time from countdown mode.
+        let imminentFuture = now.addingTimeInterval(60)
+        exhausted.resetsAt = imminentFuture
+        exhausted.resetDisplayMode = .relative
         XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets soon")
+        XCTAssertNotNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+        exhausted.resetDisplayMode = .absolute
+        XCTAssertEqual(
+            exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar),
+            "Resets \(TimeFormatSetting.current.shortTime(imminentFuture))"
+        )
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+
+        // Past-due reset: both modes read "Resets soon" and suppress a redundant hover card.
+        exhausted.resetsAt = now.addingTimeInterval(-60)
+        exhausted.resetDisplayMode = .relative
+        XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets soon")
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+        exhausted.resetDisplayMode = .absolute
+        XCTAssertEqual(exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar), "Resets soon")
+        XCTAssertNil(exhausted.exhaustedWeeklyDetail(now: now, calendar: calendar))
+
+        // 7+ days out in exact-time mode shows the month/day label without a time.
+        let nextWeek = now.addingTimeInterval(7 * 86_400)
+        exhausted.resetsAt = nextWeek
+        exhausted.resetDisplayMode = .absolute
+        XCTAssertEqual(
+            exhausted.exhaustedWeeklyResetNote(now: now, calendar: calendar),
+            "Resets \(Formatters.monthDayLabel(nextWeek))"
+        )
     }
 
     // MARK: - Account availability
