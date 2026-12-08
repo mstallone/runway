@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.3
+
+### New Features
+- Revamp floating hover inspect cards and structured tooltips ([#238](https://github.com/mstallone/runway/pull/238)) by @mstallone
+- Show expiring reset dot left of plan title with hover resets card ([#237](https://github.com/mstallone/runway/pull/237)) by @mstallone
+
+### Bug Fixes
+- Use flame icon for Burning Fast status in tile hover card ([#239](https://github.com/mstallone/runway/pull/239)) by @mstallone
+- Detect installed Claude Code CLI version for usage User-Agent ([#236](https://github.com/mstallone/runway/pull/236)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.9.2...v0.9.3](https://github.com/mstallone/runway/compare/v0.9.2...v0.9.3)
+
+- [973aae9](https://github.com/mstallone/runway/commit/973aae981d17df472210c41506536b00018c6147) Use flame icon for Burning Fast status in tile hover card (#239) by @mstallone
+- [b1db887](https://github.com/mstallone/runway/commit/b1db88782938a12b7f0b98f3c3d5799e34137099) Revamp floating hover inspect cards and structured tooltips (#238) by @mstallone
+- [35ea85d](https://github.com/mstallone/runway/commit/35ea85dea2dba97a8d1c189df06cbad84544726e) Show expiring reset dot left of plan title with hover resets popover (#237) by @mstallone
+- [1628e66](https://github.com/mstallone/runway/commit/1628e662cd45aa2334b90b359bdf7988c82e92cb) Detect installed Claude Code CLI version for usage User-Agent (#236) by @mstallone
+
 ## v0.9.2
 
 ### New Features
