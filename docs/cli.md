@@ -30,7 +30,7 @@ runway codex --force   # refresh through the shared provider engine, cache, prin
 ## Interactive TUI (`--watch`) keys
 
 - `↑` / `↓` or `j` / `k` (plus `PgUp` / `PgDn`, `Home` / `End`, `g` / `G`): select a card and scroll the viewport
-- `Ctrl-D` / `Ctrl-U` or `]` / `[`: scroll within a tall expanded card
+- `Ctrl-D` / `Ctrl-U` or `]` / `[`: scroll within a tall expanded card, or scroll the Inspect drawer when its content overflows
 - `Enter` or `Space`: expand or collapse the selected card's On Demand metrics
 - `i`: toggle the bottom Inspect drawer (pace projections, estimated run-out, complementary reset time, per-model spend bars, reset-credit expiries)
 - `e`: expand or collapse all cards

@@ -57,6 +57,8 @@ final class WatchTUI {
     private var selectedIndex: Int = 0
     private var scrollOffset: Int = 0
     private var showInspect: Bool = false
+    private var inspectScrollOffset: Int = 0
+    private var inspectIsScrollable: Bool = false
     private var isRefreshing: Bool = false
     private var spinnerFrame: Int = 0
     private var statusMessage: String?
@@ -164,35 +166,67 @@ final class WatchTUI {
         case .escape:
             if showInspect {
                 showInspect = false
+                inspectScrollOffset = 0
+                inspectIsScrollable = false
             } else {
                 return true
             }
 
         case .up, .char("k"), .char("K"):
-            selectedIndex = max(0, selectedIndex - 1)
+            let nextIndex = max(0, selectedIndex - 1)
+            if nextIndex != selectedIndex {
+                selectedIndex = nextIndex
+                inspectScrollOffset = 0
+            }
             statusMessage = nil
 
         case .down, .char("j"), .char("J"):
-            selectedIndex = min(maxIndex, selectedIndex + 1)
+            let nextIndex = min(maxIndex, selectedIndex + 1)
+            if nextIndex != selectedIndex {
+                selectedIndex = nextIndex
+                inspectScrollOffset = 0
+            }
             statusMessage = nil
 
         case .ctrlD, .char("]"):
-            scrollOffset += 4
+            if showInspect && inspectIsScrollable {
+                inspectScrollOffset += 3
+            } else {
+                scrollOffset += 4
+            }
 
         case .ctrlU, .char("["):
-            scrollOffset = max(0, scrollOffset - 4)
+            if showInspect && inspectIsScrollable {
+                inspectScrollOffset = max(0, inspectScrollOffset - 3)
+            } else {
+                scrollOffset = max(0, scrollOffset - 4)
+            }
 
         case .pageUp:
-            selectedIndex = max(0, selectedIndex - 5)
+            let nextIndex = max(0, selectedIndex - 5)
+            if nextIndex != selectedIndex {
+                selectedIndex = nextIndex
+                inspectScrollOffset = 0
+            }
 
         case .pageDown:
-            selectedIndex = min(maxIndex, selectedIndex + 5)
+            let nextIndex = min(maxIndex, selectedIndex + 5)
+            if nextIndex != selectedIndex {
+                selectedIndex = nextIndex
+                inspectScrollOffset = 0
+            }
 
         case .home, .char("g"):
-            selectedIndex = 0
+            if selectedIndex != 0 {
+                selectedIndex = 0
+                inspectScrollOffset = 0
+            }
 
         case .end, .char("G"):
-            selectedIndex = maxIndex
+            if selectedIndex != maxIndex {
+                selectedIndex = maxIndex
+                inspectScrollOffset = 0
+            }
 
         case .enter, .space:
             guard selectedIndex < cards.count else { break }
@@ -214,6 +248,8 @@ final class WatchTUI {
 
         case .char("i"), .char("I"):
             showInspect.toggle()
+            inspectScrollOffset = 0
+            if !showInspect { inspectIsScrollable = false }
 
         case .char("m"), .char("M"):
             displayMode = displayMode.toggled
@@ -278,15 +314,21 @@ final class WatchTUI {
 
         let inspectLines: [String]
         if showInspect, let selectedCard, size.rows >= 12 {
-            let maxDrawerHeight = max(5, min(14, size.rows / 3))
-            inspectLines = InspectDrawerRenderer.render(
+            let maxDrawerHeight = max(5, size.rows / 2)
+            let drawer = InspectDrawerRenderer.renderDetailed(
                 card: selectedCard,
                 width: size.columns,
                 maxHeight: maxDrawerHeight,
-                colorMode: colorMode
+                colorMode: colorMode,
+                scrollOffset: inspectScrollOffset
             )
+            inspectLines = drawer.lines
+            inspectScrollOffset = drawer.scrollOffset
+            inspectIsScrollable = drawer.isScrollable
         } else {
             inspectLines = []
+            inspectScrollOffset = 0
+            inspectIsScrollable = false
         }
 
         let keybar = renderKeyBar(

@@ -4,14 +4,39 @@ import Runway
 /// Renders the docked bottom Inspect drawer in `--watch` mode for the currently selected card,
 /// surfacing the same pace projections, complementary reset times, model spend bars, and reset-credit
 /// expiries that Runway's macOS hover inspect cards show.
+struct RenderedInspectDrawer: Sendable {
+    let lines: [String]
+    let scrollOffset: Int
+    let isScrollable: Bool
+}
+
 enum InspectDrawerRenderer {
     static func render(
         card: TerminalCard,
         width: Int,
         maxHeight: Int,
-        colorMode: ColorMode
+        colorMode: ColorMode,
+        scrollOffset: Int = 0
     ) -> [String] {
-        guard maxHeight >= 5, width >= DashboardRenderer.minimumWidth else { return [] }
+        renderDetailed(
+            card: card,
+            width: width,
+            maxHeight: maxHeight,
+            colorMode: colorMode,
+            scrollOffset: scrollOffset
+        ).lines
+    }
+
+    static func renderDetailed(
+        card: TerminalCard,
+        width: Int,
+        maxHeight: Int,
+        colorMode: ColorMode,
+        scrollOffset: Int = 0
+    ) -> RenderedInspectDrawer {
+        guard maxHeight >= 5, width >= DashboardRenderer.minimumWidth else {
+            return RenderedInspectDrawer(lines: [], scrollOffset: 0, isScrollable: false)
+        }
         let palette = TerminalPalette(mode: colorMode)
         let boxWidth = min(width, 124)
         let innerWidth = boxWidth - 4
@@ -104,12 +129,28 @@ enum InspectDrawerRenderer {
 
         let maxBodyLines = max(1, maxHeight - 2)
         var clipped: [String]
+        let clampedOffset: Int
+        let isScrollable: Bool
         if contentLines.count > maxBodyLines {
-            let visibleCount = max(0, maxBodyLines - 1)
-            let hiddenCount = contentLines.count - visibleCount
-            clipped = Array(contentLines.prefix(visibleCount))
-            clipped.append(palette.styled("… \(hiddenCount) more line\(hiddenCount == 1 ? "" : "s") (enlarge terminal to see all)", fg: TerminalPalette.dimText))
+            let visibleCount = max(1, maxBodyLines - 1)
+            let maxOffset = max(0, contentLines.count - visibleCount)
+            clampedOffset = min(max(0, scrollOffset), maxOffset)
+            isScrollable = true
+            let endIndex = min(contentLines.count, clampedOffset + visibleCount)
+            clipped = Array(contentLines[clampedOffset..<endIndex])
+            let hiddenBelow = contentLines.count - endIndex
+            let hint: String
+            if clampedOffset == 0 {
+                hint = "… \(hiddenBelow) more line\(hiddenBelow == 1 ? "" : "s") (] / Ctrl-D to scroll)"
+            } else if hiddenBelow > 0 {
+                hint = "… ↑\(clampedOffset) / ↓\(hiddenBelow) more lines ([ / ] to scroll)"
+            } else {
+                hint = "… ↑\(clampedOffset) earlier line\(clampedOffset == 1 ? "" : "s") ([ / Ctrl-U to scroll)"
+            }
+            clipped.append(palette.styled(hint, fg: TerminalPalette.dimText))
         } else {
+            clampedOffset = 0
+            isScrollable = false
             clipped = contentLines
         }
 
@@ -131,7 +172,7 @@ enum InspectDrawerRenderer {
             out.append(palette.styled("│", fg: border) + " \(padded) " + palette.styled("│", fg: border))
         }
         out.append(bottomBorder)
-        return out
+        return RenderedInspectDrawer(lines: out, scrollOffset: clampedOffset, isScrollable: isScrollable)
     }
 
     private static func flattenItems(_ segments: [TerminalSegment]) -> [TerminalItem] {

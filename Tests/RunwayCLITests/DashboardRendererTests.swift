@@ -208,12 +208,23 @@ final class DashboardRendererTests: XCTestCase {
             alwaysSegments: baseCard.alwaysSegments,
             onDemandSegments: baseCard.onDemandSegments
         )
-        let lines = InspectDrawerRenderer.render(card: longCard, width: 60, maxHeight: 6, colorMode: .none)
-        XCTAssertEqual(lines.count, 6)
-        for line in lines {
+        let topDrawer = InspectDrawerRenderer.renderDetailed(card: longCard, width: 60, maxHeight: 6, colorMode: .none, scrollOffset: 0)
+        XCTAssertEqual(topDrawer.lines.count, 6)
+        XCTAssertTrue(topDrawer.isScrollable)
+        XCTAssertEqual(topDrawer.scrollOffset, 0)
+        for line in topDrawer.lines {
             XCTAssertEqual(TextMetrics.visibleWidth(line), 60)
         }
-        XCTAssertTrue(lines.joined(separator: "\n").contains("more line"))
+        XCTAssertTrue(topDrawer.lines.joined(separator: "\n").contains("more line"))
+
+        // Scrolling down reaches the bottom of the clipped details and clamps cleanly.
+        let bottomDrawer = InspectDrawerRenderer.renderDetailed(card: longCard, width: 60, maxHeight: 6, colorMode: .none, scrollOffset: 100)
+        XCTAssertEqual(bottomDrawer.lines.count, 6)
+        XCTAssertTrue(bottomDrawer.isScrollable)
+        XCTAssertGreaterThan(bottomDrawer.scrollOffset, 0)
+        let bottomText = bottomDrawer.lines.joined(separator: "\n")
+        XCTAssertTrue(bottomText.contains("Claude Sonnet") || bottomText.contains("Local JSONL"))
+        XCTAssertTrue(bottomText.contains("earlier line"))
     }
 
     func testFormatAgeNeverEmitsZeroMinutes() {
