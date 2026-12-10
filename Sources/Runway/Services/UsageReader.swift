@@ -25,15 +25,26 @@ public enum UsageReaderError: LocalizedError, Sendable {
 public struct UsageReader {
     private let defaults: UserDefaults
     private let providersOverride: [ProviderRuntime]?
+    private let identityKeysOverride: [String: String]
+    private let rejectingStampedCacheOverride: Set<String>
 
     public init(userDefaults: UserDefaults) {
         self.defaults = userDefaults
         self.providersOverride = nil
+        self.identityKeysOverride = [:]
+        self.rejectingStampedCacheOverride = []
     }
 
-    init(userDefaults: UserDefaults, providers: [ProviderRuntime]) {
+    init(
+        userDefaults: UserDefaults,
+        providers: [ProviderRuntime],
+        identityKeysByCard: [String: String] = [:],
+        cardsRejectingAccountStampedCache: Set<String> = []
+    ) {
         self.defaults = userDefaults
         self.providersOverride = providers
+        self.identityKeysOverride = identityKeysByCard
+        self.rejectingStampedCacheOverride = cardsRejectingAccountStampedCache
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
@@ -116,7 +127,8 @@ public struct UsageReader {
             registry: loaded.registry,
             dataStore: dataStore,
             enabledOrderedIDs: loaded.enabledOrderedIDs,
-            staleAccountStampIDs: loaded.staleAccountStampIDs,
+            providerIdentityKeys: loaded.accountAssembly.identityKeysByCard,
+            providersRejectingAccountStampedCache: loaded.accountAssembly.cardsRejectingAccountStampedCache,
             groups: groups,
             expandedMetricIDs: layout.expandedMetricIDs,
             accountTitles: loaded.accountTitles,
@@ -135,7 +147,6 @@ public struct UsageReader {
         let registry: WidgetRegistry
         let knownIDs: Set<String>
         let enabledOrderedIDs: [String]
-        let staleAccountStampIDs: Set<String>
         let includesProvider: @MainActor (String) -> Bool
         let cache: ProviderSnapshotCache
         let snapshots: [String: ProviderSnapshot]
@@ -168,7 +179,10 @@ public struct UsageReader {
                 familiesFilter: familiesFilter,
                 useCache: !force
             )
-            : ProviderAccountAssembly(identityKeysByCard: [:])
+            : ProviderAccountAssembly(
+                identityKeysByCard: identityKeysOverride,
+                cardsRejectingAccountStampedCache: rejectingStampedCacheOverride
+            )
         let providers = providersOverride ?? ProviderCatalog.make(
             defaults: defaults,
             claudeCards: accountAssembly.claudeCards,
@@ -297,7 +311,6 @@ public struct UsageReader {
             registry: registry,
             knownIDs: knownIDs,
             enabledOrderedIDs: enabledOrderedIDs,
-            staleAccountStampIDs: staleAccountStampIDs,
             includesProvider: includesProvider,
             cache: cache,
             snapshots: snapshots,

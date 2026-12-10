@@ -12,7 +12,8 @@ public final class TerminalDashboardSession {
     private let registry: WidgetRegistry
     private let dataStore: WidgetDataStore
     private let enabledOrderedIDs: [String]
-    private let staleAccountStampIDs: Set<String>
+    private let providerIdentityKeys: [String: String]
+    private let providersRejectingAccountStampedCache: Set<String>
     private let groups: [ProviderGroup]
     private let expandedMetricIDs: Set<String>
     private let accountTitles: [String: String]
@@ -26,7 +27,8 @@ public final class TerminalDashboardSession {
         registry: WidgetRegistry,
         dataStore: WidgetDataStore,
         enabledOrderedIDs: [String],
-        staleAccountStampIDs: Set<String>,
+        providerIdentityKeys: [String: String],
+        providersRejectingAccountStampedCache: Set<String>,
         groups: [ProviderGroup],
         expandedMetricIDs: Set<String>,
         accountTitles: [String: String],
@@ -39,7 +41,8 @@ public final class TerminalDashboardSession {
         self.registry = registry
         self.dataStore = dataStore
         self.enabledOrderedIDs = enabledOrderedIDs
-        self.staleAccountStampIDs = staleAccountStampIDs
+        self.providerIdentityKeys = providerIdentityKeys
+        self.providersRejectingAccountStampedCache = providersRejectingAccountStampedCache
         self.groups = groups
         self.expandedMetricIDs = expandedMetricIDs
         self.accountTitles = accountTitles
@@ -59,33 +62,48 @@ public final class TerminalDashboardSession {
         // menu-bar app and never overwrite newer peer entries with a stale session-start payload.
         dataStore.reloadCacheFromDisk()
         let freshCache = ProviderSnapshotCache(userDefaults: defaults, allowsPersistedFreshness: true)
+        let staleStampIDs = Set(enabledOrderedIDs.filter { providerID in
+            freshCache.hasStaleAccountStamp(
+                providerID: providerID,
+                currentIdentityKey: providerIdentityKeys[providerID],
+                rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(providerID)
+            )
+        })
         let persisted = freshCache.loadSnapshots(providerIDs: enabledOrderedIDs)
-            .filter { id, _ in !staleAccountStampIDs.contains(id) }
+            .filter { id, _ in !staleStampIDs.contains(id) }
 
         if !force {
-            let needsNetwork = enabledOrderedIDs.contains { providerID in
+            var freshIDs: Set<String> = []
+            var needsNetwork = false
+            for providerID in enabledOrderedIDs {
+                let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
+                let cached = staleStampIDs.contains(providerID)
+                    ? nil
+                    : freshCache.snapshot(providerID: providerID) { snapshot, referenceDate, defaultTTL in
+                        ExhaustedPollingPolicy.effectiveTTL(
+                            for: snapshot,
+                            referenceDate: referenceDate,
+                            descriptors: descriptors,
+                            defaultTTL: defaultTTL,
+                            now: now
+                        )
+                    }
+                if cached != nil {
+                    freshIDs.insert(providerID)
+                    continue
+                }
                 // Don't hammer a failing provider every 60s tick; match the app's 5-minute cadence
                 // while still picking up any fresh snapshot written by Runway.app in the meantime.
                 if dataStore.providerErrors[providerID] != nil,
                    now.timeIntervalSince(lastNetworkRefreshAt) < RefreshSetting.interval {
-                    return false
+                    continue
                 }
-                let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
-                let cached = freshCache.snapshot(providerID: providerID) { snapshot, referenceDate, defaultTTL in
-                    ExhaustedPollingPolicy.effectiveTTL(
-                        for: snapshot,
-                        referenceDate: referenceDate,
-                        descriptors: descriptors,
-                        defaultTTL: defaultTTL,
-                        now: now
-                    )
-                }
-                return cached == nil || staleAccountStampIDs.contains(providerID)
+                needsNetwork = true
             }
             if !needsNetwork {
                 dataStore.snapshots = persisted
-                // Clear prior refresh errors for providers that now have a fresh persisted snapshot.
-                for id in persisted.keys {
+                // Clear prior refresh errors only for providers with a genuinely fresh, stamp-valid snapshot.
+                for id in freshIDs {
                     dataStore.providerErrors.removeValue(forKey: id)
                 }
                 warnings = enabledOrderedIDs.compactMap { id in dataStore.providerErrors[id].map { "\(id): \($0)" } }

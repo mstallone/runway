@@ -12,6 +12,7 @@ final class UsageReaderTests: XCTestCase {
         var refreshCount = 0
         var refreshError: String?
         var refreshedAt = Date()
+        var usedPercent: Double = 20
         var warningAction: ProviderSnapshot.WarningAction?
         var localCredentials = true
 
@@ -30,7 +31,7 @@ final class UsageReaderTests: XCTestCase {
             return ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.progress(label: "Weekly", used: 20, limit: 100, format: .percent)],
+                lines: [.progress(label: "Weekly", used: usedPercent, limit: 100, format: .percent)],
                 refreshedAt: refreshedAt,
                 warning: warningAction == .wait ? "Blocked. Be patient." : nil,
                 warningAction: warningAction
@@ -210,6 +211,79 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertEqual(leftTiles.first?.modeWord, "left")
         XCTAssertEqual(usedTiles.first?.valueText, "20%")
         XCTAssertEqual(usedTiles.first?.modeWord, "used")
+    }
+
+    func testWatchRefreshRevalidatesAccountStampAgainstPeerWrites() async throws {
+        let defaults = defaults()
+        let provider = StubProvider(id: "stub")
+        provider.usedPercent = 20
+        ProviderSnapshotCache(userDefaults: defaults)
+            .store(await provider.refresh(), producedByIdentityKey: "acct-a")
+        provider.refreshCount = 0
+
+        let session = try await UsageReader(
+            userDefaults: defaults,
+            providers: [provider],
+            identityKeysByCard: ["stub": "acct-a"]
+        ).readDashboard(providerID: "stub")
+        XCTAssertEqual(provider.refreshCount, 0)
+
+        // Simulate the menu-bar app switching accounts and writing a fresh snapshot stamped for acct-b.
+        let peerSnapshot = ProviderSnapshot(
+            providerID: "stub",
+            displayName: "Stub",
+            lines: [.progress(label: "Weekly", used: 90, limit: 100, format: .percent)],
+            refreshedAt: Date()
+        )
+        ProviderSnapshotCache(userDefaults: defaults)
+            .store(peerSnapshot, producedByIdentityKey: "acct-b")
+
+        // The session must reject the foreign-account snapshot rather than adopting it on a watch tick.
+        provider.usedPercent = 35
+        let warnings = await session.refresh(force: false)
+        XCTAssertTrue(warnings.isEmpty)
+        XCTAssertEqual(provider.refreshCount, 1)
+
+        let view = session.buildView(displayMode: .used, resetMode: .relative)
+        guard case .tileGrid(_, let tiles) = view.allCards.first?.alwaysSegments.first else {
+            return XCTFail("Expected tile grid")
+        }
+        XCTAssertEqual(tiles.first?.valueText, "35%")
+    }
+
+    func testWatchRefreshKeepsErrorWhenOnlyExpiredSnapshotIsOnDisk() async throws {
+        let defaults = defaults()
+        let provider = StubProvider(id: "stub")
+        provider.refreshedAt = Date().addingTimeInterval(-RefreshSetting.interval - 60)
+        ProviderSnapshotCache(userDefaults: defaults).store(await provider.refresh())
+        provider.refreshCount = 0
+        provider.refreshError = "Rate limited"
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [provider])
+            .readDashboard(providerID: "stub")
+        XCTAssertEqual(provider.refreshCount, 1)
+        XCTAssertEqual(session.warnings, ["stub: Rate limited"])
+
+        // During the error cooldown, an automatic watch tick skips network work; the expired
+        // snapshot still on disk must not clear the refresh error.
+        let tickWarnings = await session.refresh(force: false)
+        XCTAssertEqual(provider.refreshCount, 1)
+        XCTAssertEqual(tickWarnings, ["stub: Rate limited"])
+        XCTAssertEqual(session.warnings, ["stub: Rate limited"])
+
+        // Once the menu-bar app writes a genuinely fresh snapshot, the watch tick clears the error.
+        let freshSnapshot = ProviderSnapshot(
+            providerID: "stub",
+            displayName: "Stub",
+            lines: [.progress(label: "Weekly", used: 10, limit: 100, format: .percent)],
+            refreshedAt: Date()
+        )
+        ProviderSnapshotCache(userDefaults: defaults).store(freshSnapshot)
+
+        let recoveredWarnings = await session.refresh(force: false)
+        XCTAssertEqual(provider.refreshCount, 1)
+        XCTAssertTrue(recoveredWarnings.isEmpty)
+        XCTAssertTrue(session.warnings.isEmpty)
     }
 
     func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {
