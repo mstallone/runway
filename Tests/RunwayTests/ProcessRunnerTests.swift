@@ -145,4 +145,18 @@ final class ProcessRunnerTests: XCTestCase {
         )
         XCTAssertEqual(result.exitCode, 7)
     }
+
+    func testNoInputDetachesStdinToNullDevice() throws {
+        // Without stdin detached, a child like `zsh -ilc` inherits the parent's controlling TTY
+        // and stalls under SIGTTIN/SIGTTOU job control until the timeout kills it.
+        let runner = SystemProcessRunner()
+        let result = try runner.run(
+            executable: "/bin/sh",
+            arguments: ["-c", "if [ -t 0 ]; then echo tty; else cat; echo detached; fi"],
+            environment: [:],
+            timeout: 5
+        )
+        XCTAssertTrue(result.succeeded)
+        XCTAssertEqual(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "detached")
+    }
 }

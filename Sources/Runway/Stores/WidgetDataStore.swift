@@ -171,7 +171,8 @@ final class WidgetDataStore {
         postNotification: (@MainActor (String, String, String, String) async -> Bool)? = nil,
         providerIdentityKeys: [String: String] = [:],
         providersRejectingAccountStampedCache: Set<String> = [],
-        resolveDisplayName: (@MainActor (String) -> String?)? = nil
+        resolveDisplayName: (@MainActor (String) -> String?)? = nil,
+        preloadedSnapshots: [String: ProviderSnapshot]? = nil
     ) {
         precondition(interactivePreparationTimeout > 0)
         self.interactivePreparationTimeout = interactivePreparationTimeout
@@ -196,18 +197,23 @@ final class WidgetDataStore {
         self.alwaysShowPacing = defaults.bool(forKey: Self.alwaysShowPacingKey)
         // Load cached snapshots (including expired) for immediate paint, discarding entries whose
         // account stamp conflicts with the card's current identity.
-        let loaded = cache.loadSnapshots(providerIDs: registry.providers.map(\.id))
-            .filter { cardID, _ in
-                guard cache.hasStaleAccountStamp(
-                    providerID: cardID,
-                    currentIdentityKey: providerIdentityKeys[cardID],
-                    rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(cardID)
-                ) else {
-                    return true
+        let loaded: [String: ProviderSnapshot]
+        if let preloadedSnapshots {
+            loaded = preloadedSnapshots
+        } else {
+            loaded = cache.loadSnapshots(providerIDs: registry.providers.map(\.id))
+                .filter { cardID, _ in
+                    guard cache.hasStaleAccountStamp(
+                        providerID: cardID,
+                        currentIdentityKey: providerIdentityKeys[cardID],
+                        rejectsAccountStampedCache: providersRejectingAccountStampedCache.contains(cardID)
+                    ) else {
+                        return true
+                    }
+                    AppLog.info(.cache, "stale account cache discarded for \(cardID)")
+                    return false
                 }
-                AppLog.info(.cache, "stale account cache discarded for \(cardID)")
-                return false
-            }
+        }
         self.localSnapshots = loaded
         self.snapshots = loaded
         // Only seed provider fallback state when the cached stamp matches the card's verified identity.
@@ -217,6 +223,19 @@ final class WidgetDataStore {
             else { continue }
             providersByID[cardID]?.adoptLaunchSnapshot(snapshot, producedByIdentityKey: identityKey)
         }
+    }
+
+    /// Reloads the shared `ProviderSnapshotCache` mirror from disk so a long-lived `--watch`
+    /// session sees snapshots written by the menu-bar app without reverting them on write.
+    func reloadCacheFromDisk() {
+        cache.reloadFromDisk()
+    }
+
+    /// Synchronizes snapshots imported from the shared cache into canonical local state so later
+    /// rebuilds (e.g. after a partial refresh) preserve peer-written snapshots instead of reverting.
+    func adoptPersistedSnapshots(_ persisted: [String: ProviderSnapshot]) {
+        localSnapshots = persisted
+        rebuildRenderedSnapshots()
     }
 
     /// Refreshes all enabled providers concurrently while staying MainActor-isolated.

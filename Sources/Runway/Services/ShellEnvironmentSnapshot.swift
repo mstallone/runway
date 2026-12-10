@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Persisted login-shell environment variables used by identity resolution (provider home overrides
 /// and OAuth endpoint switches). `ProcessEnvironmentReader` pins these keys to the launch snapshot
@@ -41,11 +42,31 @@ struct ShellEnvironmentSnapshot: Codable, Equatable, Sendable {
 final class ShellEnvironmentSnapshotStore: @unchecked Sendable {
     static let storageKey = "runway.shellEnvSnapshot.v1"
 
+    /// Optional CLI-installed snapshot loaded from the app bundle's `UserDefaults` suite so
+    /// identity discovery and every provider's `ProcessEnvironmentReader` pin the exact same facts.
+    private static let suiteLaunchSnapshot = OSAllocatedUnfairLock<ShellEnvironmentSnapshot??>(initialState: nil)
+
     /// Snapshot decoded once at process start and frozen for the process lifetime so
     /// `ProcessEnvironmentReader` stays consistent without re-reading UserDefaults; refreshed
     /// snapshots take effect on the next launch.
-    static let launchSnapshot: ShellEnvironmentSnapshot? =
+    static var launchSnapshot: ShellEnvironmentSnapshot? {
+        if let configured = suiteLaunchSnapshot.withLock({ $0 }) {
+            return configured
+        }
+        return standardLaunchSnapshot
+    }
+
+    private static let standardLaunchSnapshot: ShellEnvironmentSnapshot? =
         ShellEnvironmentSnapshotStore(defaults: .standard).load()
+
+    /// Pins `launchSnapshot` to the snapshot persisted in `defaults` (used by `UsageReader` when
+    /// running inside the CLI whose `UserDefaults.standard` differs from the app's suite).
+    @discardableResult
+    static func pinLaunchSnapshot(from defaults: UserDefaults) -> ShellEnvironmentSnapshot? {
+        let loaded = ShellEnvironmentSnapshotStore(defaults: defaults).load()
+        suiteLaunchSnapshot.withLock { $0 = .some(loaded) }
+        return loaded
+    }
 
     private let defaults: UserDefaults
 

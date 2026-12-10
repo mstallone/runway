@@ -19,6 +19,8 @@ struct CodexHomeDiscovery {
 
     struct Result: Sendable {
         var findings: [Finding] = []
+        /// True when the wall-clock scan budget expired before checking all candidate dirs.
+        var hitTimeBudget = false
         /// Exact keyring homes whose identity cache is absent or stale. They stay hidden this launch;
         /// a retained post-launch task reads each item once to bind it for the next launch.
         var unverifiedKeyringHomes: Set<String> = []
@@ -58,17 +60,29 @@ struct CodexHomeDiscovery {
     func run(excluding excludedPaths: Set<String> = []) -> Result {
         let started = now()
         let excluded = Set(excludedPaths.map(canonical))
+        let explicitHomes = configuredHomes()
+        let canonicalExplicit = Set(explicitHomes.map(canonical))
         var result = Result()
+        // Lazily check once whether any `Codex Auth` keyring item exists at all: when false,
+        // every file-backed home skips its per-account `securityd` IPC probe.
+        var anyKeyringItemCached: Bool?? = nil
 
-        for candidate in candidateDirectories() {
+        for (candidate, canonicalPath) in candidateDirectories(explicitHomes: explicitHomes) {
             if now().timeIntervalSince(started) > timeBudget {
+                result.hitTimeBudget = true
                 result.notes.append(
                     "codex home scan hit its \(Int(timeBudget * 1000))ms budget; finishing with partial results"
                 )
                 break
             }
-            guard !excluded.contains(canonical(candidate.path)) else { continue }
-            if let finding = finding(at: candidate, result: &result) {
+            guard !excluded.contains(canonicalPath) else { continue }
+            if let finding = finding(
+                at: candidate,
+                canonicalHome: canonicalPath,
+                explicitlyConfigured: canonicalExplicit.contains(canonicalPath),
+                anyKeyringItemCached: &anyKeyringItemCached,
+                result: &result
+            ) {
                 result.findings.append(finding)
             }
         }
@@ -77,35 +91,35 @@ struct CodexHomeDiscovery {
 
     /// Ordered, canonical-path-deduplicated candidate set. Explicit `CODEX_HOME` entries join the
     /// set so a configured home outside the bounded directory walk still participates.
-    private func candidateDirectories() -> [URL] {
+    private func candidateDirectories(explicitHomes: [String]) -> [(url: URL, canonical: String)] {
         let home = homeDirectory()
-        var candidates = configuredHomes().map { URL(fileURLWithPath: $0) }
+        var candidates = explicitHomes.map { URL(fileURLWithPath: $0) }
         candidates += listSubdirectories(home).filter { $0.lastPathComponent.hasPrefix(".") }
         candidates += listSubdirectories(home.appendingPathComponent(".config"))
 
         var seen = Set<String>()
         return candidates
             .sorted { $0.path < $1.path }
-            .filter { seen.insert(canonical($0.path)).inserted }
+            .compactMap { url in
+                let canon = canonical(url.path)
+                guard seen.insert(canon).inserted else { return nil }
+                return (url, canon)
+            }
     }
 
     private static func filesystemSubdirectories(of url: URL) -> [URL] {
-        let contents = (try? FileManager.default.contentsOfDirectory(
-            at: url,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: []
-        )) ?? []
-        return contents.filter {
-            (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-        }
+        FastDirectoryScan.subdirectories(of: url)
     }
 
-    private func finding(at url: URL, result: inout Result) -> Finding? {
+    private func finding(
+        at url: URL,
+        canonicalHome: String,
+        explicitlyConfigured: Bool,
+        anyKeyringItemCached: inout Bool??,
+        result: inout Result
+    ) -> Finding? {
         let authPath = url.path + "/auth.json"
         let authFileExists = files.exists(authPath)
-        let explicitlyConfigured = configuredHomes().contains {
-            canonical($0) == canonical(url.path)
-        }
         let looksLikeCodexHome = authFileExists
             || files.exists(url.path + "/config.toml")
             || files.exists(url.path + "/sessions")
@@ -118,12 +132,28 @@ struct CodexHomeDiscovery {
         let fileHasOAuth = fileAuth?.tokens?.accessToken?.nilIfEmpty != nil
         let fileIdentity = fileHasOAuth ? fileAuth.flatMap(DefaultAccountObserver.codexIdentity) : nil
 
-        let canonicalHome = canonical(url.path)
         let account = CodexAuthStore.keychainAccountName(forHome: canonicalHome)
-        switch keychain.genericPasswordExists(
-            service: CodexAuthStore.keychainService,
-            account: account
-        ) {
+        let serviceProbe: Bool?
+        if let cached = anyKeyringItemCached {
+            serviceProbe = cached
+        } else {
+            let probed = keychain.genericPasswordExists(service: CodexAuthStore.keychainService)
+            anyKeyringItemCached = .some(probed)
+            serviceProbe = probed
+        }
+        let accountExists: Bool?
+        switch serviceProbe {
+        case false:
+            accountExists = false
+        case true:
+            accountExists = keychain.genericPasswordExists(
+                service: CodexAuthStore.keychainService,
+                account: account
+            )
+        case nil:
+            accountExists = nil
+        }
+        switch accountExists {
         case false:
             guard let fileIdentity else {
                 if authFileExists {

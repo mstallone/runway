@@ -12,11 +12,12 @@ final class UsageReaderTests: XCTestCase {
         var refreshCount = 0
         var refreshError: String?
         var refreshedAt = Date()
+        var usedPercent: Double = 20
         var warningAction: ProviderSnapshot.WarningAction?
         var localCredentials = true
 
-        init(id: String = "stub", hasLocalCredentials: Bool = true) {
-            self.provider = Provider(id: id, displayName: id.capitalized, icon: .providerMark(id))
+        init(id: String = "stub", displayName: String? = nil, hasLocalCredentials: Bool = true) {
+            self.provider = Provider(id: id, displayName: displayName ?? id.capitalized, icon: .providerMark(id))
             self.localCredentials = hasLocalCredentials
         }
 
@@ -30,7 +31,7 @@ final class UsageReaderTests: XCTestCase {
             return ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.progress(label: "Weekly", used: 20, limit: 100, format: .percent)],
+                lines: [.progress(label: "Weekly", used: usedPercent, limit: 100, format: .percent)],
                 refreshedAt: refreshedAt,
                 warning: warningAction == .wait ? "Blocked. Be patient." : nil,
                 warningAction: warningAction
@@ -179,6 +180,220 @@ final class UsageReaderTests: XCTestCase {
         // Fresh-install detection in the CLI must stay read-only so the app's own first-run seed still runs.
         XCTAssertNil(defaults.stringArray(forKey: "runway.enabledProviders.v1"))
         XCTAssertNil(defaults.stringArray(forKey: "runway.knownProviders.v1"))
+    }
+
+    func testReadDashboardBuildsReadOnlySessionWithLiveModeToggles() async throws {
+        let defaults = defaults()
+        let provider = StubProvider(id: "stub")
+        ProviderSnapshotCache(userDefaults: defaults).store(await provider.refresh())
+        provider.refreshCount = 0
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [provider])
+            .readDashboard(providerID: "stub")
+
+        XCTAssertEqual(provider.refreshCount, 0)
+        XCTAssertTrue(session.warnings.isEmpty)
+        XCTAssertNil(defaults.data(forKey: "runway.layout.v1"))
+
+        let leftView = session.buildView(displayMode: .remaining, resetMode: .relative)
+        let usedView = session.buildView(displayMode: .used, resetMode: .absolute)
+        XCTAssertEqual(leftView.totalCards, 1)
+        XCTAssertEqual(leftView.usableCards, 1)
+        XCTAssertEqual(usedView.displayMode, .used)
+        XCTAssertEqual(usedView.resetMode, .absolute)
+
+        guard case .tileGrid(_, let leftTiles) = leftView.allCards.first?.alwaysSegments.first,
+              case .tileGrid(_, let usedTiles) = usedView.allCards.first?.alwaysSegments.first
+        else {
+            return XCTFail("Expected a tile grid segment for stub provider")
+        }
+        XCTAssertEqual(leftTiles.first?.valueText, "80%")
+        XCTAssertEqual(leftTiles.first?.modeWord, "left")
+        XCTAssertEqual(usedTiles.first?.valueText, "20%")
+        XCTAssertEqual(usedTiles.first?.modeWord, "used")
+    }
+
+    func testWatchRefreshRevalidatesAccountStampAgainstPeerWrites() async throws {
+        let defaults = defaults()
+        let provider = StubProvider(id: "stub")
+        provider.usedPercent = 20
+        ProviderSnapshotCache(userDefaults: defaults)
+            .store(await provider.refresh(), producedByIdentityKey: "acct-a")
+        provider.refreshCount = 0
+
+        let session = try await UsageReader(
+            userDefaults: defaults,
+            providers: [provider],
+            identityKeysByCard: ["stub": "acct-a"]
+        ).readDashboard(providerID: "stub")
+        XCTAssertEqual(provider.refreshCount, 0)
+
+        // Simulate the menu-bar app switching accounts and writing a fresh snapshot stamped for acct-b.
+        let peerSnapshot = ProviderSnapshot(
+            providerID: "stub",
+            displayName: "Stub",
+            lines: [.progress(label: "Weekly", used: 90, limit: 100, format: .percent)],
+            refreshedAt: Date()
+        )
+        ProviderSnapshotCache(userDefaults: defaults)
+            .store(peerSnapshot, producedByIdentityKey: "acct-b")
+
+        // The session must reject the foreign-account snapshot rather than adopting it on a watch tick.
+        provider.usedPercent = 35
+        let warnings = await session.refresh(force: false)
+        XCTAssertTrue(warnings.isEmpty)
+        XCTAssertEqual(provider.refreshCount, 1)
+
+        let view = session.buildView(displayMode: .used, resetMode: .relative)
+        guard case .tileGrid(_, let tiles) = view.allCards.first?.alwaysSegments.first else {
+            return XCTFail("Expected tile grid")
+        }
+        XCTAssertEqual(tiles.first?.valueText, "35%")
+    }
+
+    func testWatchRefreshKeepsErrorWhenOnlyExpiredSnapshotIsOnDisk() async throws {
+        let defaults = defaults()
+        let provider = StubProvider(id: "stub")
+        provider.refreshedAt = Date().addingTimeInterval(-RefreshSetting.interval - 60)
+        ProviderSnapshotCache(userDefaults: defaults).store(await provider.refresh())
+        provider.refreshCount = 0
+        provider.refreshError = "Rate limited"
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [provider])
+            .readDashboard(providerID: "stub")
+        XCTAssertEqual(provider.refreshCount, 1)
+        XCTAssertEqual(session.warnings, ["stub: Rate limited"])
+
+        // During the error cooldown, an automatic watch tick skips network work; the expired
+        // snapshot still on disk must not clear the refresh error.
+        let tickWarnings = await session.refresh(force: false)
+        XCTAssertEqual(provider.refreshCount, 1)
+        XCTAssertEqual(tickWarnings, ["stub: Rate limited"])
+        XCTAssertEqual(session.warnings, ["stub: Rate limited"])
+
+        // Once the menu-bar app writes a genuinely fresh snapshot, the watch tick clears the error.
+        let freshSnapshot = ProviderSnapshot(
+            providerID: "stub",
+            displayName: "Stub",
+            lines: [.progress(label: "Weekly", used: 10, limit: 100, format: .percent)],
+            refreshedAt: Date()
+        )
+        ProviderSnapshotCache(userDefaults: defaults).store(freshSnapshot)
+
+        let recoveredWarnings = await session.refresh(force: false)
+        XCTAssertEqual(provider.refreshCount, 1)
+        XCTAssertTrue(recoveredWarnings.isEmpty)
+        XCTAssertTrue(session.warnings.isEmpty)
+    }
+
+    func testWatchRefreshRetainsImportedPeerSnapshotAfterSubsequentPartialRefreshFailure() async throws {
+        let defaults = defaults()
+        let alpha = StubProvider(id: "alpha")
+        alpha.usedPercent = 10
+        let beta = StubProvider(id: "beta")
+        beta.usedPercent = 20
+        let cache = ProviderSnapshotCache(userDefaults: defaults)
+        cache.store(await alpha.refresh())
+        cache.store(await beta.refresh())
+        alpha.refreshCount = 0
+        beta.refreshCount = 0
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [alpha, beta])
+            .readDashboard()
+
+        // Peer writes a newer fresh snapshot for alpha; a cache-only watch tick imports it.
+        let peerAlpha = ProviderSnapshot(
+            providerID: "alpha",
+            displayName: "Alpha",
+            lines: [.progress(label: "Weekly", used: 45, limit: 100, format: .percent)],
+            refreshedAt: Date()
+        )
+        ProviderSnapshotCache(userDefaults: defaults).store(peerAlpha)
+        let importWarnings = await session.refresh(force: false)
+        XCTAssertTrue(importWarnings.isEmpty)
+        XCTAssertEqual(alpha.refreshCount, 0)
+
+        // Later, alpha fails while beta succeeds on refresh; rebuilding rendered snapshots must
+        // retain alpha's peer-imported 45% value rather than reverting to the initial 10%.
+        alpha.refreshError = "Timeout"
+        beta.usedPercent = 50
+        let partialWarnings = await session.refresh(force: true)
+        XCTAssertEqual(partialWarnings, ["alpha: Timeout"])
+
+        let view = session.buildView(displayMode: .used, resetMode: .relative)
+        let alphaCard = try XCTUnwrap(view.allCards.first { $0.id == "alpha" })
+        guard case .tileGrid(_, let tiles) = alphaCard.alwaysSegments.first else {
+            return XCTFail("Expected tile grid for alpha")
+        }
+        XCTAssertEqual(tiles.first?.valueText, "45%")
+    }
+
+    func testWatchRefreshRebuildsAccountAssemblyOnForceOrIdentityInvalidation() async throws {
+        @MainActor final class ValidationBox {
+            var state: TerminalDashboardSession.AssemblyValidation = .unchanged
+            var rebuildCalls: [Bool] = []
+        }
+
+        let defaults = defaults()
+        let oldProvider = StubProvider(id: "claude", displayName: "Claude — old@example.com")
+        oldProvider.usedPercent = 20
+        ProviderSnapshotCache(userDefaults: defaults)
+            .store(await oldProvider.refresh(), producedByIdentityKey: "acct-a")
+        oldProvider.refreshCount = 0
+
+        let newProvider = StubProvider(id: "claude", displayName: "Claude — new@example.com")
+        newProvider.usedPercent = 75
+
+        let box = ValidationBox()
+        let session = try await UsageReader(
+            userDefaults: defaults,
+            providers: [oldProvider],
+            identityKeysByCard: ["claude": "acct-a"],
+            validateAssemblyCache: { _, _ in box.state },
+            rebuildSession: { force in
+                box.rebuildCalls.append(force)
+                return try await UsageReader(
+                    userDefaults: defaults,
+                    providers: [newProvider],
+                    identityKeysByCard: ["claude": "acct-b"]
+                ).readDashboard(providerID: "claude", force: force)
+            }
+        ).readDashboard(providerID: "claude")
+
+        XCTAssertEqual(session.buildView().allCards.first?.title, "Claude — old@example.com")
+
+        // Unchanged cache + fresh snapshot stays on the fast path with zero rebuilds.
+        _ = await session.refresh(force: false)
+        XCTAssertTrue(box.rebuildCalls.isEmpty)
+
+        // Pressing `r` (`force: true`) must rebuild discovery and adopt the new account's title and usage.
+        _ = await session.refresh(force: true)
+        XCTAssertEqual(box.rebuildCalls, [true])
+        let forcedView = session.buildView(displayMode: .used, resetMode: .relative)
+        XCTAssertEqual(forcedView.allCards.first?.title, "Claude — new@example.com")
+        guard case .tileGrid(_, let tiles) = forcedView.allCards.first?.alwaysSegments.first else {
+            return XCTFail("Expected tile grid")
+        }
+        XCTAssertEqual(tiles.first?.valueText, "75%")
+
+        // Invalidated assembly cache on an automatic tick (`force: false`) also triggers a rebuild.
+        let session2 = try await UsageReader(
+            userDefaults: defaults,
+            providers: [oldProvider],
+            identityKeysByCard: ["claude": "acct-a"],
+            validateAssemblyCache: { _, _ in box.state },
+            rebuildSession: { force in
+                box.rebuildCalls.append(force)
+                return try await UsageReader(
+                    userDefaults: defaults,
+                    providers: [newProvider],
+                    identityKeysByCard: ["claude": "acct-b"]
+                ).readDashboard(providerID: "claude", force: force)
+            }
+        ).readDashboard(providerID: "claude")
+        box.state = .uncached
+        _ = await session2.refresh(force: false)
+        XCTAssertEqual(box.rebuildCalls, [true, false])
     }
 
     func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {

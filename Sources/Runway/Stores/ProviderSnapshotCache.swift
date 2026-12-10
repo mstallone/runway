@@ -61,6 +61,12 @@ struct ProviderSnapshotCache {
         self.decoder = decoder
     }
 
+    /// Drops the in-memory payload mirror so the next read reloads fresh snapshots written by
+    /// another process (e.g., the menu-bar app writing while `runway --watch` is open).
+    func reloadFromDisk() {
+        memo.withLock { $0 = nil }
+    }
+
     /// Returns all stored snapshots for the given providers, including expired ones, for stale-while-revalidate UI.
     func loadSnapshots(providerIDs: [String]) -> [String: ProviderSnapshot] {
         let providerIDSet = Set(providerIDs)

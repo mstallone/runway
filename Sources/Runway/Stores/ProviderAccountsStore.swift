@@ -114,6 +114,15 @@ final class ProviderAccountsStore {
     /// disambiguated names for a lone active account).
     @ObservationIgnored private var activeRecordIDs: Set<String> = []
 
+    var activeAccountRecordIDs: Set<String> { activeRecordIDs }
+
+    /// Restores launch-observed active record IDs when a warm CLI read hits `AccountAssemblyCache`
+    /// without running full `reconcile(...)`, preserving custom labels and sibling disambiguation.
+    func restoreActiveRecordIDs(_ ids: Set<String>) {
+        let validIDs = Set(records.map(\.id))
+        activeRecordIDs = ids.intersection(validIDs)
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.storageKey) {

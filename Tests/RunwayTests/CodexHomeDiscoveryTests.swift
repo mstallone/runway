@@ -164,6 +164,36 @@ final class CodexHomeDiscoveryTests: XCTestCase {
         XCTAssertTrue(scan.notes.contains { $0.contains("identities disagree") })
     }
 
+    func testAbsentCodexKeychainServiceSkipsPerAccountProbes() {
+        final class CountingKeychain: KeychainReading, @unchecked Sendable {
+            var serviceProbes = 0
+            var accountProbes = 0
+            func readGenericPassword(service: String) throws -> String? { nil }
+            func genericPasswordExists(service: String) -> Bool? {
+                serviceProbes += 1
+                return false
+            }
+            func genericPasswordExists(service: String, account: String) -> Bool? {
+                accountProbes += 1
+                return false
+            }
+        }
+        let keychain = CountingKeychain()
+        let scan = discovery(
+            files: [
+                "/Users/dev/.codex-a/auth.json": auth(accountID: "ACCT-A"),
+                "/Users/dev/.codex-b/auth.json": auth(accountID: "ACCT-B"),
+                "/Users/dev/.codex-c/auth.json": auth(accountID: "ACCT-C"),
+            ],
+            keychain: keychain,
+            subdirectories: ["/Users/dev/.codex-a", "/Users/dev/.codex-b", "/Users/dev/.codex-c"]
+        ).run()
+
+        XCTAssertEqual(Set(scan.findings.map(\.identityKey)), ["acct-a", "acct-b", "acct-c"])
+        XCTAssertEqual(keychain.serviceProbes, 1)
+        XCTAssertEqual(keychain.accountProbes, 0)
+    }
+
     private func auth(accountID: String, email: String? = nil) -> String {
         var tokens: [String: Any] = ["access_token": "at", "account_id": accountID]
         if let email {

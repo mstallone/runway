@@ -47,6 +47,58 @@ final class DefaultAccountObserverTests: XCTestCase {
         )
     }
 
+    func testClaudeResolvedStateFileWithoutAmbientTokenSkipsKeychainProbes() {
+        final class CountingKeychain: KeychainReading, @unchecked Sendable {
+            var calls = 0
+            func readGenericPassword(service: String) throws -> String? { calls += 1; return nil }
+            func readGenericPasswordForCurrentUserWithoutUserInteraction(service: String) -> NonInteractiveKeychainRead {
+                calls += 1
+                return .missing
+            }
+            func readGenericPasswordWithoutUserInteraction(service: String) -> NonInteractiveKeychainRead {
+                calls += 1
+                return .missing
+            }
+        }
+        let keychain = CountingKeychain()
+        let observer = DefaultAccountObserver(
+            environment: FakeEnvironment([:]),
+            files: FakeFiles(["/Users/dev/.claude.json": claudeStateJSON()]),
+            keychain: keychain,
+            homeDirectory: { [home] in home }
+        )
+
+        XCTAssertEqual(
+            observer.observeClaude(),
+            .resolved(identityKey: "acct-uuid-1", label: "dev@example.com", anchor: "/Users/dev/.claude")
+        )
+        XCTAssertEqual(keychain.calls, 0)
+    }
+
+    func testClaudeDecodeFallsBackWhenNestedOAuthAccountPrecedesTopLevel() {
+        let nestedFirst = """
+        {
+          "projects": {
+            "/tmp/proj": {
+              "oauthAccount": {
+                "accountUuid": "NESTED-WRONG-UUID",
+                "emailAddress": "wrong@example.com"
+              }
+            }
+          },
+          "oauthAccount": {
+            "accountUuid": "REAL-UUID",
+            "emailAddress": "real@example.com"
+          }
+        }
+        """
+        let observer = makeObserver(files: ["/Users/dev/.claude.json": nestedFirst])
+        XCTAssertEqual(
+            observer.observeClaude(),
+            .resolved(identityKey: "real-uuid", label: "real@example.com", anchor: "/Users/dev/.claude")
+        )
+    }
+
     func testClaudeIdentityIsOrgScoped() {
         let observer = makeObserver(files: [
             "/Users/dev/.claude.json": claudeStateJSON(orgUuid: "ORG-9", orgName: "Sunstory"),
