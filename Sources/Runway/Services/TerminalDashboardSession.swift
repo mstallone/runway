@@ -4,22 +4,31 @@ import Foundation
 /// countdowns, pacing, and display-mode toggles in memory without touching `UserDefaults` or the network.
 @MainActor
 public final class TerminalDashboardSession {
+    enum AssemblyValidation {
+        case unchanged
+        case changed
+        case uncached
+    }
+
     public private(set) var warnings: [String]
     public let defaultDisplayMode: TerminalDisplayMode
     public let defaultResetMode: TerminalResetMode
 
     private let defaults: UserDefaults
-    private let registry: WidgetRegistry
-    private let dataStore: WidgetDataStore
-    private let enabledOrderedIDs: [String]
-    private let providerIdentityKeys: [String: String]
-    private let providersRejectingAccountStampedCache: Set<String>
-    private let groups: [ProviderGroup]
-    private let expandedMetricIDs: Set<String>
-    private let accountTitles: [String: String]
-    private let customLabels: [String: String]
+    private var registry: WidgetRegistry
+    private var dataStore: WidgetDataStore
+    private var enabledOrderedIDs: [String]
+    private var providerIdentityKeys: [String: String]
+    private var providersRejectingAccountStampedCache: Set<String>
+    private var groups: [ProviderGroup]
+    private var expandedMetricIDs: Set<String>
+    private var accountTitles: [String: String]
+    private var customLabels: [String: String]
     private let groupAccountsByProvider: Bool
     private let flushesLogScanCaches: Bool
+    private var hadValidAssemblyCache: Bool
+    private let validateAssemblyCache: (@MainActor ([String: String], Set<String>) -> AssemblyValidation)?
+    private let rebuildSession: (@MainActor (_ force: Bool) async throws -> TerminalDashboardSession)?
     private var lastNetworkRefreshAt: Date = Date()
 
     init(
@@ -35,7 +44,10 @@ public final class TerminalDashboardSession {
         customLabels: [String: String],
         groupAccountsByProvider: Bool,
         warnings: [String],
-        flushesLogScanCaches: Bool
+        flushesLogScanCaches: Bool,
+        hadValidAssemblyCache: Bool = false,
+        validateAssemblyCache: (@MainActor ([String: String], Set<String>) -> AssemblyValidation)? = nil,
+        rebuildSession: (@MainActor (_ force: Bool) async throws -> TerminalDashboardSession)? = nil
     ) {
         self.defaults = defaults
         self.registry = registry
@@ -50,14 +62,33 @@ public final class TerminalDashboardSession {
         self.groupAccountsByProvider = groupAccountsByProvider
         self.warnings = warnings
         self.flushesLogScanCaches = flushesLogScanCaches
+        self.hadValidAssemblyCache = hadValidAssemblyCache
+        self.validateAssemblyCache = validateAssemblyCache
+        self.rebuildSession = rebuildSession
         self.defaultDisplayMode = TerminalDisplayMode(dataStore.meterStyle)
         self.defaultResetMode = TerminalResetMode(dataStore.resetDisplayMode)
     }
 
-    /// Refreshes snapshots in place using the already-assembled registry and store, skipping
-    /// account discovery and catalog construction on `--watch` ticks and manual `r` refreshes.
+    /// Refreshes snapshots in place when account discovery is unchanged, and rebuilds the session's
+    /// account assembly before network refreshes or whenever local credentials/accounts changed.
     public func refresh(force: Bool) async -> [String] {
         let now = Date()
+        if let rebuildSession {
+            let validation = validateAssemblyCache?(providerIdentityKeys, providersRejectingAccountStampedCache) ?? .uncached
+            let assemblyInvalidated: Bool
+            switch validation {
+            case .changed:
+                assemblyInvalidated = true
+            case .uncached:
+                assemblyInvalidated = hadValidAssemblyCache
+            case .unchanged:
+                assemblyInvalidated = false
+            }
+            if force || assemblyInvalidated {
+                return await rebuildAndAdopt(using: rebuildSession, force: force, now: now)
+            }
+        }
+
         // Reload the store's cache mirror from disk first so we observe snapshots written by the
         // menu-bar app and never overwrite newer peer entries with a stale session-start payload.
         dataStore.reloadCacheFromDisk()
@@ -111,6 +142,10 @@ public final class TerminalDashboardSession {
             }
         }
 
+        if let rebuildSession {
+            return await rebuildAndAdopt(using: rebuildSession, force: force, now: now)
+        }
+
         lastNetworkRefreshAt = now
         await dataStore.refreshAll(force: force)
         if flushesLogScanCaches {
@@ -118,6 +153,34 @@ public final class TerminalDashboardSession {
         }
         warnings = enabledOrderedIDs.compactMap { id in dataStore.providerErrors[id].map { "\(id): \($0)" } }
         return warnings
+    }
+
+    private func rebuildAndAdopt(
+        using rebuildSession: @MainActor (Bool) async throws -> TerminalDashboardSession,
+        force: Bool,
+        now: Date
+    ) async -> [String] {
+        do {
+            let rebuilt = try await rebuildSession(force)
+            self.registry = rebuilt.registry
+            self.dataStore = rebuilt.dataStore
+            self.enabledOrderedIDs = rebuilt.enabledOrderedIDs
+            self.providerIdentityKeys = rebuilt.providerIdentityKeys
+            self.providersRejectingAccountStampedCache = rebuilt.providersRejectingAccountStampedCache
+            self.groups = rebuilt.groups
+            self.expandedMetricIDs = rebuilt.expandedMetricIDs
+            self.accountTitles = rebuilt.accountTitles
+            self.customLabels = rebuilt.customLabels
+            self.hadValidAssemblyCache = rebuilt.hadValidAssemblyCache
+            self.lastNetworkRefreshAt = now
+            self.warnings = rebuilt.warnings
+            return warnings
+        } catch {
+            AppLog.warn(.refresh, "watch session rebuild failed: \(error.localizedDescription)")
+            self.lastNetworkRefreshAt = now
+            self.warnings = [error.localizedDescription]
+            return warnings
+        }
     }
 
     public func buildView(

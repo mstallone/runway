@@ -16,8 +16,8 @@ final class UsageReaderTests: XCTestCase {
         var warningAction: ProviderSnapshot.WarningAction?
         var localCredentials = true
 
-        init(id: String = "stub", hasLocalCredentials: Bool = true) {
-            self.provider = Provider(id: id, displayName: id.capitalized, icon: .providerMark(id))
+        init(id: String = "stub", displayName: String? = nil, hasLocalCredentials: Bool = true) {
+            self.provider = Provider(id: id, displayName: displayName ?? id.capitalized, icon: .providerMark(id))
             self.localCredentials = hasLocalCredentials
         }
 
@@ -326,6 +326,74 @@ final class UsageReaderTests: XCTestCase {
             return XCTFail("Expected tile grid for alpha")
         }
         XCTAssertEqual(tiles.first?.valueText, "45%")
+    }
+
+    func testWatchRefreshRebuildsAccountAssemblyOnForceOrIdentityInvalidation() async throws {
+        @MainActor final class ValidationBox {
+            var state: TerminalDashboardSession.AssemblyValidation = .unchanged
+            var rebuildCalls: [Bool] = []
+        }
+
+        let defaults = defaults()
+        let oldProvider = StubProvider(id: "claude", displayName: "Claude — old@example.com")
+        oldProvider.usedPercent = 20
+        ProviderSnapshotCache(userDefaults: defaults)
+            .store(await oldProvider.refresh(), producedByIdentityKey: "acct-a")
+        oldProvider.refreshCount = 0
+
+        let newProvider = StubProvider(id: "claude", displayName: "Claude — new@example.com")
+        newProvider.usedPercent = 75
+
+        let box = ValidationBox()
+        let session = try await UsageReader(
+            userDefaults: defaults,
+            providers: [oldProvider],
+            identityKeysByCard: ["claude": "acct-a"],
+            validateAssemblyCache: { _, _ in box.state },
+            rebuildSession: { force in
+                box.rebuildCalls.append(force)
+                return try await UsageReader(
+                    userDefaults: defaults,
+                    providers: [newProvider],
+                    identityKeysByCard: ["claude": "acct-b"]
+                ).readDashboard(providerID: "claude", force: force)
+            }
+        ).readDashboard(providerID: "claude")
+
+        XCTAssertEqual(session.buildView().allCards.first?.title, "Claude — old@example.com")
+
+        // Unchanged cache + fresh snapshot stays on the fast path with zero rebuilds.
+        _ = await session.refresh(force: false)
+        XCTAssertTrue(box.rebuildCalls.isEmpty)
+
+        // Pressing `r` (`force: true`) must rebuild discovery and adopt the new account's title and usage.
+        _ = await session.refresh(force: true)
+        XCTAssertEqual(box.rebuildCalls, [true])
+        let forcedView = session.buildView(displayMode: .used, resetMode: .relative)
+        XCTAssertEqual(forcedView.allCards.first?.title, "Claude — new@example.com")
+        guard case .tileGrid(_, let tiles) = forcedView.allCards.first?.alwaysSegments.first else {
+            return XCTFail("Expected tile grid")
+        }
+        XCTAssertEqual(tiles.first?.valueText, "75%")
+
+        // Invalidated assembly cache on an automatic tick (`force: false`) also triggers a rebuild.
+        let session2 = try await UsageReader(
+            userDefaults: defaults,
+            providers: [oldProvider],
+            identityKeysByCard: ["claude": "acct-a"],
+            validateAssemblyCache: { _, _ in box.state },
+            rebuildSession: { force in
+                box.rebuildCalls.append(force)
+                return try await UsageReader(
+                    userDefaults: defaults,
+                    providers: [newProvider],
+                    identityKeysByCard: ["claude": "acct-b"]
+                ).readDashboard(providerID: "claude", force: force)
+            }
+        ).readDashboard(providerID: "claude")
+        box.state = .uncached
+        _ = await session2.refresh(force: false)
+        XCTAssertEqual(box.rebuildCalls, [true, false])
     }
 
     func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {

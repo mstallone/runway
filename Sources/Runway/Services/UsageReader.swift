@@ -27,24 +27,32 @@ public struct UsageReader {
     private let providersOverride: [ProviderRuntime]?
     private let identityKeysOverride: [String: String]
     private let rejectingStampedCacheOverride: Set<String>
+    private let validateAssemblyOverride: (@MainActor ([String: String], Set<String>) -> TerminalDashboardSession.AssemblyValidation)?
+    private let rebuildSessionOverride: (@MainActor (_ force: Bool) async throws -> TerminalDashboardSession)?
 
     public init(userDefaults: UserDefaults) {
         self.defaults = userDefaults
         self.providersOverride = nil
         self.identityKeysOverride = [:]
         self.rejectingStampedCacheOverride = []
+        self.validateAssemblyOverride = nil
+        self.rebuildSessionOverride = nil
     }
 
     init(
         userDefaults: UserDefaults,
         providers: [ProviderRuntime],
         identityKeysByCard: [String: String] = [:],
-        cardsRejectingAccountStampedCache: Set<String> = []
+        cardsRejectingAccountStampedCache: Set<String> = [],
+        validateAssemblyCache: (@MainActor ([String: String], Set<String>) -> TerminalDashboardSession.AssemblyValidation)? = nil,
+        rebuildSession: (@MainActor (_ force: Bool) async throws -> TerminalDashboardSession)? = nil
     ) {
         self.defaults = userDefaults
         self.providersOverride = providers
         self.identityKeysOverride = identityKeysByCard
         self.rejectingStampedCacheOverride = cardsRejectingAccountStampedCache
+        self.validateAssemblyOverride = validateAssemblyCache
+        self.rebuildSessionOverride = rebuildSession
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
@@ -120,6 +128,49 @@ public struct UsageReader {
             }
         }
 
+        let familiesFilter: Set<String>? = loaded.requestedToken.map { [ProviderAccountID.family(of: $0)] }
+        let validateAssemblyCache: (@MainActor ([String: String], Set<String>) -> TerminalDashboardSession.AssemblyValidation)?
+        let rebuildSession: (@MainActor (_ force: Bool) async throws -> TerminalDashboardSession)?
+        let hadValidAssemblyCache: Bool
+        if providersOverride == nil {
+            let defaultsRef = defaults
+            let checkCache: @MainActor ([String: String], Set<String>) -> TerminalDashboardSession.AssemblyValidation = { currentIDs, currentRejecting in
+                let persistedSnapshot = ShellEnvironmentSnapshotStore(defaults: defaultsRef).load()
+                let env = ProcessEnvironmentReader(
+                    launchSnapshot: { persistedSnapshot },
+                    blocksOnShellCapture: false
+                )
+                guard let cached = AccountAssemblyCache(defaults: defaultsRef).loadValid(
+                    environment: env,
+                    familiesFilter: familiesFilter
+                ) else {
+                    return .uncached
+                }
+                if cached.identityKeysByCard != currentIDs || cached.cardsRejectingAccountStampedCache != currentRejecting {
+                    return .changed
+                }
+                return .unchanged
+            }
+            hadValidAssemblyCache = checkCache(
+                loaded.accountAssembly.identityKeysByCard,
+                loaded.accountAssembly.cardsRejectingAccountStampedCache
+            ) != .uncached
+            validateAssemblyCache = checkCache
+            rebuildSession = { rebuildForce in
+                try await UsageReader(userDefaults: defaultsRef).readDashboard(
+                    providerID: requestedProviderID,
+                    force: rebuildForce
+                )
+            }
+        } else {
+            validateAssemblyCache = validateAssemblyOverride
+            rebuildSession = rebuildSessionOverride
+            hadValidAssemblyCache = validateAssemblyOverride?(
+                loaded.accountAssembly.identityKeysByCard,
+                loaded.accountAssembly.cardsRejectingAccountStampedCache
+            ) == .unchanged
+        }
+
         // The terminal dashboard always groups multi-account providers together, independent of the
         // menu-bar popover's `groupAccountsByProvider` preference.
         return TerminalDashboardSession(
@@ -135,7 +186,10 @@ public struct UsageReader {
             customLabels: customLabels,
             groupAccountsByProvider: true,
             warnings: loaded.warnings,
-            flushesLogScanCaches: providersOverride == nil
+            flushesLogScanCaches: providersOverride == nil,
+            hadValidAssemblyCache: hadValidAssemblyCache,
+            validateAssemblyCache: validateAssemblyCache,
+            rebuildSession: rebuildSession
         )
     }
 
