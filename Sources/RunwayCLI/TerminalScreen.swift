@@ -27,6 +27,18 @@ enum TerminalKey: Equatable, Sendable {
 struct KeySequenceParser: Sendable {
     private var pending: [UInt8] = []
 
+    /// True when a bare trailing `ESC` (0x1B) is buffered waiting for a short sequence timeout.
+    var hasPendingEscape: Bool {
+        pending == [0x1B]
+    }
+
+    /// Emits `.escape` if a lone `ESC` is still buffered after the disambiguation timeout.
+    mutating func flushPendingEscape() -> TerminalKey? {
+        guard pending == [0x1B] else { return nil }
+        pending.removeAll(keepingCapacity: true)
+        return .escape
+    }
+
     mutating func feed(_ bytes: [UInt8]) -> [TerminalKey] {
         guard !bytes.isEmpty else { return [] }
         let input = pending + bytes
@@ -53,14 +65,10 @@ struct KeySequenceParser: Sendable {
                 keys.append(.space)
                 idx += 1
             case 0x1B: // ESC or escape sequence
-                // Treat a bare single-byte read of ESC as Escape; if preceded by other bytes in
-                // the same chunk, buffer the trailing ESC in case an escape sequence was split.
+                // Always buffer a lone trailing ESC so a sequence split immediately after `0x1B`
+                // (e.g. over SSH) never triggers a premature quit; the caller flushes after ~35ms.
                 if idx + 1 >= input.count {
-                    if input.count == 1 {
-                        keys.append(.escape)
-                    } else {
-                        pending = [0x1B]
-                    }
+                    pending = [0x1B]
                     return keys
                 }
                 let next = input[idx + 1]
@@ -180,10 +188,14 @@ enum TerminalScreen {
         writeAll(output)
     }
 
-    /// Convenience stateless wrapper for tests and one-shot decoding.
+    /// Convenience stateless wrapper for tests and one-shot decoding (flushes any trailing bare ESC).
     static func parseKeys(from bytes: [UInt8]) -> [TerminalKey] {
         var parser = KeySequenceParser()
-        return parser.feed(bytes)
+        var keys = parser.feed(bytes)
+        if let esc = parser.flushPendingEscape() {
+            keys.append(esc)
+        }
+        return keys
     }
 }
 

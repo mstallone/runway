@@ -110,9 +110,14 @@ struct ProviderAccountAssembly {
             launchSnapshot: { persistedSnapshot },
             blocksOnShellCapture: false
         )
+        let resolvedAccountsStore = accountsStore ?? ProviderAccountsStore(defaults: defaults)
         let assemblyCache = AccountAssemblyCache(defaults: defaults)
         if useCache,
-           let cached = assemblyCache.loadValid(environment: environment, familiesFilter: familiesFilter) {
+           let cached = assemblyCache.loadValid(
+               environment: environment,
+               familiesFilter: familiesFilter,
+               accountsStore: resolvedAccountsStore
+           ) {
             return cached
         }
         let preDiscoveryStamps = families == ProviderAccountID.families
@@ -127,7 +132,7 @@ struct ProviderAccountAssembly {
         // Run filesystem/keychain discovery concurrently off the main actor, then assemble on main.
         var assembly = await make(
             observer: observer,
-            accountsStore: accountsStore ?? ProviderAccountsStore(defaults: defaults),
+            accountsStore: resolvedAccountsStore,
             families: families,
             claudeDiscovery: claudeDiscovery,
             codexDiscovery: codexDiscovery
@@ -135,7 +140,12 @@ struct ProviderAccountAssembly {
         assembly.codexIdentityCache = codexIdentityCache
         // Persist only complete, non-degraded full-family discoveries with TOCTOU validation.
         if families == ProviderAccountID.families, assembly.isCompleteForCaching {
-            assemblyCache.store(assembly, environment: environment, preDiscoveryStamps: preDiscoveryStamps)
+            assemblyCache.store(
+                assembly,
+                environment: environment,
+                activeAccountRecordIDs: resolvedAccountsStore.activeAccountRecordIDs,
+                preDiscoveryStamps: preDiscoveryStamps
+            )
         }
         return assembly
     }

@@ -152,4 +152,46 @@ final class AccountAssemblyCacheTests: XCTestCase {
         XCTAssertNotNil(cache.loadValid(environment: withToken, familiesFilter: nil))
         XCTAssertNil(cache.loadValid(environment: FakeEnvironment([:]), familiesFilter: nil))
     }
+
+    func testLoadValidRestoresActiveAccountRecordIDsForCustomLabels() throws {
+        let defaults = makeDefaults()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("runway-asm-active-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let store = ProviderAccountsStore(defaults: defaults)
+        store.reconcile(with: [
+            ProviderAccountsStore.AccountObservation(
+                family: "claude",
+                identityKey: "claude-default",
+                label: "main@example.com",
+                sources: [
+                    ProviderAccountSource(
+                        kind: .defaultHome,
+                        anchor: home.appendingPathComponent(".claude").path,
+                        holdsDefaultSource: true
+                    )
+                ]
+            )
+        ])
+        XCTAssertNotNil(store.record(backingCardID: "claude"))
+        store.rename(cardID: "claude", to: "claude-main")
+
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let cache = AccountAssemblyCache(defaults: defaults, ttl: 300, now: { now }, homeDirectory: { home })
+        let env = FakeEnvironment([:])
+        cache.store(
+            makeSampleAssembly(home: home),
+            environment: env,
+            activeAccountRecordIDs: store.activeAccountRecordIDs
+        )
+
+        // Fresh store simulates a new CLI process: before loadValid, `record(backingCardID: "claude")` is nil.
+        let freshStore = ProviderAccountsStore(defaults: defaults)
+        XCTAssertNil(freshStore.record(backingCardID: "claude"))
+
+        let loaded = cache.loadValid(environment: env, familiesFilter: nil, accountsStore: freshStore)
+        XCTAssertNotNil(loaded)
+        XCTAssertEqual(freshStore.record(backingCardID: "claude")?.customLabel, "claude-main")
+    }
 }

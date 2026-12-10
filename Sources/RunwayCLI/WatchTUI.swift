@@ -378,11 +378,14 @@ final class WatchTUI {
         continuation: AsyncStream<Event>.Continuation
     ) -> EventSources {
         let queue = DispatchQueue(label: "runway.cli.watch.events", qos: .userInteractive)
-        // Serial queue guarantees single-threaded mutation of `parser`.
+        // Serial queue guarantees single-threaded mutation of `parser` and `escapeFlushWorkItem`.
         var parser = KeySequenceParser()
+        var escapeFlushWorkItem: DispatchWorkItem?
 
         let stdinSource = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: queue)
         stdinSource.setEventHandler {
+            escapeFlushWorkItem?.cancel()
+            escapeFlushWorkItem = nil
             var buffer = [UInt8](repeating: 0, count: 64)
             let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
             if count > 0 {
@@ -390,11 +393,24 @@ final class WatchTUI {
                 for key in keys {
                     continuation.yield(.key(key))
                 }
+                if parser.hasPendingEscape {
+                    let item = DispatchWorkItem {
+                        if let esc = parser.flushPendingEscape() {
+                            continuation.yield(.key(esc))
+                        }
+                    }
+                    escapeFlushWorkItem = item
+                    queue.asyncAfter(deadline: .now() + .milliseconds(35), execute: item)
+                }
             } else if count == 0 {
                 continuation.yield(.quit(exitCode: 0))
             } else if errno != EINTR && errno != EAGAIN {
                 continuation.yield(.quit(exitCode: 0))
             }
+        }
+        stdinSource.setCancelHandler {
+            escapeFlushWorkItem?.cancel()
+            escapeFlushWorkItem = nil
         }
         stdinSource.resume()
 

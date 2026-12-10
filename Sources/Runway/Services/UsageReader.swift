@@ -342,12 +342,12 @@ public struct UsageReader {
                 // registry descriptors so `runway <provider>` still renders its metrics.
                 sourceWidgets = registry.descriptors(for: providerID).map { PlacedWidget(descriptorID: $0.id) }
             }
-            let applicable = sourceWidgets.filter { widget in
-                registry.descriptor(id: widget.descriptorID).map(dataStore.isMetricApplicable) ?? false
-            }
-            guard !applicable.isEmpty else { return nil }
-            let always = applicable.filter { !expandedMetricIDs.contains($0.descriptorID) }
-            let expanded = applicable.filter { expandedMetricIDs.contains($0.descriptorID) }
+            // Keep all configured widgets in the session so metrics that become applicable on a
+            // later `--watch` refresh appear without restarting; `TerminalDashboardSession.buildView`
+            // filters by `dataStore.isMetricApplicable` on every render.
+            guard !sourceWidgets.isEmpty else { return nil }
+            let always = sourceWidgets.filter { !expandedMetricIDs.contains($0.descriptorID) }
+            let expanded = sourceWidgets.filter { expandedMetricIDs.contains($0.descriptorID) }
             if always.isEmpty {
                 return ProviderGroup(provider: provider, alwaysShownWidgets: expanded, expandedWidgets: [])
             }

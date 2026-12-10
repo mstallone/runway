@@ -131,8 +131,17 @@ final class DashboardRendererTests: XCTestCase {
             [.up, .down, .home, .end]
         )
 
-        // Standalone single-byte ESC still decodes as `.escape`.
-        XCTAssertEqual(parser.feed([0x1B]), [.escape])
+        // Split CSI Down arrow right after bare `ESC` must NOT emit `.escape` prematurely.
+        XCTAssertEqual(parser.feed([0x1B]), [])
+        XCTAssertTrue(parser.hasPendingEscape)
+        XCTAssertEqual(parser.feed([0x5B, 0x42]), [.down])
+        XCTAssertFalse(parser.hasPendingEscape)
+
+        // Standalone single-byte ESC emits `.escape` once flushed after the sequence timeout.
+        XCTAssertEqual(parser.feed([0x1B]), [])
+        XCTAssertTrue(parser.hasPendingEscape)
+        XCTAssertEqual(parser.flushPendingEscape(), .escape)
+        XCTAssertFalse(parser.hasPendingEscape)
     }
 
     func testViewportScrollDoesNotOscillateOnTallCard() {

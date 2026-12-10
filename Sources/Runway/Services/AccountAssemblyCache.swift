@@ -62,6 +62,7 @@ struct AccountAssemblyCache {
         var claudeDefaultDisplayName: String?
         var defaultClaudeExtraLogRootPaths: [String]
         var codexCards: [CachedCodexCard]
+        var activeAccountRecordIDs: [String]
     }
 
     /// Non-secret path and endpoint variables that affect account discovery. Secret variables such
@@ -97,7 +98,8 @@ struct AccountAssemblyCache {
     @MainActor
     func loadValid(
         environment: EnvironmentReading,
-        familiesFilter: Set<String>?
+        familiesFilter: Set<String>?,
+        accountsStore: ProviderAccountsStore? = nil
     ) -> ProviderAccountAssembly? {
         guard let data = defaults.data(forKey: Self.storageKey),
               let entry = try? JSONDecoder().decode(Entry.self, from: data)
@@ -117,6 +119,15 @@ struct AccountAssemblyCache {
             ?? ProviderAccountID.families
         let includeClaude = targetFamilies.contains("claude")
         let includeCodex = targetFamilies.contains("codex")
+
+        // Restore launch-active record IDs into the caller's store so custom labels and
+        // multi-account sibling disambiguation match live discovery.
+        if let accountsStore {
+            let filteredActive = entry.activeAccountRecordIDs.filter {
+                targetFamilies.contains(ProviderAccountID.family(of: $0))
+            }
+            accountsStore.restoreActiveRecordIDs(Set(filteredActive))
+        }
 
         let filteredIdentities = entry.identityKeysByCard.filter { cardID, _ in
             targetFamilies.contains(ProviderAccountID.family(of: cardID))
@@ -164,6 +175,7 @@ struct AccountAssemblyCache {
     func store(
         _ assembly: ProviderAccountAssembly,
         environment: EnvironmentReading,
+        activeAccountRecordIDs: Set<String> = [],
         preDiscoveryStamps: [FileStatStamp]? = nil
     ) {
         if let preDiscoveryStamps {
@@ -199,7 +211,8 @@ struct AccountAssemblyCache {
                     logRootPaths: $0.logRoots.map(\.path),
                     receivesPiUsage: $0.receivesPiUsage
                 )
-            }
+            },
+            activeAccountRecordIDs: activeAccountRecordIDs.sorted()
         )
         if let data = try? JSONEncoder().encode(entry) {
             defaults.set(data, forKey: Self.storageKey)
