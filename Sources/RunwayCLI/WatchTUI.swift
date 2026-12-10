@@ -18,9 +18,13 @@ enum ViewportScroll {
         if let range = selectedRange {
             let cardHeight = range.endLine - range.startLine + 1
             if cardHeight >= bodyBudget {
-                // Tall card: pin its top inside view without flipping back and forth on every render.
-                if next < range.startLine || next > range.endLine - bodyBudget + 1 {
+                // Tall card: clamp within its top..bottom window so manual scroll reaches its final
+                // lines without resetting to the top or oscillating across renders.
+                let maxCardScroll = range.endLine - bodyBudget + 1
+                if next < range.startLine {
                     next = range.startLine
+                } else if next > maxCardScroll {
+                    next = maxCardScroll
                 }
             } else if range.startLine < next {
                 next = range.startLine

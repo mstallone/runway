@@ -17,18 +17,51 @@ struct AccountAssemblyCache {
         var mtimeSec: Int64
         var mtimeNsec: Int64
         var size: Int64
+        /// For symlinks, also fingerprint the followed target via `stat(2)` so edits to the target
+        /// of a symlinked credential file (e.g. `~/.codex/auth.json`) invalidate the cache even
+        /// when the symlink's own `lstat` metadata is unchanged.
+        var targetExists: Bool?
+        var targetMtimeSec: Int64?
+        var targetMtimeNsec: Int64?
+        var targetSize: Int64?
+        var targetIno: UInt64?
 
         static func capture(path: String) -> FileStatStamp {
-            var st = stat()
-            guard lstat(path, &st) == 0 else {
+            var lst = stat()
+            guard lstat(path, &lst) == 0 else {
                 return FileStatStamp(path: path, exists: false, mtimeSec: 0, mtimeNsec: 0, size: 0)
+            }
+            if (lst.st_mode & S_IFMT) == S_IFLNK {
+                var target = stat()
+                if stat(path, &target) == 0 {
+                    return FileStatStamp(
+                        path: path,
+                        exists: true,
+                        mtimeSec: Int64(lst.st_mtimespec.tv_sec),
+                        mtimeNsec: Int64(lst.st_mtimespec.tv_nsec),
+                        size: Int64(lst.st_size),
+                        targetExists: true,
+                        targetMtimeSec: Int64(target.st_mtimespec.tv_sec),
+                        targetMtimeNsec: Int64(target.st_mtimespec.tv_nsec),
+                        targetSize: Int64(target.st_size),
+                        targetIno: UInt64(target.st_ino)
+                    )
+                }
+                return FileStatStamp(
+                    path: path,
+                    exists: true,
+                    mtimeSec: Int64(lst.st_mtimespec.tv_sec),
+                    mtimeNsec: Int64(lst.st_mtimespec.tv_nsec),
+                    size: Int64(lst.st_size),
+                    targetExists: false
+                )
             }
             return FileStatStamp(
                 path: path,
                 exists: true,
-                mtimeSec: Int64(st.st_mtimespec.tv_sec),
-                mtimeNsec: Int64(st.st_mtimespec.tv_nsec),
-                size: Int64(st.st_size)
+                mtimeSec: Int64(lst.st_mtimespec.tv_sec),
+                mtimeNsec: Int64(lst.st_mtimespec.tv_nsec),
+                size: Int64(lst.st_size)
             )
         }
     }

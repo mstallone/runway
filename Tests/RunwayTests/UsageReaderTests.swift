@@ -286,6 +286,48 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertTrue(session.warnings.isEmpty)
     }
 
+    func testWatchRefreshRetainsImportedPeerSnapshotAfterSubsequentPartialRefreshFailure() async throws {
+        let defaults = defaults()
+        let alpha = StubProvider(id: "alpha")
+        alpha.usedPercent = 10
+        let beta = StubProvider(id: "beta")
+        beta.usedPercent = 20
+        let cache = ProviderSnapshotCache(userDefaults: defaults)
+        cache.store(await alpha.refresh())
+        cache.store(await beta.refresh())
+        alpha.refreshCount = 0
+        beta.refreshCount = 0
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [alpha, beta])
+            .readDashboard()
+
+        // Peer writes a newer fresh snapshot for alpha; a cache-only watch tick imports it.
+        let peerAlpha = ProviderSnapshot(
+            providerID: "alpha",
+            displayName: "Alpha",
+            lines: [.progress(label: "Weekly", used: 45, limit: 100, format: .percent)],
+            refreshedAt: Date()
+        )
+        ProviderSnapshotCache(userDefaults: defaults).store(peerAlpha)
+        let importWarnings = await session.refresh(force: false)
+        XCTAssertTrue(importWarnings.isEmpty)
+        XCTAssertEqual(alpha.refreshCount, 0)
+
+        // Later, alpha fails while beta succeeds on refresh; rebuilding rendered snapshots must
+        // retain alpha's peer-imported 45% value rather than reverting to the initial 10%.
+        alpha.refreshError = "Timeout"
+        beta.usedPercent = 50
+        let partialWarnings = await session.refresh(force: true)
+        XCTAssertEqual(partialWarnings, ["alpha: Timeout"])
+
+        let view = session.buildView(displayMode: .used, resetMode: .relative)
+        let alphaCard = try XCTUnwrap(view.allCards.first { $0.id == "alpha" })
+        guard case .tileGrid(_, let tiles) = alphaCard.alwaysSegments.first else {
+            return XCTFail("Expected tile grid for alpha")
+        }
+        XCTAssertEqual(tiles.first?.valueText, "45%")
+    }
+
     func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {
         let defaults = defaults()
         defaults.set(LogLevelSetting.error.rawValue, forKey: LogLevelSetting.key)

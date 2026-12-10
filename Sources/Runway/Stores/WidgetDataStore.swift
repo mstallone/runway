@@ -231,6 +231,13 @@ final class WidgetDataStore {
         cache.reloadFromDisk()
     }
 
+    /// Synchronizes snapshots imported from the shared cache into canonical local state so later
+    /// rebuilds (e.g. after a partial refresh) preserve peer-written snapshots instead of reverting.
+    func adoptPersistedSnapshots(_ persisted: [String: ProviderSnapshot]) {
+        localSnapshots = persisted
+        rebuildRenderedSnapshots()
+    }
+
     /// Refreshes all enabled providers concurrently while staying MainActor-isolated.
     /// `force` bypasses the snapshot cache; `interactive` marks a user-attended GUI action, the only
     /// context permitted to raise a Keychain approval prompt (kept separate from `force` so CLI and

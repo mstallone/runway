@@ -194,4 +194,34 @@ final class AccountAssemblyCacheTests: XCTestCase {
         XCTAssertNotNil(loaded)
         XCTAssertEqual(freshStore.record(backingCardID: "claude")?.customLabel, "claude-main")
     }
+
+    func testInvalidatesWhenSymlinkedCredentialTargetChanges() throws {
+        let defaults = makeDefaults()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("runway-asm-symlink-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let codexDir = home.appendingPathComponent(".codex")
+        let externalTarget = root.appendingPathComponent("managed-auth.json")
+        try FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try #"{"tokens":{"access_token":"acct-a"}}"#.write(to: externalTarget, atomically: true, encoding: .utf8)
+        let symlinkPath = codexDir.appendingPathComponent("auth.json")
+        try FileManager.default.createSymbolicLink(at: symlinkPath, withDestinationURL: externalTarget)
+
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let cache = AccountAssemblyCache(defaults: defaults, ttl: 300, now: { now }, homeDirectory: { home })
+        let env = FakeEnvironment([:])
+        let assembly = makeSampleAssembly(home: home)
+
+        cache.store(assembly, environment: env)
+        XCTAssertNotNil(cache.loadValid(environment: env, familiesFilter: nil))
+
+        // Updating the symlink's target (without touching the symlink itself) must invalidate the cache.
+        try #"{"tokens":{"access_token":"acct-b-longer-token"}}"#.write(
+            to: externalTarget,
+            atomically: true,
+            encoding: .utf8
+        )
+        XCTAssertNil(cache.loadValid(environment: env, familiesFilter: nil))
+    }
 }

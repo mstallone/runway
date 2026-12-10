@@ -154,6 +154,14 @@ final class DashboardRendererTests: XCTestCase {
         // Manual scroll within a tall card (`Ctrl-D` / `]`) is preserved inside its range.
         let scrolledInside = ViewportScroll.adjust(scrollOffset: 9, selectedRange: tallCard, bodyBudget: 10, totalBodyLines: 40)
         XCTAssertEqual(scrolledInside, 9)
+        // Overshooting the bottom edge clamps to the card's last valid viewport (`25 - 10 + 1 = 16`)
+        // instead of snapping back to the top so the card's final lines remain reachable.
+        let clampedBottom = ViewportScroll.adjust(scrollOffset: 17, selectedRange: tallCard, bodyBudget: 10, totalBodyLines: 40)
+        XCTAssertEqual(clampedBottom, 16)
+        XCTAssertEqual(
+            ViewportScroll.adjust(scrollOffset: clampedBottom, selectedRange: tallCard, bodyBudget: 10, totalBodyLines: 40),
+            16
+        )
     }
 
     func testNarrowTerminalRendersCompactFallbackWithinWidth() {

@@ -101,7 +101,7 @@ public final class TerminalDashboardSession {
                 needsNetwork = true
             }
             if !needsNetwork {
-                dataStore.snapshots = persisted
+                dataStore.adoptPersistedSnapshots(persisted)
                 // Clear prior refresh errors only for providers with a genuinely fresh, stamp-valid snapshot.
                 for id in freshIDs {
                     dataStore.providerErrors.removeValue(forKey: id)
