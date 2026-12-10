@@ -224,4 +224,33 @@ final class AccountAssemblyCacheTests: XCTestCase {
         )
         XCTAssertNil(cache.loadValid(environment: env, familiesFilter: nil))
     }
+
+    func testInvalidatesWhenRejectedCandidateCredentialFileIsRewrittenInPlace() throws {
+        let defaults = makeDefaults()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("runway-asm-rejected-\(UUID().uuidString)")
+        let rejectedCodex = home.appendingPathComponent(".codex-work")
+        try FileManager.default.createDirectory(at: rejectedCodex, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let authFile = rejectedCodex.appendingPathComponent("auth.json")
+        try #"{}"#.write(to: authFile, atomically: false, encoding: .utf8)
+
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let cache = AccountAssemblyCache(defaults: defaults, ttl: 300, now: { now }, homeDirectory: { home })
+        let env = FakeEnvironment([:])
+        // Assembly omits `.codex-work` because its `auth.json` had no usable OAuth credentials.
+        let assembly = makeSampleAssembly(home: home)
+
+        cache.store(assembly, environment: env)
+        XCTAssertNotNil(cache.loadValid(environment: env, familiesFilter: nil))
+
+        // Rewriting `auth.json` in place (`atomically: false`) does not change `.codex-work`'s
+        // directory mtime, yet must still invalidate the assembly cache.
+        try #"{"tokens":{"access_token":"newly-valid-oauth-token"}}"#.write(
+            to: authFile,
+            atomically: false,
+            encoding: .utf8
+        )
+        XCTAssertNil(cache.loadValid(environment: env, familiesFilter: nil))
+    }
 }

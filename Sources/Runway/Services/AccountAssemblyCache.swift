@@ -265,13 +265,24 @@ struct AccountAssemblyCache {
             "\(home)/.config/codex/auth.json",
         ]
 
-        // Watch every dot-dir in `~` and subdir in `~/.config` so creating `auth.json` or
-        // `.claude.json` inside a previously cardless directory immediately invalidates the cache.
-        for dir in FastDirectoryScan.subdirectories(of: homeURL) where dir.lastPathComponent.hasPrefix(".") {
+        // Watch every candidate dot-dir in `~` and subdir in `~/.config`, plus their identity and
+        // credential files (even if currently absent or rejected) so both file creation and
+        // in-place rewrites immediately invalidate the cache.
+        var candidateDirs = FastDirectoryScan.subdirectories(of: homeURL)
+            .filter { $0.lastPathComponent.hasPrefix(".") }
+        candidateDirs += FastDirectoryScan.subdirectories(of: homeURL.appendingPathComponent(".config"))
+        for dir in candidateDirs {
             paths.append(dir.path)
+            paths.append("\(dir.path)/.claude.json")
+            paths.append("\(dir.path)/.credentials.json")
+            paths.append("\(dir.path)/auth.json")
         }
-        for dir in FastDirectoryScan.subdirectories(of: homeURL.appendingPathComponent(".config")) {
-            paths.append(dir.path)
+        if let rawXDG = environment.value(for: "XDG_CONFIG_HOME")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawXDG.isEmpty {
+            let xdg = expandTilde(rawXDG, home: home)
+            paths.append("\(xdg)/claude")
+            paths.append("\(xdg)/claude/.claude.json")
+            paths.append("\(xdg)/claude/.credentials.json")
         }
 
         if let rawClaude = environment.value(for: "CLAUDE_CONFIG_DIR")?.trimmingCharacters(in: .whitespacesAndNewlines),
