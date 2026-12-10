@@ -181,6 +181,37 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertNil(defaults.stringArray(forKey: "runway.knownProviders.v1"))
     }
 
+    func testReadDashboardBuildsReadOnlySessionWithLiveModeToggles() async throws {
+        let defaults = defaults()
+        let provider = StubProvider(id: "stub")
+        ProviderSnapshotCache(userDefaults: defaults).store(await provider.refresh())
+        provider.refreshCount = 0
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [provider])
+            .readDashboard(providerID: "stub")
+
+        XCTAssertEqual(provider.refreshCount, 0)
+        XCTAssertTrue(session.warnings.isEmpty)
+        XCTAssertNil(defaults.data(forKey: "runway.layout.v1"))
+
+        let leftView = session.buildView(displayMode: .remaining, resetMode: .relative)
+        let usedView = session.buildView(displayMode: .used, resetMode: .absolute)
+        XCTAssertEqual(leftView.totalCards, 1)
+        XCTAssertEqual(leftView.usableCards, 1)
+        XCTAssertEqual(usedView.displayMode, .used)
+        XCTAssertEqual(usedView.resetMode, .absolute)
+
+        guard case .tileGrid(_, let leftTiles) = leftView.allCards.first?.alwaysSegments.first,
+              case .tileGrid(_, let usedTiles) = usedView.allCards.first?.alwaysSegments.first
+        else {
+            return XCTFail("Expected a tile grid segment for stub provider")
+        }
+        XCTAssertEqual(leftTiles.first?.valueText, "80%")
+        XCTAssertEqual(leftTiles.first?.modeWord, "left")
+        XCTAssertEqual(usedTiles.first?.valueText, "20%")
+        XCTAssertEqual(usedTiles.first?.modeWord, "used")
+    }
+
     func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {
         let defaults = defaults()
         defaults.set(LogLevelSetting.error.rawValue, forKey: LogLevelSetting.key)

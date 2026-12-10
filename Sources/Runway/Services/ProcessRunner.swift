@@ -79,6 +79,10 @@ struct SystemProcessRunner: ProcessRunning, StdinProcessRunning {
         let stdinPipe: Pipe? = input.map { _ in Pipe() }
         if let stdinPipe {
             process.standardInput = stdinPipe
+        } else {
+            // Detach stdin from the parent's controlling TTY so non-interactive subprocesses (such
+            // as login-shell probes) cannot stall on SIGTTIN/SIGTTOU job control.
+            process.standardInput = FileHandle.nullDevice
         }
 
         // Start draining both pipes before `run()` so children writing more than the ~64KB pipe

@@ -55,7 +55,7 @@ Most providers read the credentials already on your Mac (keychain, auth files, a
 - **Global shortcut.** Toggle the popover from anywhere. Record any combo in Settings.
 - **Customize.** Turn providers and metrics on or off, choose which rows are Always Visible or On Demand, and drag to reorder.
 - **Cache first.** Cached values show instantly at launch. Refresh runs every 5 minutes.
-- **[CLI](docs/cli.md).** `runway` prints limit JSON from the same five-minute cache. `runway --force` refreshes first. The app does not need to be running.
+- **[CLI](docs/cli.md).** `runway` renders a graphical dashboard in a terminal (or `--watch` for an interactive live TUI) and prints `/v1/limits` JSON when piped or given `--json`, all from the same five-minute cache. `runway --force` refreshes first. The app does not need to be running.
 - **[Local HTTP API](docs/local-http-api.md).** Other apps can read limits from `127.0.0.1:6736/v1/limits`. Loopback only, never serves credentials. Browser pages can read it too. See the [privacy note](docs/local-http-api.md#cors-and-privacy).
 - **[Proxy support](docs/proxy.md).** Route provider requests through SOCKS5 or HTTP(S) via `~/.runway/config.json`.
 - **Native settings.** Launch at login, global shortcut, icon style, theme, 12/24-hour time. See [Settings](docs/settings.md).

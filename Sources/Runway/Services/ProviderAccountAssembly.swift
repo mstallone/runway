@@ -64,6 +64,9 @@ struct ProviderAccountAssembly {
     var codexIdentityWarmKeychain: (any KeychainReading)?
     /// Homes kept hidden because their exact keyring item hasn't been safely identity-bound yet.
     var unverifiedCodexKeyringHomes: Set<String> = []
+    /// False when discovery hit a time budget, an `.unresolved` default, or unverified keyring
+    /// homes — degraded passes are not cached so the next invocation heals immediately.
+    var isCompleteForCaching = true
 
     /// `waitsForLoginShell`: true for the menu-bar app (a Finder/Dock launch inherits no shell
     /// exports, so the pass leans on the login-shell layers), false for the one-shot CLI (a terminal
@@ -73,31 +76,49 @@ struct ProviderAccountAssembly {
     static func make(
         defaults: UserDefaults = .standard,
         accountsStore: ProviderAccountsStore? = nil,
-        waitsForLoginShell: Bool
+        waitsForLoginShell: Bool,
+        familiesFilter: Set<String>? = nil,
+        useCache: Bool = false
     ) async -> ProviderAccountAssembly {
+        // Read the persisted shell snapshot from the caller's `defaults` suite (important for the
+        // CLI, whose `UserDefaults.standard` is distinct from the app bundle's suite).
+        let persistedSnapshot = ShellEnvironmentSnapshotStore(defaults: defaults).load()
         // Identity discovery reads home overrides (`CLAUDE_CONFIG_DIR`/`CODEX_HOME`) through
         // `ProcessEnvironmentReader` so identity and usage resolve the same homes. On a first GUI
         // launch with a cold shell capture and no persisted snapshot, skip any family whose override
         // is not already in the process environment rather than misreading it as unset.
         let shellFactsReadable = !waitsForLoginShell
             || LoginShellEnvironment.shared.capturedSuccessfully
-            || ShellEnvironmentSnapshotStore.launchSnapshot != nil
+            || persistedSnapshot != nil
+        let targetFamilies = familiesFilter.map { ProviderAccountID.families.intersection($0) }
+            ?? ProviderAccountID.families
         let families = shellFactsReadable
-            ? ProviderAccountID.families
-            : ProviderAccountID.families.filter { family in
+            ? targetFamilies
+            : targetFamilies.filter { family in
                 guard let key = Self.homeOverrideKeys[family] else { return false }
                 return ProcessInfo.processInfo.environment[key]?.nilIfEmpty != nil
             }
-        if families.count < ProviderAccountID.families.count {
-            AppLog.info(.config, "account identity read skipped for \(ProviderAccountID.families.subtracting(families).sorted().joined(separator: ", ")): login shell cold and no shell-environment snapshot exists yet")
+        if families.count < targetFamilies.count {
+            AppLog.info(.config, "account identity read skipped for \(targetFamilies.subtracting(families).sorted().joined(separator: ", ")): login shell cold and no shell-environment snapshot exists yet")
         }
         guard !families.isEmpty else {
             return ProviderAccountAssembly(identityKeysByCard: [:])
         }
-        let codexIdentityCache = CodexHomeIdentityCache(defaults: defaults)
         // Non-capturing reader so off-main discovery returns immediately without blocking on a cold
         // 5s shell capture; identity keys still read the persisted launch snapshot.
-        let environment = ProcessEnvironmentReader(blocksOnShellCapture: false)
+        let environment = ProcessEnvironmentReader(
+            launchSnapshot: { persistedSnapshot },
+            blocksOnShellCapture: false
+        )
+        let assemblyCache = AccountAssemblyCache(defaults: defaults)
+        if useCache,
+           let cached = assemblyCache.loadValid(environment: environment, familiesFilter: familiesFilter) {
+            return cached
+        }
+        let preDiscoveryStamps = families == ProviderAccountID.families
+            ? assemblyCache.capturePreDiscoveryStamps(environment: environment)
+            : nil
+        let codexIdentityCache = CodexHomeIdentityCache(defaults: defaults)
         let observer = DefaultAccountObserver(
             environment: environment, codexIdentityCache: codexIdentityCache
         )
@@ -112,6 +133,10 @@ struct ProviderAccountAssembly {
             codexDiscovery: codexDiscovery
         )
         assembly.codexIdentityCache = codexIdentityCache
+        // Persist only complete, non-degraded full-family discoveries with TOCTOU validation.
+        if families == ProviderAccountID.families, assembly.isCompleteForCaching {
+            assemblyCache.store(assembly, environment: environment, preDiscoveryStamps: preDiscoveryStamps)
+        }
         return assembly
     }
 
@@ -400,6 +425,14 @@ struct ProviderAccountAssembly {
         }
         codexCards.sort { $0.id < $1.id }
 
+        let claudeUnresolved: Bool = if case .unresolved = readout.claudeOutcome { true } else { false }
+        let codexUnresolved: Bool = if case .unresolved = readout.codexOutcome { true } else { false }
+        let isCompleteForCaching = !claudeUnresolved
+            && !codexUnresolved
+            && readout.claudeScan?.hitTimeBudget != true
+            && readout.codexScan?.hitTimeBudget != true
+            && unverifiedCodexKeyringHomes.isEmpty
+
         return ProviderAccountAssembly(
             identityKeysByCard: identityKeys,
             cardsRejectingAccountStampedCache: cardsRejectingAccountStampedCache,
@@ -408,7 +441,8 @@ struct ProviderAccountAssembly {
             defaultClaudeExtraLogRoots: defaultClaudeExtraLogRoots,
             codexCards: codexCards,
             codexIdentityWarmKeychain: codexKeychain,
-            unverifiedCodexKeyringHomes: unverifiedCodexKeyringHomes
+            unverifiedCodexKeyringHomes: unverifiedCodexKeyringHomes,
+            isCompleteForCaching: isCompleteForCaching
         )
     }
 

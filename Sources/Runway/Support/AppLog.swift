@@ -167,6 +167,10 @@ public enum RunwayLogging {
         AppLog.reloadLevel(from: defaults)
     }
 
+    public static func warn(_ message: String) {
+        AppLog.warn(.refresh, message)
+    }
+
     public static func flushFileSink() {
         AppLog.flushFileSink()
     }

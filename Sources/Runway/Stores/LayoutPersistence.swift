@@ -4,6 +4,8 @@ import Foundation
 /// live store can focus on layout rules and user actions.
 @MainActor
 final class LayoutPersistence {
+    static let defaultStorageKey = "runway.layout.v1"
+
     private let defaults: UserDefaults
     private let keys: Keys
 

@@ -18,6 +18,8 @@ struct ClaudeConfigDirDiscovery {
 
     struct Result: Sendable {
         var findings: [Finding] = []
+        /// True when the wall-clock scan budget expired before checking all candidate dirs.
+        var hitTimeBudget = false
         /// The support trail: one line per notable decision (near-miss rejections, folds), emitted to
         /// the log so a "my account didn't show up" report is diagnosable from a default log.
         /// Token-free and email-free by construction — identity hashes, kinds, and paths only.
@@ -58,6 +60,7 @@ struct ClaudeConfigDirDiscovery {
 
         for candidate in candidateDirectories() {
             if now().timeIntervalSince(started) > timeBudget {
+                result.hitTimeBudget = true
                 result.notes.append("claude config-dir scan hit its \(Int(timeBudget * 1000))ms budget; finishing with partial results")
                 break
             }
@@ -80,14 +83,7 @@ struct ClaudeConfigDirDiscovery {
     }
 
     private static func filesystemSubdirectories(of url: URL) -> [URL] {
-        let contents = (try? FileManager.default.contentsOfDirectory(
-            at: url,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: []
-        )) ?? []
-        return contents.filter {
-            (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-        }
+        FastDirectoryScan.subdirectories(of: url)
     }
 
     private func claudeCandidate(at url: URL, notes: inout [String]) -> Finding? {
@@ -98,10 +94,7 @@ struct ClaudeConfigDirDiscovery {
         guard let identityText = try? files.readTextIfPresent(url.path + "/.claude.json") else {
             return nil
         }
-        guard let parsed = try? JSONDecoder().decode(
-                  DefaultAccountObserver.ClaudeStateFile.self, from: Data(identityText.utf8)
-              ),
-              let account = parsed.oauthAccount,
+        guard let account = DefaultAccountObserver.ClaudeStateFile.decodeOAuthAccount(from: identityText),
               let key = DefaultAccountObserver.claudeIdentityKey(account)
         else {
             notes.append("claude candidate \(logPath(url.path)): identity file present but names no account → skipped")

@@ -58,6 +58,105 @@ struct DefaultAccountObserver: Sendable {
         }
 
         var oauthAccount: OAuthAccount?
+
+        /// Extracts only the top-level `"oauthAccount"` sub-object from large `.claude.json` files
+        /// (~200 KB of unrelated project history), tracking brace depth from the root so nested
+        /// `"oauthAccount"` keys at deeper levels are ignored.
+        static func decodeOAuthAccount(from text: String) -> OAuthAccount? {
+            let data = Data(text.utf8)
+            if let slice = extractTopLevelObject(named: "oauthAccount", in: data),
+               let account = try? JSONDecoder().decode(OAuthAccount.self, from: slice) {
+                return account
+            }
+            return (try? JSONDecoder().decode(ClaudeStateFile.self, from: data))?.oauthAccount
+        }
+
+        private static func extractTopLevelObject(named key: String, in data: Data) -> Data? {
+            let keyBytes = Array(key.utf8)
+            let bytes = Array(data)
+            var idx = 0
+            let count = bytes.count
+            func skipWhitespace() {
+                while idx < count {
+                    let b = bytes[idx]
+                    if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { idx += 1 } else { break }
+                }
+            }
+            skipWhitespace()
+            guard idx < count, bytes[idx] == UInt8(ascii: "{") else { return nil }
+            var depth = 0
+            var inString = false
+            var escaped = false
+
+            while idx < count {
+                let b = bytes[idx]
+                if inString {
+                    if escaped { escaped = false }
+                    else if b == UInt8(ascii: "\\") { escaped = true }
+                    else if b == UInt8(ascii: "\"") { inString = false }
+                    idx += 1
+                    continue
+                }
+                if b == UInt8(ascii: "{") || b == UInt8(ascii: "[") {
+                    depth += 1
+                    idx += 1
+                    continue
+                }
+                if b == UInt8(ascii: "}") || b == UInt8(ascii: "]") {
+                    depth -= 1
+                    idx += 1
+                    continue
+                }
+                if b == UInt8(ascii: "\"") {
+                    // Only inspect keys at top-level object depth (`depth == 1`).
+                    if depth == 1,
+                       idx + 1 + keyBytes.count < count,
+                       bytes[idx + 1 + keyBytes.count] == UInt8(ascii: "\""),
+                       bytes[(idx + 1)..<(idx + 1 + keyBytes.count)].elementsEqual(keyBytes) {
+                        var probe = idx + 2 + keyBytes.count
+                        while probe < count && (bytes[probe] == 0x20 || bytes[probe] == 0x09 || bytes[probe] == 0x0A || bytes[probe] == 0x0D) {
+                            probe += 1
+                        }
+                        if probe < count, bytes[probe] == UInt8(ascii: ":") {
+                            probe += 1
+                            while probe < count && (bytes[probe] == 0x20 || bytes[probe] == 0x09 || bytes[probe] == 0x0A || bytes[probe] == 0x0D) {
+                                probe += 1
+                            }
+                            if probe < count, bytes[probe] == UInt8(ascii: "{") {
+                                let start = probe
+                                var objDepth = 0
+                                var objString = false
+                                var objEscaped = false
+                                while probe < count {
+                                    let ob = bytes[probe]
+                                    if objString {
+                                        if objEscaped { objEscaped = false }
+                                        else if ob == UInt8(ascii: "\\") { objEscaped = true }
+                                        else if ob == UInt8(ascii: "\"") { objString = false }
+                                    } else {
+                                        if ob == UInt8(ascii: "\"") { objString = true }
+                                        else if ob == UInt8(ascii: "{") { objDepth += 1 }
+                                        else if ob == UInt8(ascii: "}") {
+                                            objDepth -= 1
+                                            if objDepth == 0 {
+                                                return Data(bytes[start...probe])
+                                            }
+                                        }
+                                    }
+                                    probe += 1
+                                }
+                                return nil
+                            }
+                        }
+                    }
+                    inString = true
+                    idx += 1
+                    continue
+                }
+                idx += 1
+            }
+            return nil
+        }
     }
 
     /// Claude identity key: account UUID plus org UUID when present, because plans are org-scoped
@@ -101,45 +200,59 @@ struct DefaultAccountObserver: Sendable {
         let identityPath = anchor == expandTilde("~/.claude")
             ? expandTilde("~/.claude.json")
             : anchor + "/.claude.json"
-        // Attribute the state-file identity only when an account-bound credential footprint backs
-        // it. An ambient token carries no identity and can outlive an old state file, so the state
-        // file alone must never lend that token a stale account name.
-        let credentialFileUsable: Bool?
-        do {
-            if let text = try files.readTextIfPresent(anchor + "/.credentials.json") {
-                credentialFileUsable = ClaudeAuthStore.parseUsableCredentials(text) != nil
-            } else {
-                credentialFileUsable = false
-            }
-        } catch {
-            credentialFileUsable = nil
-        }
-        let keychainUsability = ClaudeAuthStore.standardKeychainServiceCandidates(
-            environment: environment,
-            configDirOverride: configDirOverride
-        ).flatMap { service -> [Bool?] in
-            // Exact item first. When it is unreadable, STOP: the service-wide read is keyed
-            // `(service, nil)`, so it neither waits on the exact item's flight nor sees its
-            // breaker — it would just issue another `SecItemCopyMatching` against the very item
-            // that was protected, which is the containment `ClaudeAuthStore` already enforces.
-            let currentUser = keychain.readGenericPasswordForCurrentUserWithoutUserInteraction(service: service)
-            guard currentUser != .unavailable else {
-                return [Self.claudeKeychainCredentialUsability(currentUser)]
-            }
-            return [
-                currentUser,
-                keychain.readGenericPasswordWithoutUserInteraction(service: service),
-            ].map(Self.claudeKeychainCredentialUsability)
-        }
+
+        // Read the state file first: when it names an account and no ambient OAuth token is set,
+        // credential-file and Keychain probes are unused, avoiding two `/usr/bin/security` spawns.
         let text: String?
         do {
             text = try files.readTextIfPresent(identityPath)
         } catch {
             return .unresolved(reason: "identity file unreadable: \(error.localizedDescription)")
         }
+
+        // Lazy credential-footprint check: only needed when the state file is absent or an ambient
+        // token could mask a missing account-bound credential.
+        func probeCredentialFootprint() -> (fileUsable: Bool?, keychainUsability: [Bool?]) {
+            let credentialFileUsable: Bool?
+            do {
+                if let text = try files.readTextIfPresent(anchor + "/.credentials.json") {
+                    credentialFileUsable = ClaudeAuthStore.parseUsableCredentials(text) != nil
+                } else {
+                    credentialFileUsable = false
+                }
+            } catch {
+                credentialFileUsable = nil
+            }
+            if credentialFileUsable == true {
+                return (true, [])
+            }
+            let keychainUsability = ClaudeAuthStore.standardKeychainServiceCandidates(
+                environment: environment,
+                configDirOverride: configDirOverride
+            ).flatMap { service -> [Bool?] in
+                // Exact item first. When it is unreadable, STOP: the service-wide read is keyed
+                // `(service, nil)`, so it neither waits on the exact item's flight nor sees its
+                // breaker — it would just issue another `SecItemCopyMatching` against the very item
+                // that was protected, which is the containment `ClaudeAuthStore` already enforces.
+                let currentUser = keychain.readGenericPasswordForCurrentUserWithoutUserInteraction(service: service)
+                let currentUsable = Self.claudeKeychainCredentialUsability(currentUser)
+                if currentUser == .unavailable || currentUsable == true {
+                    return [currentUsable]
+                }
+                return [
+                    currentUsable,
+                    Self.claudeKeychainCredentialUsability(
+                        keychain.readGenericPasswordWithoutUserInteraction(service: service)
+                    ),
+                ]
+            }
+            return (credentialFileUsable, keychainUsability)
+        }
+
         guard let text else {
             // No state file. File or keychain credentials without it can't be attributed. Keychain
             // validation forbids UI, so this launch path never opens an authorization prompt.
+            let (credentialFileUsable, keychainUsability) = probeCredentialFootprint()
             if credentialFileUsable == true || keychainUsability.contains(true) {
                 return .unresolved(reason: "credentials present but no identity file")
             }
@@ -148,17 +261,19 @@ struct DefaultAccountObserver: Sendable {
             }
             return .absent
         }
-        guard let parsed = try? JSONDecoder().decode(ClaudeStateFile.self, from: Data(text.utf8)),
-              let account = parsed.oauthAccount,
+        guard let account = ClaudeStateFile.decodeOAuthAccount(from: text),
               let key = Self.claudeIdentityKey(account)
         else {
             return .unresolved(reason: "identity file present but names no account")
         }
-        if hasAmbientClaudeToken, credentialFileUsable != true, !keychainUsability.contains(true) {
-            if credentialFileUsable == nil || keychainUsability.contains(where: { $0 == nil }) {
-                return .unresolved(reason: "credential presence unverifiable")
+        if hasAmbientClaudeToken {
+            let (credentialFileUsable, keychainUsability) = probeCredentialFootprint()
+            if credentialFileUsable != true, !keychainUsability.contains(true) {
+                if credentialFileUsable == nil || keychainUsability.contains(where: { $0 == nil }) {
+                    return .unresolved(reason: "credential presence unverifiable")
+                }
+                return .absent
             }
-            return .absent
         }
         return .resolved(identityKey: key, label: Self.claudeIdentityLabel(account), anchor: anchor)
     }

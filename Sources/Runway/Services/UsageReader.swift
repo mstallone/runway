@@ -37,20 +37,136 @@ public struct UsageReader {
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
-        // Warm login-shell capture off-main before account discovery so CLI invocations without
-        // shell exports or a persisted snapshot resolve the same homes for both identity and usage.
-        // Skipped when tests inject mock providers.
-        if providersOverride == nil {
-            await Task.detached(priority: .userInitiated) {
-                _ = LoginShellEnvironment.shared.ensureCaptured()
-            }.value
+        let loaded = try await load(providerID: requestedProviderID, force: force)
+        let state = LocalUsageAPI.State(
+            enabledOrderedIDs: loaded.enabledOrderedIDs,
+            knownIDs: loaded.knownIDs,
+            snapshots: loaded.snapshots,
+            limitDescriptors: loaded.registry.limitDescriptorsByProvider,
+            errors: loaded.errors
+        )
+        .resolvingDisplayNames(loaded.accountTitles)
+        let path = loaded.requestedToken.map { "/v1/limits/\($0)" } ?? "/v1/limits"
+        let response = LocalUsageAPI.respond(method: "GET", path: path, state: state)
+        guard let data = response.body else {
+            // Unreachable in practice: the token was validated above and the limits routes always
+            // produce a body for a known token. Fail loudly rather than print nothing.
+            throw UsageReaderError.refreshFailed(loaded.warnings.first ?? "local read produced no data")
         }
+        return UsageReadResult(data: data, warnings: loaded.warnings)
+    }
+
+    public func readDashboard(
+        providerID requestedProviderID: String? = nil,
+        force: Bool = false
+    ) async throws -> TerminalDashboardSession {
+        let loaded = try await load(providerID: requestedProviderID, force: force)
+        let dataStore: WidgetDataStore
+        if let refreshedStore = loaded.refreshedDataStore {
+            dataStore = refreshedStore
+        } else {
+            let store = WidgetDataStore(
+                registry: loaded.registry,
+                providers: loaded.providers,
+                cache: loaded.cache,
+                defaults: defaults,
+                isProviderEnabled: loaded.includesProvider,
+                providerIdentityKeys: loaded.accountAssembly.identityKeysByCard,
+                providersRejectingAccountStampedCache: loaded.accountAssembly.cardsRejectingAccountStampedCache,
+                preloadedSnapshots: loaded.snapshots
+            )
+            store.providerErrors = loaded.errors
+            dataStore = store
+        }
+
+        let persistence = LayoutPersistence(defaults: defaults, storageKey: LayoutPersistence.defaultStorageKey)
+        let registryProviderIDs = loaded.registry.providers.map(\.id)
+        let layout = LayoutBootstrap.load(
+            registry: loaded.registry,
+            persistence: persistence,
+            defaults: LayoutDefaultSet(
+                metricIDs: DefaultLayout.translatedForAccountCards(DefaultLayout.metricIDs, providerIDs: registryProviderIDs),
+                migrationBaselineMetricIDs: DefaultLayout.migrationBaselineMetricIDs,
+                pinnedMetricIDs: DefaultLayout.translatedForAccountCards(DefaultLayout.pinnedMetricIDs, providerIDs: registryProviderIDs),
+                expandedMetricIDs: DefaultLayout.translatedForAccountCards(DefaultLayout.expandedMetricIDs, providerIDs: registryProviderIDs)
+            )
+        )
+
+        let groups = buildProviderGroups(
+            orderedProviderIDs: loaded.enabledOrderedIDs,
+            registry: loaded.registry,
+            placed: layout.placed,
+            metricOrderByProvider: layout.metricOrderByProvider,
+            expandedMetricIDs: layout.expandedMetricIDs,
+            dataStore: dataStore
+        )
+
+        var customLabels: [String: String] = [:]
+        for cardID in loaded.enabledOrderedIDs {
+            if let label = loaded.accountsStore.record(backingCardID: cardID)?.customLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !label.isEmpty {
+                customLabels[cardID] = label
+            }
+        }
+
+        // The terminal dashboard always groups multi-account providers together, independent of the
+        // menu-bar popover's `groupAccountsByProvider` preference.
+        return TerminalDashboardSession(
+            defaults: defaults,
+            registry: loaded.registry,
+            dataStore: dataStore,
+            enabledOrderedIDs: loaded.enabledOrderedIDs,
+            staleAccountStampIDs: loaded.staleAccountStampIDs,
+            groups: groups,
+            expandedMetricIDs: layout.expandedMetricIDs,
+            accountTitles: loaded.accountTitles,
+            customLabels: customLabels,
+            groupAccountsByProvider: true,
+            warnings: loaded.warnings,
+            flushesLogScanCaches: providersOverride == nil
+        )
+    }
+
+    private struct LoadedRead {
+        let requestedToken: String?
+        let accountsStore: ProviderAccountsStore
+        let accountAssembly: ProviderAccountAssembly
+        let providers: [ProviderRuntime]
+        let registry: WidgetRegistry
+        let knownIDs: Set<String>
+        let enabledOrderedIDs: [String]
+        let staleAccountStampIDs: Set<String>
+        let includesProvider: @MainActor (String) -> Bool
+        let cache: ProviderSnapshotCache
+        let snapshots: [String: ProviderSnapshot]
+        let errors: [String: String]
+        let warnings: [String]
+        let accountTitles: [String: String]
+        let refreshedDataStore: WidgetDataStore?
+    }
+
+    private func load(providerID requestedProviderID: String?, force: Bool) async throws -> LoadedRead {
+        // Pin `ShellEnvironmentSnapshotStore.launchSnapshot` to the app's `defaults` suite so
+        // identity discovery and every provider's `ProcessEnvironmentReader` read the exact same
+        // home overrides. Only spawn a login-shell capture when no persisted app snapshot exists yet.
+        if providersOverride == nil {
+            let persisted = ShellEnvironmentSnapshotStore.pinLaunchSnapshot(from: defaults)
+            if persisted == nil {
+                await Task.detached(priority: .userInitiated) {
+                    _ = LoginShellEnvironment.shared.ensureCaptured()
+                }.value
+            }
+        }
+        let requestedToken = requestedProviderID?.lowercased()
+        let familiesFilter: Set<String>? = requestedToken.map { [ProviderAccountID.family(of: $0)] }
         let accountsStore = ProviderAccountsStore(defaults: defaults)
         let accountAssembly = providersOverride == nil
             ? await ProviderAccountAssembly.make(
                 defaults: defaults,
                 accountsStore: accountsStore,
-                waitsForLoginShell: false
+                waitsForLoginShell: false,
+                familiesFilter: familiesFilter,
+                useCache: !force
             )
             : ProviderAccountAssembly(identityKeysByCard: [:])
         let providers = providersOverride ?? ProviderCatalog.make(
@@ -71,7 +187,6 @@ public struct UsageReader {
         // naming all of that family's cards — mirroring the local HTTP API exactly (see
         // `LocalUsageAPI.State.matchingCardIDs`). Never resolved from runtime state: the same
         // request names the same cards no matter who is logged in or what's enabled.
-        let requestedToken = requestedProviderID?.lowercased()
         let matchedIDs: Set<String>? = requestedToken.map { token in
             knownIDs.filter { $0 == token || ProviderAccountID.family(of: $0) == token }
         }
@@ -118,7 +233,7 @@ public struct UsageReader {
             .filter { providerID, _ in !staleAccountStampIDs.contains(providerID) }
         let savedOrder = LayoutPersistence(
             defaults: defaults,
-            storageKey: "runway.layout.v1"
+            storageKey: LayoutPersistence.defaultStorageKey
         ).loadProviderOrder() ?? []
         let orderedIDs = registry.orderedProviderIDs(savedOrder: savedOrder)
         let enabledOrderedIDs = orderedIDs.filter(includesProvider)
@@ -139,6 +254,7 @@ public struct UsageReader {
         var snapshots = cachedSnapshots
         var warnings: [String] = []
         var errors: [String: String] = [:]
+        var refreshedDataStore: WidgetDataStore?
 
         if needsRefresh {
             let dataStore = WidgetDataStore(
@@ -166,28 +282,77 @@ public struct UsageReader {
             errors = dataStore.providerErrors
             warnings = orderedIDs
                 .compactMap { id in errors[id].map { "\(id): \($0)" } }
+            refreshedDataStore = dataStore
         }
 
         // CLI output is human-read: resolve card titles against the persisted account registry so
         // renames show, matching the app's UI and HTTP API. Injected-provider tests use their own
         // defaults suite, so this is a no-op there.
         let accountTitles = accountsStore.resolvedDisplayNamesByCardID
-        let state = LocalUsageAPI.State(
-            enabledOrderedIDs: enabledOrderedIDs,
+        return LoadedRead(
+            requestedToken: requestedToken,
+            accountsStore: accountsStore,
+            accountAssembly: accountAssembly,
+            providers: providers,
+            registry: registry,
             knownIDs: knownIDs,
+            enabledOrderedIDs: enabledOrderedIDs,
+            staleAccountStampIDs: staleAccountStampIDs,
+            includesProvider: includesProvider,
+            cache: cache,
             snapshots: snapshots,
-            limitDescriptors: registry.limitDescriptorsByProvider,
-            errors: errors
+            errors: errors,
+            warnings: warnings,
+            accountTitles: accountTitles,
+            refreshedDataStore: refreshedDataStore
         )
-        .resolvingDisplayNames(accountTitles)
-        let path = requestedToken.map { "/v1/limits/\($0)" } ?? "/v1/limits"
-        let response = LocalUsageAPI.respond(method: "GET", path: path, state: state)
-        guard let data = response.body else {
-            // Unreachable in practice: the token was validated above and the limits routes always
-            // produce a body for a known token. Fail loudly rather than print nothing.
-            throw UsageReaderError.refreshFailed(warnings.first ?? "local read produced no data")
+    }
+
+    /// Mirrors `LayoutStore.displayGroups(matching:)` read-only without persisting any layout changes.
+    private func buildProviderGroups(
+        orderedProviderIDs: [String],
+        registry: WidgetRegistry,
+        placed: [PlacedWidget],
+        metricOrderByProvider: [String: [String]],
+        expandedMetricIDs: Set<String>,
+        dataStore: WidgetDataStore
+    ) -> [ProviderGroup] {
+        let enabledSet = Set(orderedProviderIDs)
+        var widgetsByProvider: [String: [String: PlacedWidget]] = [:]
+        for widget in placed {
+            guard let providerID = registry.descriptor(id: widget.descriptorID)?.providerID,
+                  enabledSet.contains(providerID)
+            else { continue }
+            if widgetsByProvider[providerID]?[widget.descriptorID] == nil {
+                widgetsByProvider[providerID, default: [:]][widget.descriptorID] = widget
+            }
         }
-        return UsageReadResult(data: data, warnings: warnings)
+
+        return orderedProviderIDs.compactMap { providerID in
+            guard let provider = registry.provider(id: providerID) else { return nil }
+            let widgetsByDescriptor = widgetsByProvider[providerID] ?? [:]
+            let metricOrder = metricOrderByProvider[providerID]
+                ?? registry.descriptors(for: providerID).map(\.id)
+            let placedForProvider = metricOrder.compactMap { widgetsByDescriptor[$0] }
+            let sourceWidgets: [PlacedWidget]
+            if !placedForProvider.isEmpty {
+                sourceWidgets = placedForProvider
+            } else {
+                // If an explicitly requested provider had no placed widgets in layout, fall back to its
+                // registry descriptors so `runway <provider>` still renders its metrics.
+                sourceWidgets = registry.descriptors(for: providerID).map { PlacedWidget(descriptorID: $0.id) }
+            }
+            let applicable = sourceWidgets.filter { widget in
+                registry.descriptor(id: widget.descriptorID).map(dataStore.isMetricApplicable) ?? false
+            }
+            guard !applicable.isEmpty else { return nil }
+            let always = applicable.filter { !expandedMetricIDs.contains($0.descriptorID) }
+            let expanded = applicable.filter { expandedMetricIDs.contains($0.descriptorID) }
+            if always.isEmpty {
+                return ProviderGroup(provider: provider, alwaysShownWidgets: expanded, expandedWidgets: [])
+            }
+            return ProviderGroup(provider: provider, alwaysShownWidgets: always, expandedWidgets: expanded)
+        }
     }
 
 }
