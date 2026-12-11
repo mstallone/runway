@@ -10,6 +10,7 @@ struct DashboardRenderOptions: Sendable {
     var interactive: Bool
     var isRefreshing: Bool
     var spinnerFrame: Int
+    var refreshProgress: TerminalRefreshProgress?
     var statusMessage: String?
 
     init(
@@ -21,6 +22,7 @@ struct DashboardRenderOptions: Sendable {
         interactive: Bool = false,
         isRefreshing: Bool = false,
         spinnerFrame: Int = 0,
+        refreshProgress: TerminalRefreshProgress? = nil,
         statusMessage: String? = nil
     ) {
         self.width = width
@@ -31,6 +33,7 @@ struct DashboardRenderOptions: Sendable {
         self.interactive = interactive
         self.isRefreshing = isRefreshing
         self.spinnerFrame = spinnerFrame
+        self.refreshProgress = refreshProgress
         self.statusMessage = statusMessage
     }
 }
@@ -156,7 +159,13 @@ enum DashboardRenderer {
         var parts = coreParts
         if options.isRefreshing {
             let glyph = spinnerGlyphs[abs(options.spinnerFrame) % spinnerGlyphs.count]
-            parts.insert(palette.styled("\(glyph) Refreshing…", fg: TerminalPalette.sky, bold: true), at: 0)
+            let label: String
+            if let progress = options.refreshProgress, progress.total > 1 {
+                label = "\(glyph) Refreshing (\(progress.completed)/\(progress.total))…"
+            } else {
+                label = "\(glyph) Refreshing…"
+            }
+            parts.insert(palette.styled(label, fg: TerminalPalette.sky, bold: true), at: 0)
         } else if let custom = options.statusMessage, !custom.isEmpty {
             let coreWidth = TextMetrics.visibleWidth(coreParts.joined(separator: separator))
             let availableForNotice = rightBudget - coreWidth - (coreParts.isEmpty ? 0 : 3)

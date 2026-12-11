@@ -30,13 +30,16 @@ struct RunwayCLI {
                 let colorMode = ColorMode.detect(noColorFlag: arguments.noColor, isTTY: true)
                 let session = try await UsageReader(userDefaults: defaults).readDashboard(
                     providerID: arguments.providerID,
-                    force: arguments.force
+                    force: arguments.force,
+                    deferRefresh: true
                 )
                 let tui = await MainActor.run {
                     WatchTUI(
                         initialSession: session,
                         colorMode: colorMode,
-                        expandAll: arguments.showAll
+                        expandAll: arguments.showAll,
+                        refreshOnStart: session.needsInitialRefresh,
+                        initialForce: arguments.force
                     )
                 }
                 let exitCode = await tui.run()
@@ -69,8 +72,25 @@ struct RunwayCLI {
             let colorMode = ColorMode.detect(noColorFlag: arguments.noColor, isTTY: isTTY)
             let session = try await UsageReader(userDefaults: defaults).readDashboard(
                 providerID: arguments.providerID,
-                force: arguments.force
+                force: arguments.force,
+                deferRefresh: true
             )
+            let needsRefresh = await MainActor.run { session.needsInitialRefresh }
+            if needsRefresh {
+                let spinner = await MainActor.run {
+                    let indicator = TerminalLoadingSpinner(
+                        pendingTitles: session.pendingRefreshTitles,
+                        cachedLatestRefreshAt: session.cachedLatestRefreshAt,
+                        colorMode: colorMode
+                    )
+                    indicator.start()
+                    return indicator
+                }
+                _ = await session.performInitialRefresh(force: arguments.force) { progress in
+                    spinner.update(progress: progress)
+                }
+                await MainActor.run { spinner.stop() }
+            }
             let view = await MainActor.run { session.buildView() }
             let size = TerminalScreen.currentSize()
             let rendered = DashboardRenderer.render(

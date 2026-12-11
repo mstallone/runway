@@ -1,5 +1,17 @@
 import Foundation
 
+public struct TerminalRefreshProgress: Equatable, Sendable {
+    public let completed: Int
+    public let total: Int
+    public let lastFinishedTitle: String?
+
+    public init(completed: Int, total: Int, lastFinishedTitle: String? = nil) {
+        self.completed = completed
+        self.total = total
+        self.lastFinishedTitle = lastFinishedTitle
+    }
+}
+
 public enum TerminalDisplayMode: String, Equatable, Sendable {
     case used
     case remaining

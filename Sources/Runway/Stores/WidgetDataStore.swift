@@ -242,7 +242,11 @@ final class WidgetDataStore {
     /// `force` bypasses the snapshot cache; `interactive` marks a user-attended GUI action, the only
     /// context permitted to raise a Keychain approval prompt (kept separate from `force` so CLI and
     /// background retries never trigger credential UI).
-    func refreshAll(force: Bool = false, interactive: Bool = false) async {
+    func refreshAll(
+        force: Bool = false,
+        interactive: Bool = false,
+        onProviderFinished: (@MainActor (String, RefreshOutcome) -> Void)? = nil
+    ) async {
         let providerIDs = registry.providers.map(\.id).filter { isProviderEnabled($0) }
         if interactive {
             await prepareInteractiveRefreshIfNeeded(enabledProviderIDs: Set(providerIDs))
@@ -263,13 +267,15 @@ final class WidgetDataStore {
         }
         let tasks = providerIDs.map { providerID in
             Task {
-                await self.refresh(
+                let outcome = await self.refresh(
                     providerID: providerID,
                     force: force,
                     interactive: interactive,
                     notifyStateChange: false,
                     preclaimed: preclaimed.contains(providerID)
                 )
+                onProviderFinished?(providerID, outcome)
+                return outcome
             }
         }
         var outcomes: [RefreshOutcome] = []

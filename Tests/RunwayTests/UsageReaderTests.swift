@@ -396,6 +396,131 @@ final class UsageReaderTests: XCTestCase {
         XCTAssertEqual(box.rebuildCalls, [true, false])
     }
 
+    func testReadDashboardDeferredRefreshTracksPendingProvidersAndStreamsProgress() async throws {
+        let defaults = defaults()
+        let fresh = StubProvider(id: "fresh", displayName: "Fresh")
+        fresh.usedPercent = 15
+        let staleA = StubProvider(id: "stale-a", displayName: "Stale A")
+        staleA.refreshedAt = Date().addingTimeInterval(-RefreshSetting.interval - 120)
+        staleA.usedPercent = 40
+        let staleB = StubProvider(id: "stale-b", displayName: "Stale B")
+
+        let cache = ProviderSnapshotCache(userDefaults: defaults)
+        cache.store(await fresh.refresh())
+        cache.store(await staleA.refresh())
+        fresh.refreshCount = 0
+        staleA.refreshCount = 0
+        staleA.refreshedAt = Date()
+        staleA.usedPercent = 55
+        staleB.usedPercent = 70
+
+        let session = try await UsageReader(userDefaults: defaults, providers: [fresh, staleA, staleB])
+            .readDashboard(deferRefresh: true)
+
+        XCTAssertTrue(session.needsInitialRefresh)
+        XCTAssertEqual(session.pendingRefreshProviderIDs, ["stale-a", "stale-b"])
+        XCTAssertEqual(session.pendingRefreshTitles, ["Stale A", "Stale B"])
+        XCTAssertNotNil(session.cachedLatestRefreshAt)
+        // Nothing was refreshed over the network yet.
+        XCTAssertEqual(fresh.refreshCount, 0)
+        XCTAssertEqual(staleA.refreshCount, 0)
+        XCTAssertEqual(staleB.refreshCount, 0)
+
+        var progressEvents: [TerminalRefreshProgress] = []
+        let warnings = await session.performInitialRefresh(force: false) { progress in
+            progressEvents.append(progress)
+        }
+        XCTAssertTrue(warnings.isEmpty)
+        XCTAssertFalse(session.needsInitialRefresh)
+        XCTAssertEqual(fresh.refreshCount, 0)
+        XCTAssertEqual(staleA.refreshCount, 1)
+        XCTAssertEqual(staleB.refreshCount, 1)
+        XCTAssertEqual(progressEvents.map(\.completed), [1, 2])
+        XCTAssertEqual(progressEvents.map(\.total), [2, 2])
+
+        // Subsequent deferred read when everything is fresh reports no pending refresh.
+        let warmSession = try await UsageReader(userDefaults: defaults, providers: [fresh, staleA, staleB])
+            .readDashboard(deferRefresh: true)
+        XCTAssertFalse(warmSession.needsInitialRefresh)
+        XCTAssertTrue(warmSession.pendingRefreshProviderIDs.isEmpty)
+        XCTAssertNil(warmSession.cachedLatestRefreshAt)
+    }
+
+    func testDeferredRefreshCoversFailuresForceFilteredProviderAndRebuildProgress() async throws {
+        let defaults = defaults()
+        let fresh = StubProvider(id: "fresh", displayName: "Fresh")
+        let freshDate = Date().addingTimeInterval(-30)
+        fresh.refreshedAt = freshDate
+        let stale = StubProvider(id: "stale", displayName: "Stale")
+        let staleDate = Date().addingTimeInterval(-RefreshSetting.interval - 300)
+        stale.refreshedAt = staleDate
+
+        let cache = ProviderSnapshotCache(userDefaults: defaults)
+        cache.store(await fresh.refresh())
+        cache.store(await stale.refresh())
+        fresh.refreshCount = 0
+        stale.refreshCount = 0
+
+        // 1. `cachedLatestRefreshAt` reflects only pending stale providers, not fresh siblings;
+        //    and a provider failure still completes progress (`1/1`) and populates warnings.
+        stale.refreshError = "Network down"
+        let failingSession = try await UsageReader(userDefaults: defaults, providers: [fresh, stale])
+            .readDashboard(deferRefresh: true)
+        XCTAssertEqual(failingSession.pendingRefreshProviderIDs, ["stale"])
+        XCTAssertEqual(failingSession.cachedLatestRefreshAt?.timeIntervalSince1970 ?? 0, staleDate.timeIntervalSince1970, accuracy: 1)
+
+        var failProgress: [TerminalRefreshProgress] = []
+        let failWarnings = await failingSession.performInitialRefresh(force: false) { failProgress.append($0) }
+        XCTAssertEqual(failWarnings, ["stale: Network down"])
+        XCTAssertEqual(failProgress.map(\.completed), [1])
+        XCTAssertEqual(failProgress.map(\.total), [1])
+
+        // 2. `force: true` marks all enabled providers pending, even fresh ones.
+        stale.refreshError = nil
+        stale.refreshedAt = Date()
+        let forcedSession = try await UsageReader(userDefaults: defaults, providers: [fresh, stale])
+            .readDashboard(force: true, deferRefresh: true)
+        XCTAssertEqual(forcedSession.pendingRefreshProviderIDs, ["fresh", "stale"])
+
+        // 3. Single-provider filtered deferred read only marks that provider pending.
+        let filteredSession = try await UsageReader(userDefaults: defaults, providers: [fresh, stale])
+            .readDashboard(providerID: "stale", force: true, deferRefresh: true)
+        XCTAssertEqual(filteredSession.pendingRefreshProviderIDs, ["stale"])
+        var filteredProgress: [TerminalRefreshProgress] = []
+        let filteredWarnings = await filteredSession.performInitialRefresh(force: true) { filteredProgress.append($0) }
+        XCTAssertTrue(filteredWarnings.isEmpty)
+        XCTAssertEqual(filteredProgress.count, 1)
+        XCTAssertEqual(fresh.refreshCount, 0)
+
+        // 4. Non-rebuild `refresh(force: false, onProgress:)` counts only stale providers (not fresh cache hits).
+        let stale2 = StubProvider(id: "stale-2", displayName: "Stale 2")
+        stale2.refreshedAt = Date().addingTimeInterval(-RefreshSetting.interval - 60)
+        ProviderSnapshotCache(userDefaults: defaults).store(await stale2.refresh())
+        stale2.refreshCount = 0
+        stale2.refreshedAt = Date()
+        let inPlaceSession = try await UsageReader(userDefaults: defaults, providers: [fresh, stale2])
+            .readDashboard(deferRefresh: true)
+        var inPlaceProgress: [TerminalRefreshProgress] = []
+        _ = await inPlaceSession.refresh(force: false) { inPlaceProgress.append($0) }
+        XCTAssertEqual(inPlaceProgress.map(\.completed), [1])
+        XCTAssertEqual(inPlaceProgress.map(\.total), [1])
+
+        // 5. `rebuildAndAdopt` emits initial (0/N) followed by per-provider completion events.
+        let rebuildSession = try await UsageReader(
+            userDefaults: defaults,
+            providers: [fresh, stale],
+            validateAssemblyCache: { _, _ in .unchanged },
+            rebuildSession: { force in
+                try await UsageReader(userDefaults: defaults, providers: [fresh, stale])
+                    .readDashboard(force: force, deferRefresh: true)
+            }
+        ).readDashboard(deferRefresh: true)
+        var rebuildProgress: [TerminalRefreshProgress] = []
+        _ = await rebuildSession.refresh(force: true) { rebuildProgress.append($0) }
+        XCTAssertEqual(rebuildProgress.map(\.completed), [0, 1, 2])
+        XCTAssertEqual(rebuildProgress.map(\.total), [2, 2, 2])
+    }
+
     func testRunwayLoggingApplyLevelReadsSuiteLogLevel() throws {
         let defaults = defaults()
         defaults.set(LogLevelSetting.error.rawValue, forKey: LogLevelSetting.key)

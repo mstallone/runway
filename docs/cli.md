@@ -2,9 +2,9 @@
 
 Runway ships a `runway` command for both humans and scripts. It never launches or leaves the menu-bar app running.
 
-- **In a terminal (TTY):** `runway` renders a graphical dashboard with provider cards (always grouping multi-account providers together), smooth progress bars with pace markers, reset countdowns, exhausted-account rows, and usage trend charts.
+- **In a terminal (TTY):** `runway` renders a graphical dashboard with provider cards (always grouping multi-account providers together), smooth progress bars with pace markers, reset countdowns, exhausted-account rows, and usage trend charts. When cached data is missing, stale, or bypassed with `--force`, an interactive terminal displays a transient live loading indicator (`Refreshing N providers (done/total)…`) on stderr until the refresh completes and then renders the fresh dashboard.
 - **When piped or given `--json`:** `runway` prints the [`/v1/limits`](local-http-api.md#get-v1limits) JSON and exits. That output contains scalar limits and balances, not UI rows, colors, subtitles, charts, or spend-history tiles.
-- **Interactive live TUI (`--watch`):** opens a full-screen alternate-screen dashboard with live countdown ticks, automatic cache refreshes, card selection, On Demand expansion, and an Inspect drawer.
+- **Interactive live TUI (`--watch`):** opens a full-screen alternate-screen dashboard immediately (displaying cached cards while refreshing stale or forced providers in the background with live progress in the header), with live countdown ticks, automatic cache refreshes, card selection, On Demand expansion, and an Inspect drawer.
 
 ```sh
 runway                 # graphical dashboard in a terminal; /v1/limits JSON when piped
