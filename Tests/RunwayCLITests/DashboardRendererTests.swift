@@ -164,6 +164,124 @@ final class DashboardRendererTests: XCTestCase {
         )
     }
 
+    func testViewportScrollStepAdvancesPastShortCardsAndTraversesTallCards() {
+        let ranges = [
+            RenderedDashboard.CardRange(cardID: "c0", startLine: 0, endLine: 5),
+            RenderedDashboard.CardRange(cardID: "c1", startLine: 7, endLine: 12),
+            RenderedDashboard.CardRange(cardID: "c2", startLine: 14, endLine: 19),
+            RenderedDashboard.CardRange(cardID: "tall", startLine: 21, endLine: 45),
+            RenderedDashboard.CardRange(cardID: "c4", startLine: 47, endLine: 52),
+        ]
+        let budget = 16
+        let total = 54
+
+        // Starting on short card 0 at offset 0, stepping down moves both scrollOffset and selection
+        // so the next `adjust(...)` keeps the scrolled viewport instead of snapping back to 0.
+        let s1 = ViewportScroll.step(delta: 8, selectedIndex: 0, scrollOffset: 0, cardRanges: ranges, bodyBudget: budget, totalBodyLines: total)
+        XCTAssertGreaterThan(s1.scrollOffset, 0)
+        XCTAssertGreaterThan(s1.selectedIndex, 0)
+        XCTAssertEqual(
+            ViewportScroll.adjust(scrollOffset: s1.scrollOffset, selectedRange: ranges[s1.selectedIndex], bodyBudget: budget, totalBodyLines: total),
+            s1.scrollOffset
+        )
+
+        // Stepping down from the top of a tall card scrolls inside it until its bottom edge, then advances.
+        let tallStart = ViewportScroll.step(delta: 8, selectedIndex: 3, scrollOffset: 21, cardRanges: ranges, bodyBudget: budget, totalBodyLines: total)
+        XCTAssertEqual(tallStart, ViewportScroll.StepResult(selectedIndex: 3, scrollOffset: 29))
+        let tallBottom = ViewportScroll.step(delta: 8, selectedIndex: 3, scrollOffset: 29, cardRanges: ranges, bodyBudget: budget, totalBodyLines: total)
+        XCTAssertEqual(tallBottom, ViewportScroll.StepResult(selectedIndex: 3, scrollOffset: 30))
+        let pastTall = ViewportScroll.step(delta: 8, selectedIndex: 3, scrollOffset: 30, cardRanges: ranges, bodyBudget: budget, totalBodyLines: total)
+        XCTAssertEqual(pastTall.selectedIndex, 4)
+        XCTAssertEqual(pastTall.scrollOffset, 38)
+
+        // Stepping up from the last card returns to the tall card, scrolls back up to its top, then earlier cards.
+        let backToTall = ViewportScroll.step(delta: -8, selectedIndex: 4, scrollOffset: 38, cardRanges: ranges, bodyBudget: budget, totalBodyLines: total)
+        XCTAssertEqual(backToTall.selectedIndex, 3)
+        XCTAssertEqual(backToTall.scrollOffset, 30)
+        let backToTop = ViewportScroll.step(delta: -8, selectedIndex: 1, scrollOffset: 7, cardRanges: ranges, bodyBudget: budget, totalBodyLines: total)
+        XCTAssertEqual(backToTop.selectedIndex, 0)
+        XCTAssertEqual(backToTop.scrollOffset, 0)
+    }
+
+    func testViewportScrollStepEdgeCasesAndMonotonicityInvariants() {
+        // Empty ranges, zero budget, and out-of-range index never crash or overflow.
+        XCTAssertEqual(
+            ViewportScroll.step(delta: 4, selectedIndex: 0, scrollOffset: 0, cardRanges: [], bodyBudget: 10, totalBodyLines: 0),
+            ViewportScroll.StepResult(selectedIndex: 0, scrollOffset: 0)
+        )
+        let single = [RenderedDashboard.CardRange(cardID: "only", startLine: 0, endLine: 4)]
+        XCTAssertEqual(
+            ViewportScroll.step(delta: 4, selectedIndex: 99, scrollOffset: 0, cardRanges: single, bodyBudget: 10, totalBodyLines: 5),
+            ViewportScroll.StepResult(selectedIndex: 0, scrollOffset: 0)
+        )
+        XCTAssertEqual(
+            ViewportScroll.step(delta: 4, selectedIndex: 0, scrollOffset: 0, cardRanges: single, bodyBudget: 0, totalBodyLines: 5),
+            ViewportScroll.StepResult(selectedIndex: 0, scrollOffset: 0)
+        )
+
+        // Exact-height card (`cardHeight == bodyBudget`) and both peek branches.
+        let peekRanges = [
+            RenderedDashboard.CardRange(cardID: "c0", startLine: 0, endLine: 5),
+            RenderedDashboard.CardRange(cardID: "c1", startLine: 7, endLine: 11),
+            RenderedDashboard.CardRange(cardID: "c2", startLine: 13, endLine: 18),
+            RenderedDashboard.CardRange(cardID: "exact", startLine: 20, endLine: 29),
+            RenderedDashboard.CardRange(cardID: "c4", startLine: 31, endLine: 35),
+        ]
+        // Down peek: targetOffset=9 clips top of c1 (7..11), so c2 (13..18) fits cleanly inside 9..18.
+        let downPeek = ViewportScroll.step(delta: 9, selectedIndex: 0, scrollOffset: 0, cardRanges: peekRanges, bodyBudget: 10, totalBodyLines: 36)
+        XCTAssertEqual(downPeek, ViewportScroll.StepResult(selectedIndex: 2, scrollOffset: 9))
+        // Exact-height card (20..29, height 10 == budget 10) has no interior scroll and advances to c4.
+        let pastExact = ViewportScroll.step(delta: 5, selectedIndex: 3, scrollOffset: 20, cardRanges: peekRanges, bodyBudget: 10, totalBodyLines: 36)
+        XCTAssertEqual(pastExact.selectedIndex, 4)
+        // Last card at maxScroll stays clamped at last card.
+        let atBottom = ViewportScroll.step(delta: 5, selectedIndex: 4, scrollOffset: 26, cardRanges: peekRanges, bodyBudget: 10, totalBodyLines: 36)
+        XCTAssertEqual(atBottom, ViewportScroll.StepResult(selectedIndex: 4, scrollOffset: 26))
+
+        // Deterministic property check across varied card layouts: stepping down never moves backward,
+        // stepping up never moves forward, and `adjust` after `step` is always a fixed point.
+        var seed: UInt64 = 0x5EED_CAFE_1234_5678
+        func nextInt(_ upper: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(upper))
+        }
+        for _ in 0..<40 {
+            let count = 1 + nextInt(8)
+            var cursor = 0
+            var layout: [RenderedDashboard.CardRange] = []
+            for i in 0..<count {
+                let height = 2 + nextInt(20)
+                layout.append(.init(cardID: "c\(i)", startLine: cursor, endLine: cursor + height - 1))
+                cursor += height + 1
+            }
+            let total = cursor
+            let budget = 2 + nextInt(18)
+            let startIdx = nextInt(count)
+            let startOffset = ViewportScroll.adjust(
+                scrollOffset: nextInt(max(1, total)),
+                selectedRange: layout[startIdx],
+                bodyBudget: budget,
+                totalBodyLines: total
+            )
+            let delta = 1 + nextInt(max(1, budget))
+
+            let down = ViewportScroll.step(delta: delta, selectedIndex: startIdx, scrollOffset: startOffset, cardRanges: layout, bodyBudget: budget, totalBodyLines: total)
+            XCTAssertGreaterThanOrEqual(down.selectedIndex, startIdx)
+            XCTAssertGreaterThanOrEqual(down.scrollOffset, startOffset)
+            XCTAssertEqual(
+                ViewportScroll.adjust(scrollOffset: down.scrollOffset, selectedRange: layout[down.selectedIndex], bodyBudget: budget, totalBodyLines: total),
+                down.scrollOffset
+            )
+
+            let up = ViewportScroll.step(delta: -delta, selectedIndex: startIdx, scrollOffset: startOffset, cardRanges: layout, bodyBudget: budget, totalBodyLines: total)
+            XCTAssertLessThanOrEqual(up.selectedIndex, startIdx)
+            XCTAssertLessThanOrEqual(up.scrollOffset, startOffset)
+            XCTAssertEqual(
+                ViewportScroll.adjust(scrollOffset: up.scrollOffset, selectedRange: layout[up.selectedIndex], bodyBudget: budget, totalBodyLines: total),
+                up.scrollOffset
+            )
+        }
+    }
+
     func testNarrowTerminalRendersCompactFallbackWithinWidth() {
         let rendered = DashboardRenderer.render(
             sampleDashboard(),

@@ -3,40 +3,6 @@ import Dispatch
 import Foundation
 import Runway
 
-/// Pure viewport scroll helper tested independently of live terminal I/O.
-enum ViewportScroll {
-    /// Adjusts `scrollOffset` so `selectedRange` is visible without oscillating when a single card
-    /// is taller than `bodyBudget`.
-    static func adjust(
-        scrollOffset: Int,
-        selectedRange: RenderedDashboard.CardRange?,
-        bodyBudget: Int,
-        totalBodyLines: Int
-    ) -> Int {
-        guard bodyBudget > 0 else { return 0 }
-        var next = scrollOffset
-        if let range = selectedRange {
-            let cardHeight = range.endLine - range.startLine + 1
-            if cardHeight >= bodyBudget {
-                // Tall card: clamp within its top..bottom window so manual scroll reaches its final
-                // lines without resetting to the top or oscillating across renders.
-                let maxCardScroll = range.endLine - bodyBudget + 1
-                if next < range.startLine {
-                    next = range.startLine
-                } else if next > maxCardScroll {
-                    next = maxCardScroll
-                }
-            } else if range.startLine < next {
-                next = range.startLine
-            } else if range.endLine >= next + bodyBudget {
-                next = range.endLine - bodyBudget + 1
-            }
-        }
-        let maxScroll = max(0, totalBodyLines - bodyBudget)
-        return min(max(0, next), maxScroll)
-    }
-}
-
 @MainActor
 final class WatchTUI {
     private enum Event: Sendable {
@@ -56,6 +22,9 @@ final class WatchTUI {
     private var expandAll: Bool
     private var selectedIndex: Int = 0
     private var scrollOffset: Int = 0
+    private var lastCardRanges: [RenderedDashboard.CardRange] = []
+    private var lastBodyBudget: Int = 0
+    private var lastTotalBodyLines: Int = 0
     private var showInspect: Bool = false
     private var inspectScrollOffset: Int = 0
     private var inspectIsScrollable: Bool = false
@@ -189,18 +158,10 @@ final class WatchTUI {
             statusMessage = nil
 
         case .ctrlD, .char("]"):
-            if showInspect && inspectIsScrollable {
-                inspectScrollOffset += 3
-            } else {
-                scrollOffset += 4
-            }
+            stepScroll(direction: 1)
 
         case .ctrlU, .char("["):
-            if showInspect && inspectIsScrollable {
-                inspectScrollOffset = max(0, inspectScrollOffset - 3)
-            } else {
-                scrollOffset = max(0, scrollOffset - 4)
-            }
+            stepScroll(direction: -1)
 
         case .pageUp:
             let nextIndex = max(0, selectedIndex - 5)
@@ -267,6 +228,27 @@ final class WatchTUI {
             break
         }
         return false
+    }
+
+    private func stepScroll(direction: Int) {
+        if showInspect && inspectIsScrollable {
+            inspectScrollOffset = max(0, inspectScrollOffset + direction * 3)
+            return
+        }
+        let step = lastBodyBudget <= 4 ? max(1, lastBodyBudget) : max(4, lastBodyBudget / 2)
+        let result = ViewportScroll.step(
+            delta: direction * step,
+            selectedIndex: selectedIndex,
+            scrollOffset: scrollOffset,
+            cardRanges: lastCardRanges,
+            bodyBudget: lastBodyBudget,
+            totalBodyLines: lastTotalBodyLines
+        )
+        if result.selectedIndex != selectedIndex {
+            selectedIndex = result.selectedIndex
+            inspectScrollOffset = 0
+        }
+        scrollOffset = result.scrollOffset
     }
 
     private func startRefresh(forced: Bool, continuation: AsyncStream<Event>.Continuation) {
@@ -349,6 +331,9 @@ final class WatchTUI {
             bodyBudget: bodyBudget,
             totalBodyLines: rendered.bodyLines.count
         )
+        lastCardRanges = rendered.cardRanges
+        lastBodyBudget = bodyBudget
+        lastTotalBodyLines = rendered.bodyLines.count
 
         let visibleBody: [String]
         if bodyBudget == 0 || rendered.bodyLines.isEmpty {
