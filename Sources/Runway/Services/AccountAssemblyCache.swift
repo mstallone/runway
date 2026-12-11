@@ -3,10 +3,12 @@ import Foundation
 
 /// Short-lived, `lstat`-fingerprinted cache for `ProviderAccountAssembly` used by warm CLI reads.
 ///
-/// Validates environment overrides, `ProviderAccountsStore` state, `~` / `~/.config` directory
-/// mtimes, every observed identity/credential file, and `~/Library/Keychains/login.keychain-db` via
-/// fast POSIX `lstat(2)` (~0.1 ms total) before returning a cached assembly. Any change — account
-/// login/logout, added dot-dir, Keychain update, or TTL expiry — falls back to live discovery.
+/// Validates environment overrides, `ProviderAccountsStore` state, the set of candidate dot-dirs
+/// in `~` and subdirs in `~/.config`, every observed identity/credential file (including symlink
+/// targets), and `~/Library/Keychains/login.keychain-db` before returning a cached assembly. Any
+/// relevant change — account login/logout, added/removed candidate directory, Keychain update, or
+/// TTL expiry — falls back to live discovery while unrelated top-level files in `~` (such as shell
+/// history) leave the cache warm.
 struct AccountAssemblyCache {
     static let storageKey = "runway.accountAssemblyCache.v1"
     static let defaultTTL: TimeInterval = RefreshSetting.interval
@@ -82,12 +84,20 @@ struct AccountAssemblyCache {
         var receivesPiUsage: Bool
     }
 
+    struct PreDiscoverySnapshot: Sendable {
+        let candidateDirPaths: [String]
+        let stamps: [FileStatStamp]
+    }
+
     struct Entry: Codable, Equatable, Sendable {
         var cachedAt: Date
         var envFingerprint: [String: String]
         /// Presence-only flag for `CLAUDE_CODE_OAUTH_TOKEN` — never persist the token value itself.
         var hasAmbientClaudeToken: Bool
         var accountsHash: UInt64
+        /// Sorted candidate dot-dirs in `~` and subdirs in `~/.config` so adding/removing a
+        /// candidate home invalidates the cache without unrelated top-level files in `~` doing so.
+        var candidateDirPaths: [String]
         var watchedStats: [FileStatStamp]
         var identityKeysByCard: [String: String]
         var cardsRejectingAccountStampedCache: [String]
@@ -143,6 +153,7 @@ struct AccountAssemblyCache {
         guard entry.envFingerprint == Self.captureEnvironment(environment) else { return nil }
         guard entry.hasAmbientClaudeToken == Self.hasAmbientClaudeToken(environment) else { return nil }
         guard entry.accountsHash == Self.accountsStateHash(defaults: defaults) else { return nil }
+        guard entry.candidateDirPaths == currentCandidateDirPaths() else { return nil }
 
         for stamp in entry.watchedStats {
             guard FileStatStamp.capture(path: stamp.path) == stamp else { return nil }
@@ -198,10 +209,13 @@ struct AccountAssemblyCache {
         )
     }
 
-    /// Captures stamps for baseline watched paths prior to live discovery so `store` can detect
-    /// concurrent file/directory mutations during the discovery window (TOCTOU guard).
-    func capturePreDiscoveryStamps(environment: EnvironmentReading) -> [FileStatStamp] {
-        collectBaselinePaths(environment: environment).map(FileStatStamp.capture)
+    /// Captures candidate directories and stamps for baseline watched paths prior to live discovery
+    /// so `store` can detect concurrent file/directory mutations during the discovery window.
+    func capturePreDiscoveryStamps(environment: EnvironmentReading) -> PreDiscoverySnapshot {
+        let candidateDirs = currentCandidateDirPaths()
+        let stamps = collectBaselinePaths(environment: environment, candidateDirPaths: candidateDirs)
+            .map(FileStatStamp.capture)
+        return PreDiscoverySnapshot(candidateDirPaths: candidateDirs, stamps: stamps)
     }
 
     @MainActor
@@ -209,20 +223,33 @@ struct AccountAssemblyCache {
         _ assembly: ProviderAccountAssembly,
         environment: EnvironmentReading,
         activeAccountRecordIDs: Set<String> = [],
-        preDiscoveryStamps: [FileStatStamp]? = nil
+        preDiscoveryStamps: PreDiscoverySnapshot? = nil
     ) {
+        let candidateDirs = currentCandidateDirPaths()
+        var reusedStampsByPath: [String: FileStatStamp] = [:]
         if let preDiscoveryStamps {
-            for stamp in preDiscoveryStamps {
+            guard candidateDirs == preDiscoveryStamps.candidateDirPaths else { return }
+            reusedStampsByPath.reserveCapacity(preDiscoveryStamps.stamps.count)
+            for stamp in preDiscoveryStamps.stamps {
                 guard FileStatStamp.capture(path: stamp.path) == stamp else { return }
+                reusedStampsByPath[stamp.path] = stamp
             }
         }
-        let watchedPaths = collectWatchedPaths(assembly: assembly, environment: environment)
+        let watchedPaths = collectWatchedPaths(
+            assembly: assembly,
+            environment: environment,
+            candidateDirPaths: candidateDirs
+        )
+        let watchedStats = watchedPaths.map { path in
+            reusedStampsByPath[path] ?? FileStatStamp.capture(path: path)
+        }
         let entry = Entry(
             cachedAt: now(),
             envFingerprint: Self.captureEnvironment(environment),
             hasAmbientClaudeToken: Self.hasAmbientClaudeToken(environment),
             accountsHash: Self.accountsStateHash(defaults: defaults),
-            watchedStats: watchedPaths.map(FileStatStamp.capture),
+            candidateDirPaths: candidateDirs,
+            watchedStats: watchedStats,
             identityKeysByCard: assembly.identityKeysByCard,
             cardsRejectingAccountStampedCache: Array(assembly.cardsRejectingAccountStampedCache).sorted(),
             claudeCards: assembly.claudeCards.map {
@@ -252,35 +279,53 @@ struct AccountAssemblyCache {
         }
     }
 
-    private func collectBaselinePaths(environment: EnvironmentReading) -> [String] {
+    private func currentCandidateDirPaths() -> [String] {
+        let homeURL = homeDirectory()
+        var dirs = FastDirectoryScan.subdirectories(of: homeURL)
+            .filter { $0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != ".config" }
+            .map(\.path)
+        dirs += FastDirectoryScan.subdirectories(of: homeURL.appendingPathComponent(".config"))
+            .map(\.path)
+        return dirs.sorted()
+    }
+
+    private func collectBaselinePaths(
+        environment: EnvironmentReading,
+        candidateDirPaths: [String]
+    ) -> [String] {
         let homeURL = homeDirectory()
         let home = homeURL.path
         var paths: [String] = [
-            home,
-            "\(home)/.config",
             "\(home)/Library/Keychains/login.keychain-db",
             "\(home)/.claude.json",
             "\(home)/.claude/.credentials.json",
             "\(home)/.codex/auth.json",
+            "\(home)/.codex/config.toml",
+            "\(home)/.codex/sessions",
             "\(home)/.config/codex/auth.json",
+            "\(home)/.config/codex/config.toml",
+            "\(home)/.config/codex/sessions",
+            "\(home)/.config/.claude.json",
+            "\(home)/.config/.credentials.json",
+            "\(home)/.config/auth.json",
+            "\(home)/.config/config.toml",
+            "\(home)/.config/sessions",
         ]
 
-        // Watch every candidate dot-dir in `~` and subdir in `~/.config`, plus their identity and
-        // credential files (even if currently absent or rejected) so both file creation and
-        // in-place rewrites immediately invalidate the cache.
-        var candidateDirs = FastDirectoryScan.subdirectories(of: homeURL)
-            .filter { $0.lastPathComponent.hasPrefix(".") }
-        candidateDirs += FastDirectoryScan.subdirectories(of: homeURL.appendingPathComponent(".config"))
-        for dir in candidateDirs {
-            paths.append(dir.path)
-            paths.append("\(dir.path)/.claude.json")
-            paths.append("\(dir.path)/.credentials.json")
-            paths.append("\(dir.path)/auth.json")
+        // Stamp only the specific identity/credential markers discovery reads inside each
+        // candidate dir (never the directory mtime itself), so unrelated temp/cache/history files
+        // inside `~/.cache`, `~/.swiftpm`, `~/.codex`, etc. leave the cache warm while any
+        // relevant marker creation, deletion, or in-place edit invalidates immediately.
+        for dirPath in candidateDirPaths {
+            paths.append("\(dirPath)/.claude.json")
+            paths.append("\(dirPath)/.credentials.json")
+            paths.append("\(dirPath)/auth.json")
+            paths.append("\(dirPath)/config.toml")
+            paths.append("\(dirPath)/sessions")
         }
         if let rawXDG = environment.value(for: "XDG_CONFIG_HOME")?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawXDG.isEmpty {
             let xdg = expandTilde(rawXDG, home: home)
-            paths.append("\(xdg)/claude")
             paths.append("\(xdg)/claude/.claude.json")
             paths.append("\(xdg)/claude/.credentials.json")
         }
@@ -289,7 +334,6 @@ struct AccountAssemblyCache {
            !rawClaude.isEmpty {
             for part in rawClaude.split(separator: ",") {
                 let expanded = expandTilde(part.trimmingCharacters(in: .whitespaces), home: home)
-                paths.append(expanded)
                 paths.append("\(expanded)/.claude.json")
                 paths.append("\(expanded)/.credentials.json")
             }
@@ -298,8 +342,9 @@ struct AccountAssemblyCache {
            !rawCodex.isEmpty {
             for part in rawCodex.split(separator: ",") {
                 let expanded = expandTilde(part.trimmingCharacters(in: .whitespaces), home: home)
-                paths.append(expanded)
                 paths.append("\(expanded)/auth.json")
+                paths.append("\(expanded)/config.toml")
+                paths.append("\(expanded)/sessions")
             }
         }
         var seen = Set<String>()
@@ -308,31 +353,31 @@ struct AccountAssemblyCache {
 
     private func collectWatchedPaths(
         assembly: ProviderAccountAssembly,
-        environment: EnvironmentReading
+        environment: EnvironmentReading,
+        candidateDirPaths: [String]
     ) -> [String] {
-        var paths = collectBaselinePaths(environment: environment)
+        var paths = collectBaselinePaths(environment: environment, candidateDirPaths: candidateDirPaths)
 
         for root in assembly.defaultClaudeExtraLogRoots {
-            paths.append(root.path)
             paths.append("\(root.path)/.claude.json")
             paths.append("\(root.path)/.credentials.json")
         }
         for card in assembly.claudeCards {
-            paths.append(card.configDirPath)
             paths.append("\(card.configDirPath)/.claude.json")
             paths.append("\(card.configDirPath)/.credentials.json")
             for root in card.extraLogRoots {
-                paths.append(root.path)
                 paths.append("\(root.path)/.claude.json")
                 paths.append("\(root.path)/.credentials.json")
             }
         }
         for card in assembly.codexCards {
-            paths.append(card.credentialHomePath)
             paths.append("\(card.credentialHomePath)/auth.json")
+            paths.append("\(card.credentialHomePath)/config.toml")
+            paths.append("\(card.credentialHomePath)/sessions")
             for root in card.logRoots {
-                paths.append(root.path)
                 paths.append("\(root.path)/auth.json")
+                paths.append("\(root.path)/config.toml")
+                paths.append("\(root.path)/sessions")
             }
         }
 

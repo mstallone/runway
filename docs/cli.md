@@ -30,7 +30,7 @@ runway codex --force   # refresh through the shared provider engine, cache, prin
 ## Interactive TUI (`--watch`) keys
 
 - `↑` / `↓` or `j` / `k` (plus `PgUp` / `PgDn`, `Home` / `End`, `g` / `G`): select a card and scroll the viewport
-- `Ctrl-D` / `Ctrl-U` or `]` / `[`: scroll within a tall expanded card, or scroll the Inspect drawer when its content overflows
+- `Ctrl-D` / `Ctrl-U` or `]` / `[`: scroll half a page through the dashboard with selection following the viewport (or line-by-line within a tall expanded card, or scroll the Inspect drawer when its content overflows)
 - `Enter` or `Space`: expand or collapse the selected card's On Demand metrics
 - `i`: toggle the bottom Inspect drawer (pace projections, estimated run-out, complementary reset time, per-model spend bars, reset-credit expiries)
 - `e`: expand or collapse all cards
@@ -41,7 +41,7 @@ runway codex --force   # refresh through the shared provider engine, cache, prin
 
 ## Shared cache and Keychain behavior
 
-The command and the app share the same providers, auth stores, pricing, refresh coordinator, and snapshot cache. A normal read reuses snapshots checked less than five minutes ago and refreshes missing or stale ones. Warm CLI reads also reuse a five-minute `lstat`-fingerprinted account-discovery cache (validated against environment overrides, account state/auth files, candidate directories, and `login.keychain-db`, with no credentials stored). On a fresh install before the menu-bar app has run, a bare `runway` runs the same local-only credential check read-only (falling back to Claude, Codex, and Cursor if none are detected) without mutating app settings. While Anthropic rate-limits Claude, a read returns the kept limits with the `fetchedAt` of their last real fetch, a past `expiresAt`, and `stale: true`. The command still asks at most once per five minutes. `--force` skips both freshness checks and writes successful results to the same cache.
+The command and the app share the same providers, auth stores, pricing, refresh coordinator, and snapshot cache. A normal read reuses snapshots checked less than five minutes ago and refreshes missing or stale ones. Warm CLI reads also reuse a five-minute `lstat`-fingerprinted account-discovery cache (validated against environment overrides, candidate directory lists in `~` / `~/.config`, account state/auth/config markers, and `login.keychain-db`, with no credentials stored). On a fresh install before the menu-bar app has run, a bare `runway` runs the same local-only credential check read-only (falling back to Claude, Codex, and Cursor if none are detected) without mutating app settings. While Anthropic rate-limits Claude, a read returns the kept limits with the `fetchedAt` of their last real fetch, a past `expiresAt`, and `stale: true`. The command still asks at most once per five minutes. `--force` skips both freshness checks and writes successful results to the same cache.
 
 `--force` is not a full substitute for the app's manual refresh. Nobody is watching a terminal command, so it never opens a macOS Keychain approval dialog. It also cannot inherit one: `runway` is a separate executable with its own signature, and macOS grants Keychain access per binary. A provider whose credential lives only in a protected Keychain item still works through the snapshot the app writes, within its five-minute freshness window. A forced or stale read of that provider reports it as unavailable. Credentials never appear in the output.
 
