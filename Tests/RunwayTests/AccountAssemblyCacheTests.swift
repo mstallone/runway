@@ -332,4 +332,33 @@ final class AccountAssemblyCacheTests: XCTestCase {
         )
         XCTAssertNil(cache.loadValid(environment: env, familiesFilter: nil))
     }
+
+    func testInvalidatesWhenExplicitCodexHomeSymlinkRetargets() throws {
+        let defaults = makeDefaults()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("runway-asm-codexlink-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let targetA = root.appendingPathComponent("keyring-home-a")
+        let targetB = root.appendingPathComponent("keyring-home-b")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: targetA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: targetB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let activeLink = root.appendingPathComponent("active-codex-home")
+        try FileManager.default.createSymbolicLink(at: activeLink, withDestinationURL: targetA)
+
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let cache = AccountAssemblyCache(defaults: defaults, ttl: 300, now: { now }, homeDirectory: { home })
+        let env = FakeEnvironment(["CODEX_HOME": activeLink.path])
+        let assembly = makeSampleAssembly(home: home)
+
+        cache.store(assembly, environment: env)
+        XCTAssertNotNil(cache.loadValid(environment: env, familiesFilter: nil))
+
+        // Retargeting `CODEX_HOME` to another empty keyring-only home must invalidate the cache
+        // even though no marker files exist in either target.
+        try FileManager.default.removeItem(at: activeLink)
+        try FileManager.default.createSymbolicLink(at: activeLink, withDestinationURL: targetB)
+        XCTAssertNil(cache.loadValid(environment: env, familiesFilter: nil))
+    }
 }

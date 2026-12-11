@@ -86,6 +86,7 @@ struct AccountAssemblyCache {
 
     struct PreDiscoverySnapshot: Sendable {
         let candidateDirPaths: [String]
+        let canonicalHomePaths: [String: String]
         let stamps: [FileStatStamp]
     }
 
@@ -98,6 +99,10 @@ struct AccountAssemblyCache {
         /// Sorted candidate dot-dirs in `~` and subdirs in `~/.config` so adding/removing a
         /// candidate home invalidates the cache without unrelated top-level files in `~` doing so.
         var candidateDirPaths: [String]
+        /// Canonical (`realpath`) targets for default and env-configured home directories so
+        /// retargeting a symlinked home (e.g. `CODEX_HOME` for keyring-only auth) invalidates the
+        /// cache without watching directory `mtime`.
+        var canonicalHomePaths: [String: String]
         var watchedStats: [FileStatStamp]
         var identityKeysByCard: [String: String]
         var cardsRejectingAccountStampedCache: [String]
@@ -154,6 +159,7 @@ struct AccountAssemblyCache {
         guard entry.hasAmbientClaudeToken == Self.hasAmbientClaudeToken(environment) else { return nil }
         guard entry.accountsHash == Self.accountsStateHash(defaults: defaults) else { return nil }
         guard entry.candidateDirPaths == currentCandidateDirPaths() else { return nil }
+        guard entry.canonicalHomePaths == currentCanonicalHomePaths(environment: environment) else { return nil }
 
         for stamp in entry.watchedStats {
             guard FileStatStamp.capture(path: stamp.path) == stamp else { return nil }
@@ -209,13 +215,18 @@ struct AccountAssemblyCache {
         )
     }
 
-    /// Captures candidate directories and stamps for baseline watched paths prior to live discovery
-    /// so `store` can detect concurrent file/directory mutations during the discovery window.
+    /// Captures candidate directories, canonical home targets, and stamps for baseline watched
+    /// paths prior to live discovery so `store` can detect concurrent mutations during discovery.
     func capturePreDiscoveryStamps(environment: EnvironmentReading) -> PreDiscoverySnapshot {
         let candidateDirs = currentCandidateDirPaths()
+        let canonicalHomes = currentCanonicalHomePaths(environment: environment)
         let stamps = collectBaselinePaths(environment: environment, candidateDirPaths: candidateDirs)
             .map(FileStatStamp.capture)
-        return PreDiscoverySnapshot(candidateDirPaths: candidateDirs, stamps: stamps)
+        return PreDiscoverySnapshot(
+            candidateDirPaths: candidateDirs,
+            canonicalHomePaths: canonicalHomes,
+            stamps: stamps
+        )
     }
 
     @MainActor
@@ -226,9 +237,12 @@ struct AccountAssemblyCache {
         preDiscoveryStamps: PreDiscoverySnapshot? = nil
     ) {
         let candidateDirs = currentCandidateDirPaths()
+        let canonicalHomes = currentCanonicalHomePaths(environment: environment)
         var reusedStampsByPath: [String: FileStatStamp] = [:]
         if let preDiscoveryStamps {
-            guard candidateDirs == preDiscoveryStamps.candidateDirPaths else { return }
+            guard candidateDirs == preDiscoveryStamps.candidateDirPaths,
+                  canonicalHomes == preDiscoveryStamps.canonicalHomePaths
+            else { return }
             reusedStampsByPath.reserveCapacity(preDiscoveryStamps.stamps.count)
             for stamp in preDiscoveryStamps.stamps {
                 guard FileStatStamp.capture(path: stamp.path) == stamp else { return }
@@ -249,6 +263,7 @@ struct AccountAssemblyCache {
             hasAmbientClaudeToken: Self.hasAmbientClaudeToken(environment),
             accountsHash: Self.accountsStateHash(defaults: defaults),
             candidateDirPaths: candidateDirs,
+            canonicalHomePaths: canonicalHomes,
             watchedStats: watchedStats,
             identityKeysByCard: assembly.identityKeysByCard,
             cardsRejectingAccountStampedCache: Array(assembly.cardsRejectingAccountStampedCache).sorted(),
@@ -287,6 +302,45 @@ struct AccountAssemblyCache {
         dirs += FastDirectoryScan.subdirectories(of: homeURL.appendingPathComponent(".config"))
             .map(\.path)
         return dirs.sorted()
+    }
+
+    private func currentCanonicalHomePaths(environment: EnvironmentReading) -> [String: String] {
+        let home = homeDirectory().path
+        var rawPaths: [String] = [
+            "\(home)/.claude",
+            "\(home)/.codex",
+            "\(home)/.config",
+            "\(home)/.config/codex",
+        ]
+        if let rawXDG = environment.value(for: "XDG_CONFIG_HOME")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawXDG.isEmpty {
+            let xdg = expandTilde(rawXDG, home: home)
+            rawPaths.append(xdg)
+            rawPaths.append("\(xdg)/claude")
+        }
+        if let rawClaude = environment.value(for: "CLAUDE_CONFIG_DIR")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawClaude.isEmpty {
+            for part in rawClaude.split(separator: ",") {
+                rawPaths.append(expandTilde(part.trimmingCharacters(in: .whitespaces), home: home))
+            }
+        }
+        if let rawCodex = environment.value(for: "CODEX_HOME")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawCodex.isEmpty {
+            for part in rawCodex.split(separator: ",") {
+                rawPaths.append(expandTilde(part.trimmingCharacters(in: .whitespaces), home: home))
+            }
+        }
+        var canonical: [String: String] = [:]
+        canonical.reserveCapacity(rawPaths.count)
+        for path in rawPaths where canonical[path] == nil {
+            if let resolved = realpath(path, nil) {
+                canonical[path] = String(cString: resolved)
+                free(resolved)
+            } else {
+                canonical[path] = ""
+            }
+        }
+        return canonical
     }
 
     private func collectBaselinePaths(
