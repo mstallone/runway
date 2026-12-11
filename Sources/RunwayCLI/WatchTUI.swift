@@ -10,6 +10,7 @@ final class WatchTUI {
         case resize
         case tick
         case spinnerTick
+        case refreshProgress(TerminalRefreshProgress)
         case refreshCompleted(warnings: [String], forced: Bool)
         case quit(exitCode: Int32)
     }
@@ -30,7 +31,10 @@ final class WatchTUI {
     private var inspectIsScrollable: Bool = false
     private var isRefreshing: Bool = false
     private var spinnerFrame: Int = 0
+    private var refreshProgress: TerminalRefreshProgress?
     private var statusMessage: String?
+    private let refreshOnStart: Bool
+    private let initialForce: Bool
     private var lastAutoRefreshAt: Date = Date()
     private var refreshTask: Task<Void, Never>?
     private var spinnerTask: Task<Void, Never>?
@@ -38,13 +42,17 @@ final class WatchTUI {
     init(
         initialSession: TerminalDashboardSession,
         colorMode: ColorMode,
-        expandAll: Bool
+        expandAll: Bool,
+        refreshOnStart: Bool = false,
+        initialForce: Bool = false
     ) {
         self.session = initialSession
         self.displayMode = initialSession.defaultDisplayMode
         self.resetMode = initialSession.defaultResetMode
         self.colorMode = colorMode
         self.expandAll = expandAll
+        self.refreshOnStart = refreshOnStart
+        self.initialForce = initialForce
         self.statusMessage = initialSession.warnings.first
     }
 
@@ -75,6 +83,9 @@ final class WatchTUI {
             continuation.finish()
         }
 
+        if refreshOnStart {
+            startRefresh(forced: initialForce, initial: true, continuation: continuation)
+        }
         renderCurrentFrame()
 
         for await event in stream {
@@ -91,6 +102,12 @@ final class WatchTUI {
                     renderCurrentFrame()
                 }
 
+            case .refreshProgress(let progress):
+                if isRefreshing {
+                    refreshProgress = progress
+                    renderCurrentFrame()
+                }
+
             case .tick:
                 let now = Date()
                 // Every 60s check the shared cache (refreshes automatically once 5-min TTL expires
@@ -103,6 +120,7 @@ final class WatchTUI {
 
             case .refreshCompleted(let warnings, let forced):
                 isRefreshing = false
+                refreshProgress = nil
                 spinnerTask?.cancel()
                 spinnerTask = nil
                 statusMessage = warnings.first
@@ -251,7 +269,13 @@ final class WatchTUI {
         scrollOffset = result.scrollOffset
     }
 
-    private func startRefresh(forced: Bool, continuation: AsyncStream<Event>.Continuation) {
+    private func startRefresh(
+        forced: Bool,
+        initial: Bool = false,
+        continuation: AsyncStream<Event>.Continuation
+    ) {
+        let initialTotal = initial ? session.pendingRefreshProviderIDs.count : 0
+        refreshProgress = initialTotal > 1 ? TerminalRefreshProgress(completed: 0, total: initialTotal) : nil
         isRefreshing = true
         spinnerFrame = 0
         refreshTask?.cancel()
@@ -266,7 +290,9 @@ final class WatchTUI {
         }
         let activeSession = self.session
         refreshTask = Task { @MainActor in
-            let warnings = await activeSession.refresh(force: forced)
+            let warnings = initial
+                ? await activeSession.performInitialRefresh(force: forced) { continuation.yield(.refreshProgress($0)) }
+                : await activeSession.refresh(force: forced) { continuation.yield(.refreshProgress($0)) }
             guard !Task.isCancelled else { return }
             continuation.yield(.refreshCompleted(warnings: warnings, forced: forced))
         }
@@ -290,6 +316,7 @@ final class WatchTUI {
                 interactive: true,
                 isRefreshing: isRefreshing,
                 spinnerFrame: spinnerFrame,
+                refreshProgress: refreshProgress,
                 statusMessage: statusMessage
             )
         )

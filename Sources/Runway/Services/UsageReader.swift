@@ -56,7 +56,7 @@ public struct UsageReader {
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
-        let loaded = try await load(providerID: requestedProviderID, force: force)
+        let loaded = try await load(providerID: requestedProviderID, force: force, deferRefresh: false)
         let state = LocalUsageAPI.State(
             enabledOrderedIDs: loaded.enabledOrderedIDs,
             knownIDs: loaded.knownIDs,
@@ -77,9 +77,10 @@ public struct UsageReader {
 
     public func readDashboard(
         providerID requestedProviderID: String? = nil,
-        force: Bool = false
+        force: Bool = false,
+        deferRefresh: Bool = false
     ) async throws -> TerminalDashboardSession {
-        let loaded = try await load(providerID: requestedProviderID, force: force)
+        let loaded = try await load(providerID: requestedProviderID, force: force, deferRefresh: deferRefresh)
         let dataStore: WidgetDataStore
         if let refreshedStore = loaded.refreshedDataStore {
             dataStore = refreshedStore
@@ -159,7 +160,8 @@ public struct UsageReader {
             rebuildSession = { rebuildForce in
                 try await UsageReader(userDefaults: defaultsRef).readDashboard(
                     providerID: requestedProviderID,
-                    force: rebuildForce
+                    force: rebuildForce,
+                    deferRefresh: true
                 )
             }
         } else {
@@ -186,6 +188,7 @@ public struct UsageReader {
             customLabels: customLabels,
             groupAccountsByProvider: true,
             warnings: loaded.warnings,
+            pendingRefreshProviderIDs: loaded.pendingRefreshProviderIDs,
             flushesLogScanCaches: providersOverride == nil,
             hadValidAssemblyCache: hadValidAssemblyCache,
             validateAssemblyCache: validateAssemblyCache,
@@ -201,6 +204,7 @@ public struct UsageReader {
         let registry: WidgetRegistry
         let knownIDs: Set<String>
         let enabledOrderedIDs: [String]
+        let pendingRefreshProviderIDs: [String]
         let includesProvider: @MainActor (String) -> Bool
         let cache: ProviderSnapshotCache
         let snapshots: [String: ProviderSnapshot]
@@ -210,7 +214,7 @@ public struct UsageReader {
         let refreshedDataStore: WidgetDataStore?
     }
 
-    private func load(providerID requestedProviderID: String?, force: Bool) async throws -> LoadedRead {
+    private func load(providerID requestedProviderID: String?, force: Bool, deferRefresh: Bool) async throws -> LoadedRead {
         // Pin `ShellEnvironmentSnapshotStore.launchSnapshot` to the app's `defaults` suite so
         // identity discovery and every provider's `ProcessEnvironmentReader` read the exact same
         // home overrides. Only spawn a login-shell capture when no persisted app snapshot exists yet.
@@ -306,25 +310,29 @@ public struct UsageReader {
         let orderedIDs = registry.orderedProviderIDs(savedOrder: savedOrder)
         let enabledOrderedIDs = orderedIDs.filter(includesProvider)
         let checkNow = Date()
-        let needsRefresh = force || enabledOrderedIDs.contains { providerID in
-            let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
-            let cached = cache.snapshot(providerID: providerID) { snapshot, referenceDate, defaultTTL in
-                ExhaustedPollingPolicy.effectiveTTL(
-                    for: snapshot,
-                    referenceDate: referenceDate,
-                    descriptors: descriptors,
-                    defaultTTL: defaultTTL,
-                    now: checkNow
-                )
+        let pendingRefreshProviderIDs = force
+            ? enabledOrderedIDs
+            : enabledOrderedIDs.filter { providerID in
+                if staleAccountStampIDs.contains(providerID) { return true }
+                let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
+                let cached = cache.snapshot(providerID: providerID) { snapshot, referenceDate, defaultTTL in
+                    ExhaustedPollingPolicy.effectiveTTL(
+                        for: snapshot,
+                        referenceDate: referenceDate,
+                        descriptors: descriptors,
+                        defaultTTL: defaultTTL,
+                        now: checkNow
+                    )
+                }
+                return cached == nil
             }
-            return cached == nil || staleAccountStampIDs.contains(providerID)
-        }
+        let needsRefresh = !pendingRefreshProviderIDs.isEmpty
         var snapshots = cachedSnapshots
         var warnings: [String] = []
         var errors: [String: String] = [:]
         var refreshedDataStore: WidgetDataStore?
 
-        if needsRefresh {
+        if needsRefresh && !deferRefresh {
             let dataStore = WidgetDataStore(
                 registry: registry,
                 providers: providers,
@@ -365,6 +373,7 @@ public struct UsageReader {
             registry: registry,
             knownIDs: knownIDs,
             enabledOrderedIDs: enabledOrderedIDs,
+            pendingRefreshProviderIDs: deferRefresh ? pendingRefreshProviderIDs : [],
             includesProvider: includesProvider,
             cache: cache,
             snapshots: snapshots,

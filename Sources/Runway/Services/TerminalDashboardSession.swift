@@ -11,8 +11,21 @@ public final class TerminalDashboardSession {
     }
 
     public private(set) var warnings: [String]
+    public private(set) var pendingRefreshProviderIDs: [String]
     public let defaultDisplayMode: TerminalDisplayMode
     public let defaultResetMode: TerminalResetMode
+
+    public var needsInitialRefresh: Bool { !pendingRefreshProviderIDs.isEmpty }
+
+    public var pendingRefreshTitles: [String] {
+        pendingRefreshProviderIDs.map(displayTitle(for:))
+    }
+
+    /// Most recent cached `refreshedAt` among the providers currently pending refresh (`nil` when
+    /// none of the pending providers have a prior cached snapshot yet).
+    public var cachedLatestRefreshAt: Date? {
+        pendingRefreshProviderIDs.compactMap { dataStore.snapshots[$0]?.refreshedAt }.max()
+    }
 
     private let defaults: UserDefaults
     private var registry: WidgetRegistry
@@ -44,6 +57,7 @@ public final class TerminalDashboardSession {
         customLabels: [String: String],
         groupAccountsByProvider: Bool,
         warnings: [String],
+        pendingRefreshProviderIDs: [String] = [],
         flushesLogScanCaches: Bool,
         hadValidAssemblyCache: Bool = false,
         validateAssemblyCache: (@MainActor ([String: String], Set<String>) -> AssemblyValidation)? = nil,
@@ -61,6 +75,7 @@ public final class TerminalDashboardSession {
         self.customLabels = customLabels
         self.groupAccountsByProvider = groupAccountsByProvider
         self.warnings = warnings
+        self.pendingRefreshProviderIDs = pendingRefreshProviderIDs
         self.flushesLogScanCaches = flushesLogScanCaches
         self.hadValidAssemblyCache = hadValidAssemblyCache
         self.validateAssemblyCache = validateAssemblyCache
@@ -69,9 +84,39 @@ public final class TerminalDashboardSession {
         self.defaultResetMode = TerminalResetMode(dataStore.resetDisplayMode)
     }
 
+    /// Executes a deferred initial refresh (from `UsageReader.readDashboard(..., deferRefresh: true)`)
+    /// without re-running discovery, streaming per-provider completion progress to `onProgress`.
+    public func performInitialRefresh(
+        force: Bool,
+        onProgress: (@MainActor (TerminalRefreshProgress) -> Void)? = nil
+    ) async -> [String] {
+        let pendingSet = Set(pendingRefreshProviderIDs)
+        let total = pendingSet.count
+        var completed = 0
+        await dataStore.refreshAll(force: force) { [weak self] providerID, _ in
+            guard pendingSet.contains(providerID) else { return }
+            completed += 1
+            onProgress?(TerminalRefreshProgress(
+                completed: completed,
+                total: total,
+                lastFinishedTitle: self?.displayTitle(for: providerID)
+            ))
+        }
+        if flushesLogScanCaches {
+            await PersistentJSONLScanCaches.flushPendingWrites()
+        }
+        pendingRefreshProviderIDs = []
+        lastNetworkRefreshAt = Date()
+        warnings = enabledOrderedIDs.compactMap { id in dataStore.providerErrors[id].map { "\(id): \($0)" } }
+        return warnings
+    }
+
     /// Refreshes snapshots in place when account discovery is unchanged, and rebuilds the session's
     /// account assembly before network refreshes or whenever local credentials/accounts changed.
-    public func refresh(force: Bool) async -> [String] {
+    public func refresh(
+        force: Bool,
+        onProgress: (@MainActor (TerminalRefreshProgress) -> Void)? = nil
+    ) async -> [String] {
         let now = Date()
         if let rebuildSession {
             let validation = validateAssemblyCache?(providerIdentityKeys, providersRejectingAccountStampedCache) ?? .uncached
@@ -85,7 +130,7 @@ public final class TerminalDashboardSession {
                 assemblyInvalidated = false
             }
             if force || assemblyInvalidated {
-                return await rebuildAndAdopt(using: rebuildSession, force: force, now: now)
+                return await rebuildAndAdopt(using: rebuildSession, force: force, now: now, onProgress: onProgress)
             }
         }
 
@@ -103,9 +148,9 @@ public final class TerminalDashboardSession {
         let persisted = freshCache.loadSnapshots(providerIDs: enabledOrderedIDs)
             .filter { id, _ in !staleStampIDs.contains(id) }
 
+        var staleTargetIDs: Set<String> = []
         if !force {
             var freshIDs: Set<String> = []
-            var needsNetwork = false
             for providerID in enabledOrderedIDs {
                 let descriptors = registry.limitDescriptorsByProvider[providerID] ?? []
                 let cached = staleStampIDs.contains(providerID)
@@ -129,9 +174,9 @@ public final class TerminalDashboardSession {
                    now.timeIntervalSince(lastNetworkRefreshAt) < RefreshSetting.interval {
                     continue
                 }
-                needsNetwork = true
+                staleTargetIDs.insert(providerID)
             }
-            if !needsNetwork {
+            if staleTargetIDs.isEmpty {
                 dataStore.adoptPersistedSnapshots(persisted)
                 // Clear prior refresh errors only for providers with a genuinely fresh, stamp-valid snapshot.
                 for id in freshIDs {
@@ -143,11 +188,21 @@ public final class TerminalDashboardSession {
         }
 
         if let rebuildSession {
-            return await rebuildAndAdopt(using: rebuildSession, force: force, now: now)
+            return await rebuildAndAdopt(using: rebuildSession, force: force, now: now, onProgress: onProgress)
         }
 
         lastNetworkRefreshAt = now
-        await dataStore.refreshAll(force: force)
+        let targetIDs = force ? Set(enabledOrderedIDs) : staleTargetIDs
+        var completed = 0
+        await dataStore.refreshAll(force: force) { [weak self] providerID, _ in
+            guard targetIDs.contains(providerID) else { return }
+            completed += 1
+            onProgress?(TerminalRefreshProgress(
+                completed: completed,
+                total: targetIDs.count,
+                lastFinishedTitle: self?.displayTitle(for: providerID)
+            ))
+        }
         if flushesLogScanCaches {
             await PersistentJSONLScanCaches.flushPendingWrites()
         }
@@ -155,13 +210,24 @@ public final class TerminalDashboardSession {
         return warnings
     }
 
+    private func displayTitle(for providerID: String) -> String {
+        customLabels[providerID] ?? accountTitles[providerID] ?? registry.provider(id: providerID)?.displayName ?? providerID
+    }
+
     private func rebuildAndAdopt(
         using rebuildSession: @MainActor (Bool) async throws -> TerminalDashboardSession,
         force: Bool,
-        now: Date
+        now: Date,
+        onProgress: (@MainActor (TerminalRefreshProgress) -> Void)?
     ) async -> [String] {
         do {
             let rebuilt = try await rebuildSession(force)
+            if rebuilt.needsInitialRefresh {
+                if let onProgress {
+                    onProgress(TerminalRefreshProgress(completed: 0, total: rebuilt.pendingRefreshProviderIDs.count))
+                }
+                _ = await rebuilt.performInitialRefresh(force: force, onProgress: onProgress)
+            }
             self.registry = rebuilt.registry
             self.dataStore = rebuilt.dataStore
             self.enabledOrderedIDs = rebuilt.enabledOrderedIDs
@@ -172,6 +238,7 @@ public final class TerminalDashboardSession {
             self.accountTitles = rebuilt.accountTitles
             self.customLabels = rebuilt.customLabels
             self.hadValidAssemblyCache = rebuilt.hadValidAssemblyCache
+            self.pendingRefreshProviderIDs = rebuilt.pendingRefreshProviderIDs
             self.lastNetworkRefreshAt = now
             self.warnings = rebuilt.warnings
             return warnings
@@ -274,13 +341,13 @@ public final class TerminalDashboardSession {
 
                 let cardHasData = card.alwaysRows.contains { $0.data.hasData }
                     || card.expandedRows.contains { $0.data.hasData }
-                let alwaysSegments = buildSegments(
+                let alwaysSegments = TerminalDashboardProjection.buildSegments(
                     card.alwaysRows,
                     limitColumns: card.limitColumns,
                     hasOtherData: cardHasData,
                     now: now
                 )
-                let onDemandSegments = buildSegments(
+                let onDemandSegments = TerminalDashboardProjection.buildSegments(
                     card.expandedRows,
                     limitColumns: nil,
                     hasOtherData: cardHasData,
@@ -368,136 +435,5 @@ public final class TerminalDashboardSession {
                 : data
             return ResolvedRow(widget: widget, descriptor: descriptor, data: presented)
         }
-    }
-
-    private func buildSegments(
-        _ rows: [ResolvedRow],
-        limitColumns: Int?,
-        hasOtherData: Bool,
-        now: Date
-    ) -> [TerminalSegment] {
-        MeterTileLayout.segments(rows, data: \.data, limitColumns: limitColumns, hasOtherData: hasOtherData).map { segment in
-            switch segment {
-            case .grid(let grid):
-                let tiles = grid.tiles.map { makeLimitTile($0, now: now) }
-                return .tileGrid(columns: grid.columns, tiles: tiles)
-            case .row(let row):
-                return .row(makeItem(row, now: now))
-            }
-        }
-    }
-
-    private func makeLimitTile(_ row: ResolvedRow, now: Date) -> TerminalLimitTile {
-        let data = row.data
-        let state = data.meterState(now: now)
-        let reading = data.limitReading
-        let runOut = data.tileRunOut(for: state, now: now)
-        let timeLabel = data.tileTimeLabel(now: now)
-        let detail = data.tileDetail(for: state, now: now)
-        let isBurningFast: Bool
-        if case .runningOut = state {
-            isBurningFast = true
-        } else {
-            isBurningFast = false
-        }
-        return TerminalLimitTile(
-            id: row.descriptor.id,
-            title: data.title,
-            valueText: reading.value,
-            modeWord: reading.word,
-            fraction: data.fraction,
-            paceTick: data.paceTick(for: state, now: now),
-            severity: TerminalSeverity(state.severity),
-            isBurningFast: isBurningFast,
-            runOutFull: runOut?.full,
-            runOutCompact: runOut?.compact,
-            timeFull: timeLabel?.full,
-            timeCompact: timeLabel?.compact,
-            statusLabel: detail?.status?.label,
-            detailRows: detail?.rows.map { TerminalDetailRow(label: $0.label, value: $0.value) } ?? [],
-            detailNote: detail?.note,
-            hasData: data.hasData
-        )
-    }
-
-    private func makeItem(_ row: ResolvedRow, now: Date) -> TerminalItem {
-        let data = row.data
-        if let exhaustedTitle = data.exhaustedWeeklyTitle {
-            let detail = data.exhaustedWeeklyDetail(now: now)
-            return .exhausted(
-                TerminalExhaustedRow(
-                    id: row.descriptor.id,
-                    title: exhaustedTitle,
-                    resetNote: data.exhaustedWeeklyResetNote(now: now),
-                    detailRows: detail?.rows.map { TerminalDetailRow(label: $0.label, value: $0.value) } ?? []
-                )
-            )
-        }
-        if data.isChart, data.hasData {
-            return .chart(
-                TerminalChartRow(
-                    id: row.descriptor.id,
-                    title: data.title,
-                    points: data.chartPoints.map { point in
-                        let label = point.valueLabel ?? MetricFormatter.number(point.value, kind: .count, style: .row)
-                        return TerminalChartPoint(label: point.label, value: point.value, valueLabel: label)
-                    },
-                    note: data.chartNote
-                )
-            )
-        }
-
-        let breakdownRows: [TerminalModelSpendRow]
-        let sourceNote: String?
-        if let breakdown = data.modelBreakdown, !breakdown.models.isEmpty {
-            let totalCost = breakdown.totalCostUSD ?? 0
-            let useCost = totalCost > 0
-            let denominator = useCost
-                ? totalCost
-                : Double(max(1, breakdown.totalTokens))
-            breakdownRows = breakdown.models.map { entry in
-                let share: Double
-                let formattedValue: String
-                if useCost, let cost = entry.costUSD {
-                    share = min(max(cost / denominator, 0), 1)
-                    let costStr = MetricFormatter.number(cost, kind: .dollars, style: .row)
-                    let tokStr = MetricFormatter.number(Double(entry.totalTokens), kind: .count, style: .row)
-                    formattedValue = entry.totalTokens > 0 ? "\(costStr) · \(tokStr)" : costStr
-                } else {
-                    share = min(max(Double(entry.totalTokens) / denominator, 0), 1)
-                    formattedValue = "\(MetricFormatter.number(Double(entry.totalTokens), kind: .count, style: .row)) tokens"
-                }
-                return TerminalModelSpendRow(model: entry.model, valueText: formattedValue, share: share)
-            }
-            sourceNote = breakdown.sourceNote
-        } else {
-            breakdownRows = []
-            sourceNote = nil
-        }
-
-        let expiryLabels: [String] = data.expiriesAt.sorted().compactMap { date in
-            Formatters.whenLabel(at: date, mode: data.resetDisplayMode, now: now).map { label in
-                data.resetDisplayMode == .relative && label != Formatters.imminent ? "in \(label)" : label
-            }
-        }
-
-        let secondary = data.unboundedSubtitle
-            ?? (data.isZeroUsage && data.isUsagePeriod ? "No usage in this period" : nil)
-
-        return .value(
-            TerminalValueRow(
-                id: row.descriptor.id,
-                title: data.title,
-                primaryValue: data.unboundedDetail,
-                secondaryText: secondary,
-                isZeroUsage: data.isZeroUsage,
-                hasData: data.hasData,
-                modelBreakdown: breakdownRows,
-                modelSourceNote: sourceNote,
-                expiryLabels: expiryLabels,
-                expirySeverity: data.expirySeverity(now: now).map { TerminalSeverity($0) },
-                unknownModels: data.unknownModels
-            )
-        )
     }
 }
