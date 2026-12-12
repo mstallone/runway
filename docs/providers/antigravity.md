@@ -12,7 +12,7 @@ Antigravity has two shared quota pools, and each pool has a rolling 5-hour windo
 | Weekly | The same Gemini pool's weekly window |
 | Claude | The shared non-Gemini pool (Claude, GPT, and others), rolling 5-hour window |
 | Claude Weekly | The same non-Gemini pool's weekly window |
-| Usage Trend | Bar chart of the last 30 days of token usage (On Demand) |
+| Usage Trend | Daily tokens for today and the previous 30 days. Idle windows show **No data**. (On Demand) |
 | Today / Yesterday / Last 30 Days | Local token counts and estimated API-rate spend for each period (On Demand), also rolled into **Total Spend** |
 
 Gemini Pro and Gemini Flash are one pool, so Runway shows one meter per window instead of separate Pro and Flash meters. That pair is named Session and Weekly to match the other providers. Every non-Gemini model shares the second pool, shown under the Claude name. Token counts and estimated dollar spend come from local conversation transcripts on your Mac and are priced via Runway's shared pricing catalog (see [Model Pricing](../pricing.md)).

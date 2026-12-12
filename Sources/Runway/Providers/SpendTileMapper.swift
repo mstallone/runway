@@ -75,7 +75,7 @@ enum SpendTileMapper {
     /// usage leaves "No data" rather than a flat row of zero bars.
     static func appendUsageTrend(_ usage: DailyUsageSeries, to lines: inout [MetricLine], now: Date = Date(), note: String) {
         let points = trendPoints(usage, now: now)
-        guard !points.isEmpty else { return }
+        guard points.contains(where: { $0.value > 0 }) else { return }
         lines.append(.chart(label: "Usage Trend", points: points, note: note))
     }
 
@@ -84,16 +84,16 @@ enum SpendTileMapper {
     /// formats) become one bar carrying their total rather than two bars splitting it. Idle days are
     /// zero-filled, not dropped, so the sparkline stays calendar-true: a gap shows as a short bar in
     /// place instead of collapsing two non-adjacent days into neighbors, and the cap is calendar days,
-    /// not active ones. Returns empty when nothing was used in the window — there's no trend to draw.
+    /// not active ones. Skips chart construction when the source has no positive counts.
     /// Each point carries a "Jun 21" axis label and a pre-formatted "222M tokens" readout.
     private static func trendPoints(_ usage: DailyUsageSeries, now: Date) -> [MetricChartPoint] {
         var tokensByDay: [String: Double] = [:]
         for day in usage.daily {
             let tokens = Double(day.totalTokens)
-            guard tokens.isFinite, tokens >= 0, let key = dayKey(fromUsageDate: day.date) else { continue }
+            guard tokens > 0, let key = dayKey(fromUsageDate: day.date) else { continue }
             tokensByDay[key, default: 0] += tokens
         }
-        guard tokensByDay.values.contains(where: { $0 > 0 }) else { return [] }
+        guard !tokensByDay.isEmpty else { return [] }
 
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
