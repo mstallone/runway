@@ -672,6 +672,17 @@ final class CodexUsageMapperTests: XCTestCase {
                        [MetricValue(number: 2, kind: .count, label: "available")])
     }
 
+    func testOutOfRangeResetCountsFallBackWithoutMixingExpiries() {
+        let body = ["rate_limit_reset_credits": ["available_count": 2]]
+        for count in ["-1", "1e30"] {
+            let json = #"{"available_count":\#(count),"credits":[{"expires_at":"2030-01-01T00:00:00Z"}]}"#
+            let response = HTTPResponse(statusCode: 200, headers: [:], body: Data(json.utf8))
+            let resets = CodexUsageMapper.readResetCredits(body: body, resetCredits: response)
+            XCTAssertEqual(resets?.count, 2)
+            XCTAssertEqual(resets?.expiries, [])
+        }
+    }
+
     func testDedicatedNon2xxFallsBackToUsageBodyCount() throws {
         // A non-2xx dedicated response is ignored (treated as unavailable), so the count falls back to
         // the usage body — never a dropped row just because the extra endpoint erred.

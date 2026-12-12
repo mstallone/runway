@@ -247,36 +247,22 @@ enum CodexUsageMapper {
     ///
     /// Prefers the dedicated `/rate-limit-reset-credits` payload (the only source that carries the
     /// per-credit expiry list); falls back to the usage body's embedded `rate_limit_reset_credits`
-    /// object (count only) when that fetch was unavailable. `ProviderParse.number`
-    /// returns nil for missing/null/non-numeric counts, so a malformed count skips the row entirely.
+    /// object (count only) when the fetch fails or its count is unusable.
     static func readResetCredits(
         body: [String: Any],
         resetCredits: HTTPResponse?
     ) -> (count: Int, expiries: [Date])? {
-        guard let source = resetCreditsSource(body: body, resetCredits: resetCredits),
-              let count = ProviderParse.number(source["available_count"]), count >= 0,
-              let floored = ProviderParse.nonnegativeInt(count.rounded(.down))
-        else {
-            return nil
+        func parse(_ source: [String: Any]?) -> (count: Int, expiries: [Date])? {
+            guard let source, let count = ProviderParse.number(source["available_count"]),
+                  let floored = ProviderParse.nonnegativeInt(count.rounded(.down)) else { return nil }
+            return (floored, availableExpiries(in: source["credits"]))
         }
-        return (floored, availableExpiries(in: source["credits"]))
-    }
 
-    /// The dictionary the count and expiry list are read from: the dedicated endpoint's body when it
-    /// returned a usable payload (2xx, parseable, carrying a *numeric* `available_count`), otherwise the
-    /// usage body's embedded object. The count is validated with `ProviderParse.number` rather than a bare
-    /// nil-check: a JSON `null` decodes to `NSNull` (non-nil), so a bare check would select a dedicated
-    /// body whose count is unusable and drop the row instead of falling back to the usage-body count.
-    private static func resetCreditsSource(
-        body: [String: Any],
-        resetCredits: HTTPResponse?
-    ) -> [String: Any]? {
         if let resetCredits, (200..<300).contains(resetCredits.statusCode),
-           let dedicated = ProviderParse.jsonObject(resetCredits.body),
-           ProviderParse.number(dedicated["available_count"]) != nil {
+           let dedicated = parse(ProviderParse.jsonObject(resetCredits.body)) {
             return dedicated
         }
-        return body["rate_limit_reset_credits"] as? [String: Any]
+        return parse(body["rate_limit_reset_credits"] as? [String: Any])
     }
 
     /// Every still-available credit's `expires_at`, sorted soonest-first. `status` is optional upstream,
