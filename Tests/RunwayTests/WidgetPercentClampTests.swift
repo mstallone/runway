@@ -45,6 +45,18 @@ final class WidgetPercentClampTests: XCTestCase {
         XCTAssertEqual(remaining.menuBarValue, "0%")
     }
 
+    func testMenuBarAndDashboardRoundHalfPercentagesIdentically() {
+        for value in [14.5, 28.5, 56.5, 57.5] {
+            for mode in [WidgetDisplayMode.used, .remaining] {
+                let data = WidgetData(
+                    title: "Session", icon: .providerMark("claude"), kind: .percent,
+                    used: mode == .used ? value : 100 - value, limit: 100, displayMode: mode
+                )
+                XCTAssertEqual(data.menuBarValue, data.valueText)
+            }
+        }
+    }
+
     // MARK: - Helper
 
     /// A refreshed store whose single provider emits one `.progress(format: .percent)` line with the

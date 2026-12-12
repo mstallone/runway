@@ -222,12 +222,6 @@ struct WidgetData: Hashable {
     var menuBarValue: String {
         guard hasData else { return valueText }
         if let limit, limit > 0 {
-            if kind == .percent {
-                // Percent is the only bounded unit that should collapse to a tray percentage. Clamp both
-                // ends so a provider sample can never print "-5%" or "105%" beside the icon.
-                let percent = min(100, max(0, Int((displayedValue / limit * 100).rounded())))
-                return "\(percent)%"
-            }
             return MetricFormatter.number(displayedValue, kind: kind, style: .tray, currencyCode: currencyCode)
         }
         if var first = selectedValues.first {
@@ -348,7 +342,8 @@ struct WidgetData: Hashable {
     /// couldn't fetch" — the usage-body fallback carries the count but no expiry list, so `expiriesAt`
     /// is empty while the row still reads e.g. "3 available".
     var resetCreditCount: Int {
-        Int((selectedValues.first?.number ?? 0).rounded(.down))
+        guard showsResetExpiries, let count = selectedValues.first?.number else { return 0 }
+        return ProviderParse.nonnegativeInt(count.rounded(.down)) ?? 0
     }
 
     /// Hover tooltip listing each credit's expiry in the active relative/absolute mode, or `nil`

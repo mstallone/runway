@@ -7,6 +7,20 @@ final class ProviderIntOverflowTests: XCTestCase {
         XCTAssertEqual(Formatters.compactDuration(1e300), "17791998527883y 5mo")
     }
 
+    func testResetCountOnlyReadsRepresentableResetValues() {
+        var data = WidgetData(title: "Balance", icon: .providerMark("openrouter"), kind: .dollars, used: 0)
+        data.values = [MetricValue(number: 1e30, kind: .dollars)]
+        XCTAssertEqual(data.resetCreditCount, 0)
+
+        data = WidgetData(title: "Resets", icon: .providerMark("codex"), kind: .count, used: 0)
+        data.values = [MetricValue(number: 2, kind: .count)]
+        XCTAssertEqual(data.resetCreditCount, 0)
+        data.showsResetExpiries = true
+        XCTAssertEqual(data.resetCreditCount, 2)
+        data.values[0].number = 1e30
+        XCTAssertEqual(data.resetCreditCount, 0)
+    }
+
     func testCodexRejectsOversizedCreditsAndResetCount() throws {
         let response = HTTPResponse(
             statusCode: 200,
