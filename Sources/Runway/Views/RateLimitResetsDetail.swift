@@ -42,6 +42,19 @@ struct RateLimitResetsDetail: View {
     /// at a time and the focus stays on the active node.
     private var claimInProgress: Bool { confirmingKey != nil || claimingKey != nil }
 
+    enum UseState {
+        case hidden, disabled, enabled
+    }
+
+    func useState(claimInProgress: Bool, nothingToReset: Bool) -> UseState {
+        guard claim != nil, !claimInProgress else { return .hidden }
+        return nothingToReset ? .disabled : .enabled
+    }
+
+    private var useState: UseState {
+        useState(claimInProgress: claimInProgress, nothingToReset: nothingToReset)
+    }
+
     /// The credits still shown: the supplied expiries capped per claimed date so twin expiries survive.
     private var visibleExpiries: [Date] {
         Self.filteredExpiries(expiries, caps: claimedDateCaps)
@@ -245,17 +258,18 @@ struct RateLimitResetsDetail: View {
                 }
             }
             Spacer(minLength: 4)
-            if claim != nil, !claimInProgress {
-                ResetUseChip(disabled: nothingToReset) { beginConfirm(entry.key) }
+            if useState != .hidden {
+                ResetUseChip(disabled: useState == .disabled) { beginConfirm(entry.key) }
                     .hoverTooltip(nothingToReset ? "Nothing to reset right now" : nil)
             }
         }
         .frame(height: nodeHeight)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.accessibilityLabel)
-        .accessibilityAction(named: Text("Use")) {
-            guard claim != nil, !claimInProgress, !nothingToReset else { return }
-            beginConfirm(entry.key)
+        .accessibilityActions {
+            if useState == .enabled {
+                Button("Use") { beginConfirm(entry.key) }
+            }
         }
     }
 
@@ -322,6 +336,7 @@ struct RateLimitResetsDetail: View {
     private static var flowAnimation: Animation { Motion.snappy }
 
     private func beginConfirm(_ key: Entry.Key) {
+        guard useState == .enabled else { return }
         if redeemRequestIDs[key] == nil {
             redeemRequestIDs[key] = UUID().uuidString
         }

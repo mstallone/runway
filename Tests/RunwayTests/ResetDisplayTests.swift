@@ -336,6 +336,15 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(Formatters.compactDuration(3599), "1h") // Countdown rounds up.
     }
 
+    func testResetUseAvailability() {
+        var timeline = RateLimitResetsDetail(count: 1, expiries: [Date().addingTimeInterval(3600)])
+        XCTAssertEqual(timeline.useState(claimInProgress: false, nothingToReset: false), .hidden)
+        timeline.claim = { _, _ in .failed }
+        XCTAssertEqual(timeline.useState(claimInProgress: false, nothingToReset: false), .enabled)
+        XCTAssertEqual(timeline.useState(claimInProgress: true, nothingToReset: false), .hidden)
+        XCTAssertEqual(timeline.useState(claimInProgress: false, nothingToReset: true), .disabled)
+    }
+
     func testClaimOnlyReducesTheCountOnceAcrossRefresh() {
         XCTAssertEqual(RateLimitResetsDetail.remainingCount(reported: 2, beforeLastClaim: nil), 2)
         XCTAssertEqual(RateLimitResetsDetail.remainingCount(reported: 2, beforeLastClaim: 2), 1)
