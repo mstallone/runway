@@ -112,9 +112,9 @@ enum Formatters {
     /// (such as multi-month reset-credit expiries) roll into months (`mo`, never colliding with `m`
     /// minutes) and years (`y`) with zero tails dropped. Under 30 days, day-scale spans keep two units
     /// (`"4d 0h"`) so a span 4 days + 52 min out never hides its sub-day remainder.
-    static func compactDuration(_ seconds: TimeInterval) -> String? {
+    static func compactDuration(_ seconds: TimeInterval, rounding: FloatingPointRoundingRule = .up) -> String? {
         guard seconds.isFinite, seconds > 0 else { return nil }
-        let totalMinutes = max(1, ProviderParse.nonnegativeInt((seconds / 60).rounded(.up)) ?? .max)
+        let totalMinutes = max(1, ProviderParse.nonnegativeInt((seconds / 60).rounded(rounding)) ?? .max)
         let days = totalMinutes / (24 * 60)
         let hours = (totalMinutes % (24 * 60)) / 60
         let minutes = totalMinutes % 60

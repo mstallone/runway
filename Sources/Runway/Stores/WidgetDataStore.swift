@@ -1073,7 +1073,7 @@ final class WidgetDataStore {
             descriptors: registry.limitDescriptorsByProvider[providerID] ?? [],
             hasActiveError: providerErrors[providerID] != nil
         )
-        guard age >= threshold, let duration = Formatters.compactDuration(age) else {
+        guard age >= threshold, let duration = Formatters.compactDuration(age, rounding: .down) else {
             return nil
         }
         return StalenessHint(label: "Outdated", tooltip: "Last updated \(duration) ago")
