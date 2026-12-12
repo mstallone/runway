@@ -293,24 +293,52 @@ final class CodexResetClaimService {
                 AppLog.error(LogTag.plugin("codex"), "reset claim: credit list fetch failed (\(list.statusCode))")
                 return .failed
             }
-            guard let matched = Self.creditID(in: body, expiringAt: expiry) else { return .noCredit }
-            return .matched(creditID: matched, credentials: credentials)
+            do {
+                guard let id = try Self.creditID(in: body, expiringAt: expiry) else { return .noCredit }
+                return .matched(creditID: id, credentials: credentials)
+            } catch {
+                AppLog.error(LogTag.plugin("codex"), "reset claim: invalid or ambiguous credit list")
+                return .failed
+            }
         }
         AppLog.error(LogTag.plugin("codex"), "reset claim: \(lastFailure)")
         return .allRejected
     }
 
-    /// Prefer the exact deadline. Allow sub-second truncation only for a single candidate.
-    static func creditID(in body: [String: Any], expiringAt expiry: Date) -> String? {
-        guard let credits = body["credits"] as? [[String: Any]] else { return nil }
-        var nearby: [[String: Any]] = []
+    /// Only a definite absence returns nil. A failed lookup must leave the displayed credit intact.
+    static func creditID(in body: [String: Any], expiringAt expiry: Date) throws -> String? {
+        guard let credits = body["credits"] as? [[String: Any]] else { throw CodexUsageError.invalidResponse }
+        var available = 0
+        var exactUnavailable = false
+        var nearby: [(date: Date, id: String)] = []
         for credit in credits {
-            if let status = credit["status"] as? String, status != "available" { continue }
-            guard let date = CodexUsageMapper.parseExpiry(credit["expires_at"]) else { continue }
-            if date == expiry { return credit["id"] as? String }
-            if abs(date.timeIntervalSince(expiry)) < 1 { nearby.append(credit) }
+            switch (credit["status"] ?? "available") as? String {
+            case "available":
+                available += 1
+            case "redeemed", "redeeming", "consumed", "expired":
+                if CodexUsageMapper.parseExpiry(credit["expires_at"]) == expiry { exactUnavailable = true }
+                continue
+            default:
+                throw CodexUsageError.invalidResponse
+            }
+            if credit["expires_at"] is NSNull { continue } // Non-expiring credit.
+            guard let date = CodexUsageMapper.parseExpiry(credit["expires_at"]) else {
+                throw CodexUsageError.invalidResponse
+            }
+            guard abs(date.timeIntervalSince(expiry)) < 1 else { continue }
+            guard let id = credit["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw CodexUsageError.invalidResponse
+            }
+            nearby.append((date, id))
         }
-        return nearby.count == 1 ? nearby[0]["id"] as? String : nil
+        guard let count = ProviderParse.nonnegativeInt(body["available_count"] ?? available),
+              count >= available else { throw CodexUsageError.invalidResponse }
+        if let exact = nearby.first(where: { $0.date == expiry }) { return exact.id }
+        // A partial list cannot establish either absence or a unique approximate match.
+        guard count == available else { throw CodexUsageError.invalidResponse }
+        if exactUnavailable { return nil }
+        guard nearby.count <= 1 else { throw CodexUsageError.invalidResponse }
+        return nearby.first?.id
     }
 
     /// Collapses a consume response to the popover's outcome. All four protocol codes arrive as HTTP
