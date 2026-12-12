@@ -683,6 +683,16 @@ final class CodexUsageMapperTests: XCTestCase {
         }
     }
 
+    func testMoreExpiriesThanCreditsKeepsOnlyTheReportedCount() {
+        let credits = [["expires_at": 1_800_000_000], ["expires_at": 1_900_000_000]]
+        for count in [0, 1] {
+            let source: [String: Any] = ["available_count": count, "credits": credits]
+            let resets = CodexUsageMapper.readResetCredits(body: ["rate_limit_reset_credits": source], resetCredits: nil)
+            XCTAssertEqual(resets?.count, count)
+            XCTAssertEqual(resets?.expiries, [])
+        }
+    }
+
     func testDedicatedNon2xxFallsBackToUsageBodyCount() throws {
         // A non-2xx dedicated response is ignored (treated as unavailable), so the count falls back to
         // the usage body — never a dropped row just because the extra endpoint erred.

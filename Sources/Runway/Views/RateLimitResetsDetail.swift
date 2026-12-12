@@ -22,8 +22,8 @@ struct RateLimitResetsDetail: View {
     /// Max remaining occurrences per claimed expiry date, set at claim time to `currentCount - 1`,
     /// so claiming one credit never hides twin credits that share the same expiry timestamp.
     @State private var claimedDateCaps: [Date: Int] = [:]
-    /// Total credits claimed in this session (for the count-only fallback subtraction).
-    @State private var claimedCount = 0
+    /// Cap the pre-claim count so a refreshed count never loses the same credit twice.
+    @State private var countBeforeLastClaim: Int?
     /// The node currently in its inline confirm step, or being claimed, keyed by unique `Entry.Key`.
     @State private var confirmingKey: Entry.Key?
     @State private var claimingKey: Entry.Key?
@@ -59,24 +59,27 @@ struct RateLimitResetsDetail: View {
         }
     }
 
+    static func remainingCount(reported: Int, beforeLastClaim: Int?) -> Int {
+        guard let beforeLastClaim else { return reported }
+        return min(reported, max(0, beforeLastClaim - 1))
+    }
+
+    private var remainingCount: Int {
+        Self.remainingCount(reported: count, beforeLastClaim: countBeforeLastClaim)
+    }
+
     var body: some View {
         let visible = visibleExpiries
-        let remainingCount = max(0, count - claimedCount)
         let resolvedContent = Self.content(count: remainingCount, expiries: visible)
         let visibleKeys: Set<Entry.Key> = {
-            if case .timeline(let entries) = resolvedContent {
+            if case .timeline(let entries, _) = resolvedContent {
                 return Set(entries.map(\.key))
             }
             return []
         }()
-        let headerCount: Int = {
-            if case .timeline(let entries) = resolvedContent { return entries.count }
-            return remainingCount
-        }()
-
         VStack(alignment: .leading, spacing: HoverDetailMetrics.sectionSpacing) {
             HoverDetailHeader(title: "Rate Limit Resets") {
-                Text("\(headerCount) available")
+                Text("\(remainingCount) available")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -93,12 +96,18 @@ struct RateLimitResetsDetail: View {
             // hands off to the banner instead of blinking out.
             if let claimingKey, !visibleKeys.contains(claimingKey) {
                 claimingRow().transition(.opacity)
-                if case .timeline(let entries) = resolvedContent {
+                if case .timeline(let entries, _) = resolvedContent {
                     timeline(entries)
                 }
             } else {
                 switch resolvedContent {
-                case .timeline(let entries): timeline(entries)
+                case .timeline(let entries, let unknownCount):
+                    timeline(entries)
+                    if unknownCount > 0 {
+                        Text("Expiry unknown for \(unknownCount) more")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 case .unknownExpiries(let count): unknownExpiriesState(count)
                 case .empty: emptyState
                 }
@@ -350,7 +359,7 @@ struct RateLimitResetsDetail: View {
     private func recordClaimedOccurrence(for key: Entry.Key) {
         let currentVisibleForDate = visibleExpiries.filter { $0 == key.date }.count
         claimedDateCaps[key.date] = max(0, currentVisibleForDate - 1)
-        claimedCount += 1
+        countBeforeLastClaim = remainingCount
         redeemRequestIDs.removeValue(forKey: key)
     }
 
@@ -378,16 +387,15 @@ struct RateLimitResetsDetail: View {
     }
 
     enum Content: Equatable {
-        case timeline([Entry])
+        case timeline([Entry], unknownCount: Int)
         case unknownExpiries(count: Int)
         case empty
     }
 
     static func content(count: Int, expiries: [Date], now: Date = Date()) -> Content {
-        let entries = entries(from: expiries, now: now)
-        if !entries.isEmpty { return .timeline(entries) }
-        if count > 0 { return .unknownExpiries(count: count) }
-        return .empty
+        guard count > 0 else { return .empty }
+        guard !expiries.isEmpty, expiries.count <= count else { return .unknownExpiries(count: count) }
+        return .timeline(entries(from: expiries, now: now), unknownCount: count - expiries.count)
     }
 
     struct Entry: Identifiable, Equatable {

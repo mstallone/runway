@@ -255,7 +255,12 @@ enum CodexUsageMapper {
         func parse(_ source: [String: Any]?) -> (count: Int, expiries: [Date])? {
             guard let source, let count = ProviderParse.number(source["available_count"]),
                   let floored = ProviderParse.nonnegativeInt(count.rounded(.down)) else { return nil }
-            return (floored, availableExpiries(in: source["credits"]))
+            let expiries = availableExpiries(in: source["credits"])
+            guard expiries.count <= floored else {
+                AppLog.warn(LogTag.plugin("codex"), "More reset expiries than available credits. Showing count only.")
+                return (floored, [])
+            }
+            return (floored, expiries)
         }
 
         if let resetCredits, (200..<300).contains(resetCredits.statusCode),
