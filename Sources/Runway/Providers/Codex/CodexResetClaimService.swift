@@ -300,17 +300,17 @@ final class CodexResetClaimService {
         return .allRejected
     }
 
-    /// The id of the still-available credit whose `expires_at` matches `expiry` (±1s — the popover's
-    /// dates round-trip through the same ISO-8601 parsing as this list, so a real match is exact; the
-    /// tolerance only absorbs sub-second truncation). Mirrors the mapper's status filter: a credit with
-    /// no `status` counts as available, only an explicit non-"available" state is skipped.
+    /// Prefer the exact deadline. Allow sub-second truncation only for a single candidate.
     static func creditID(in body: [String: Any], expiringAt expiry: Date) -> String? {
         guard let credits = body["credits"] as? [[String: Any]] else { return nil }
-        return credits.first { credit in
-            if let status = credit["status"] as? String, status != "available" { return false }
-            guard let date = CodexUsageMapper.parseExpiry(credit["expires_at"]) else { return false }
-            return abs(date.timeIntervalSince(expiry)) < 1
-        }?["id"] as? String
+        var nearby: [[String: Any]] = []
+        for credit in credits {
+            if let status = credit["status"] as? String, status != "available" { continue }
+            guard let date = CodexUsageMapper.parseExpiry(credit["expires_at"]) else { continue }
+            if date == expiry { return credit["id"] as? String }
+            if abs(date.timeIntervalSince(expiry)) < 1 { nearby.append(credit) }
+        }
+        return nearby.count == 1 ? nearby[0]["id"] as? String : nil
     }
 
     /// Collapses a consume response to the popover's outcome. All four protocol codes arrive as HTTP
