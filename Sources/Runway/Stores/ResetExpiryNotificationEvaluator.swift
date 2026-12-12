@@ -23,7 +23,11 @@ final class ResetExpiryNotificationEvaluator {
         let subtitle: String
 
         /// Format at delivery time: a permission prompt may have been open for hours.
-        func body(now: Date) -> String {
+        func body(now: Date, timeFormat: TimeFormatSetting = .current) -> String {
+            Self.body(count: count, expiry: expiry, now: now, timeFormat: timeFormat)
+        }
+
+        static func body(count: Int, expiry: Date, now: Date, timeFormat: TimeFormatSetting) -> String {
             let minutes = max(1, Int(ceil(expiry.timeIntervalSince(now) / 60)))
             let hours = minutes / 60
             let minutesPart = minutes % 60
@@ -31,7 +35,7 @@ final class ResetExpiryNotificationEvaluator {
             if hours > 0 { parts.append("\(hours) \(hours == 1 ? "hour" : "hours")") }
             if minutesPart > 0 { parts.append("\(minutesPart) \(minutesPart == 1 ? "minute" : "minutes")") }
             let subject = count == 1 ? "An unused reset expires" : "\(count) unused resets expire"
-            let exact = expiry.formatted(date: .abbreviated, time: .shortened)
+            let exact = timeFormat.dateAndTime(expiry)
             return "\(subject) in \(parts.joined(separator: " ")) (\(exact)). Use before expiry."
         }
     }

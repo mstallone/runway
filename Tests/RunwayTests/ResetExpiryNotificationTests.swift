@@ -36,6 +36,25 @@ final class ResetExpiryNotificationTests: XCTestCase {
         )
     }
 
+    func testReminderUsesSelectedClockFormatAtDelivery() async throws {
+        let sink = Sink()
+        await evaluate(ResetExpiryNotificationEvaluator(defaults: defaults), sink: sink, remaining: 900)
+        let reminder = try XCTUnwrap(sink.posts.first)
+        let now = expiry.addingTimeInterval(-600)
+        for format in TimeFormatSetting.allCases {
+            let body = reminder.body(now: now, timeFormat: format)
+            XCTAssertTrue(body.contains("(\(format.dateAndTime(expiry)))"), body)
+            XCTAssertTrue(body.contains("10 minutes"))
+        }
+        XCTAssertEqual(TimeFormatSetting.auto.dateAndTime(expiry), expiry.formatted(date: .abbreviated, time: .shortened))
+    }
+
+    func testExpiryClockOverrides() throws {
+        let date = try XCTUnwrap(Calendar.current.date(bySettingHour: 17, minute: 30, second: 0, of: expiry))
+        XCTAssertTrue(TimeFormatSetting.twelveHour.dateAndTime(date, base: Locale(identifier: "en_GB")).contains("5:30"))
+        XCTAssertTrue(TimeFormatSetting.twentyFourHour.dateAndTime(date, base: Locale(identifier: "en_US")).contains("17:30"))
+    }
+
     func testAllFiveThresholdsReplaceTheSameResetAndDoNotRepeat() async {
         let evaluator = ResetExpiryNotificationEvaluator(defaults: defaults)
         let sink = Sink()

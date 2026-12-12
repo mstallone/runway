@@ -122,12 +122,16 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Its identifier is separate from real credits and it never changes reminder preferences/history.
     func previewResetExpiryNotification() async {
         guard !Self.isRunningUnderTests else { return }
-        let expiry = Date().addingTimeInterval(15 * 60)
-            .formatted(date: .abbreviated, time: .shortened)
+        func sample() -> String {
+            let now = Date()
+            return ResetExpiryNotificationEvaluator.Reminder.body(
+                count: 1, expiry: now.addingTimeInterval(15 * 60), now: now, timeFormat: .current
+            )
+        }
         let sent = await post(
             idPrefix: "reset-expiry-preview", title: "Reset Expiring Soon",
             subtitle: "Codex · Rate Limit Resets",
-            body: "Sample: An unused reset expires in 15 minutes (\(expiry)). Use before expiry.",
+            body: "Sample: \(sample())",
             replacingIdentifier: "runway-reset-expiry-preview"
         )
         let settings = await centerProvider().notificationSettings()
