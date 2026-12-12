@@ -18,7 +18,7 @@ Star a metric from any row's right-click menu, or from the star beside a metric 
 
 Settings → Appearance → Icon Style:
 
-- **Text**: provider icon plus values. Rate Limit Resets shows `1 reset` or a plural count like `2 resets`. Two starred metrics from the same provider stack as a labeled pair. Hover an account segment to see that card's current name.
+- **Text**: provider icon plus values. Percentages round to the same whole number as the dashboard. Rate Limit Resets shows `1 reset` or a plural count like `2 resets`. Two starred metrics from the same provider stack as a labeled pair. Hover an account segment to see that card's current name.
 - **Bars**: a compact glyph with the first four starred metrics that have a limit. Metrics without limits only appear in Text style.
 
 ## Login unavailable
