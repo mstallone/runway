@@ -333,6 +333,7 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(Formatters.compactDuration(725 * 24 * 3600), "2y")
         XCTAssertEqual(Formatters.compactDuration(5 * 3600), "5h")                    // sub-day unchanged
         XCTAssertEqual(Formatters.compactDuration(52 * 60), "52m")
+        XCTAssertEqual(Formatters.compactDuration(3599), "1h") // Countdown rounds up.
     }
 
     func testResetsPopoverContentResolvesEmptyCountOnlyAndTimeline() {

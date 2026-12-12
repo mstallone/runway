@@ -31,6 +31,12 @@ final class StalenessLabelTests: XCTestCase {
                        StalenessHint(label: "Outdated", tooltip: "Last updated 3h ago"))
     }
 
+    func testElapsedAgeDoesNotRoundUpToTheNextHour() {
+        let store = makeStore()
+        store.snapshots["devin"] = snapshot(refreshedAt: now.addingTimeInterval(-3599))
+        XCTAssertEqual(store.stalenessHint(for: "devin")?.tooltip, "Last updated 59m ago")
+    }
+
     func testSnapshotExactlyAtThresholdIsStale() {
         // Pins the `>=` boundary: exactly `stalenessThreshold` old must already count as stale.
         let store = makeStore()
