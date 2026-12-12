@@ -230,10 +230,8 @@ struct WidgetData: Hashable {
             }
             return MetricFormatter.number(displayedValue, kind: kind, style: .tray, currencyCode: currencyCode)
         }
-        if let first = selectedValues.first {
-            if let traySuffix, first.kind == .count {
-                return "\(MetricFormatter.number(first.number, kind: .count, style: .tray)) \(traySuffix)"
-            }
+        if var first = selectedValues.first {
+            if let traySuffix, first.kind == .count { first.label = traySuffix }
             return MetricFormatter.string(for: first, style: .tray)
         }
         if let valueTextOverride { return valueTextOverride }

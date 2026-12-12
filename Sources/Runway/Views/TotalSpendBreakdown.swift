@@ -60,7 +60,7 @@ struct TotalSpendBreakdown: View {
         .frame(height: Self.barHeight)
         .clipShape(Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(chartAccessibilityLabel)
     }
 
     private var ring: some View {
@@ -79,7 +79,7 @@ struct TotalSpendBreakdown: View {
         }
         .frame(width: Self.ringDiameter, height: Self.ringDiameter)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(chartAccessibilityLabel)
     }
 
     private struct RingArc: Identifiable, Equatable {
@@ -98,15 +98,17 @@ struct TotalSpendBreakdown: View {
         }
     }
 
-    private var accessibilityLabel: String {
+    var chartAccessibilityLabel: String {
+        let count = projection.groups.count
+        let providers = count == 1 ? "1 provider" : "\(count) providers"
         let total = MetricFormatter.totalSpend(projection.centerValue, metric: projection.metric, style: .full)
         switch projection.metric {
         case .cost:
-            return "Total cost \(total) across \(projection.groups.count) providers"
+            return "Total cost \(total) across \(providers)"
         case .tokens:
-            return "Total tokens \(total) across \(projection.groups.count) providers"
+            return "Total tokens \(total) across \(providers)"
         case .costPerMtok:
-            return "Blended cost per megatoken \(total) across \(projection.groups.count) providers"
+            return "Blended cost per megatoken \(total) across \(providers)"
         }
     }
 

@@ -43,6 +43,17 @@ final class UsageTrendTests: XCTestCase {
         XCTAssertEqual(points[0].valueLabel, "0 tokens")
     }
 
+    func testSingleTokenTrendReadout() {
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendUsageTrend(
+            DailyUsageSeries(daily: [DailyUsageEntry(date: "2026-06-21", totalTokens: 1, costUSD: nil)]),
+            to: &lines, now: date(2026, 6, 21), note: "n"
+        )
+        guard case .chart(_, let points, _) = lines.first else { return XCTFail("expected a chart line") }
+        XCTAssertEqual(points.last?.valueLabel, "1 token")
+        XCTAssertEqual(MetricChartPoint(value: 1, label: "Jun 21").readout, "1 token")
+    }
+
     func testTrendZeroFillsGapsBetweenActiveDays() {
         // Usage on 6/19 and 6/21 but none on 6/20: the gap stays in place as a zero bar rather than
         // collapsing the two active days into neighbors.

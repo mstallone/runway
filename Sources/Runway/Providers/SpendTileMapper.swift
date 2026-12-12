@@ -105,7 +105,7 @@ enum SpendTileMapper {
                 value: tokens,
                 // The app's localized "Jun 21" month/day, not a hardcoded "6/21".
                 label: Formatters.monthDayLabel(day),
-                valueLabel: MetricFormatter.number(tokens, kind: .count, style: .row) + " tokens"
+                valueLabel: MetricFormatter.compactTokens(tokens)
             )
         }
     }

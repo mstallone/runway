@@ -32,7 +32,7 @@ runway codex --force   # refresh through the shared provider engine, cache, prin
 - `↑` / `↓` or `j` / `k` (plus `PgUp` / `PgDn`, `Home` / `End`, `g` / `G`): select a card and scroll the viewport
 - `Ctrl-D` / `Ctrl-U` or `]` / `[`: scroll half a page through the dashboard with selection following the viewport (or line-by-line within a tall expanded card, or scroll the Inspect drawer when its content overflows)
 - `Enter` or `Space`: expand or collapse the selected card's On Demand metrics
-- `i`: toggle the bottom Inspect drawer (pace projections, estimated run-out, complementary reset time, per-model spend bars, reset-credit expiries)
+- `i`: toggle the bottom Inspect drawer (pace projections, estimated run-out, complementary reset time, per-model spend bars with counts like `1 token` or `2 tokens`, reset-credit expiries)
 - `e`: expand or collapse all cards
 - `m`: toggle **Left** / **Used** display mode (view-only; does not modify app settings)
 - `t`: toggle **Countdown** / **Exact Time** reset format (view-only; does not modify app settings)
