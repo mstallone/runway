@@ -20,7 +20,7 @@ final class CodexResetClaimTests: XCTestCase {
              "expires_at": "\(RunwayISO8601.string(from: expiry.addingTimeInterval(999_999)))"},
             {"id": "RateLimitResetCredit_target", "status": "\(status)",
              "expires_at": "\(RunwayISO8601.string(from: expiry))"}
-        ], "available_count": 2}
+        ], "available_count": \(status == "available" ? 2 : 1)}
         """.utf8)
     }
 
@@ -108,38 +108,38 @@ final class CodexResetClaimTests: XCTestCase {
     func testCreditMatchingByExpiry() throws {
         let body = try XCTUnwrap(ProviderParse.jsonObject(Self.listBody()))
         XCTAssertEqual(
-            CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry),
+            try CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry),
             "RateLimitResetCredit_target"
         )
         // Sub-second truncation is tolerated; a different credit's expiry is not.
         XCTAssertEqual(
-            CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry.addingTimeInterval(0.5)),
+            try CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry.addingTimeInterval(0.5)),
             "RateLimitResetCredit_target"
         )
-        XCTAssertNil(CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry.addingTimeInterval(3600)))
+        XCTAssertNil(try CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry.addingTimeInterval(3600)))
     }
 
-    func testExactExpiryWinsAndAmbiguousFallbackDoesNotMatch() {
+    func testExactExpiryWinsAndAmbiguousFallbackDoesNotMatch() throws {
         let time = Self.expiry.timeIntervalSince1970
         let nearby: [[String: Any]] = [
             ["id": "earlier", "expires_at": time - 0.25],
             ["id": "later", "expires_at": time + 0.25]
         ]
-        XCTAssertNil(CodexResetClaimService.creditID(in: ["credits": nearby], expiringAt: Self.expiry))
+        XCTAssertThrowsError(try CodexResetClaimService.creditID(in: ["credits": nearby], expiringAt: Self.expiry))
         let credits = nearby + [["id": "exact", "expires_at": time]]
-        XCTAssertEqual(CodexResetClaimService.creditID(in: ["credits": credits], expiringAt: Self.expiry), "exact")
+        XCTAssertEqual(try CodexResetClaimService.creditID(in: ["credits": credits], expiringAt: Self.expiry), "exact")
     }
 
     func testCreditMatchingSkipsNonAvailableStatusButKeepsMissingStatus() throws {
         let redeemed = try XCTUnwrap(ProviderParse.jsonObject(Self.listBody(status: "redeemed")))
-        XCTAssertNil(CodexResetClaimService.creditID(in: redeemed, expiringAt: Self.expiry))
+        XCTAssertNil(try CodexResetClaimService.creditID(in: redeemed, expiringAt: Self.expiry))
 
         // No `status` field at all counts as available — mirrors the mapper's filter.
         let noStatus = try XCTUnwrap(ProviderParse.jsonObject(Data(
             #"{"credits": [{"id": "RateLimitResetCredit_bare", "expires_at": \#(Self.expiry.timeIntervalSince1970)}]}"#.utf8
         )))
         XCTAssertEqual(
-            CodexResetClaimService.creditID(in: noStatus, expiringAt: Self.expiry),
+            try CodexResetClaimService.creditID(in: noStatus, expiringAt: Self.expiry),
             "RateLimitResetCredit_bare"
         )
     }
@@ -161,6 +161,44 @@ final class CodexResetClaimTests: XCTestCase {
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
         XCTAssertEqual(payload["credit_id"], "RateLimitResetCredit_target", "the freshly matched id, by expiry")
         XCTAssertEqual(payload["redeem_request_id"], "redeem-1", "the caller's idempotency key, verbatim")
+    }
+
+    func testUncertainCreditListsFailWithoutConsumingOrRemovingACredit() async {
+        let lists = [
+            #"{}"#,
+            #"{"credits":[{"status":null,"expires_at":1800000000}]}"#,
+            #"{"credits":[{"status":7,"expires_at":1800000000},{"id":"b","expires_at":1800000000.25}]}"#,
+            #"{"credits":[{"status":" ","expires_at":1800000000}]}"#,
+            #"{"credits":[{"status":"unknown","expires_at":1800000000}]}"#,
+            #"{"credits":[],"available_count":1}"#,
+            #"{"credits":[{"id":"a","expires_at":1800000000.25}],"available_count":2}"#,
+            #"{"credits":[{"id":"a","expires_at":1799999999.75},{"id":"b","expires_at":1800000000.25}]}"#,
+            #"{"credits":[{"id":"a","expires_at":"unknown"}]}"#,
+            #"{"credits":[{"expires_at":1800000000}]}"#,
+            #"{"credits":[{"id":"  ","expires_at":1800000000}]}"#,
+            #"{"credits":[{"id":"a","expires_at":1800000000}],"available_count":0}"#
+        ]
+        for list in lists {
+            let refreshes = RefreshCounter()
+            let (service, http) = makeService(listBody: Data(list.utf8), refreshes: refreshes)
+            let outcome = await service.claim(creditExpiringAt: Self.expiry, redeemRequestID: "redeem-1")
+            XCTAssertEqual(outcome, .failed, list)
+            XCTAssertEqual(http.requests.map(\.url), [CodexUsageClient.resetCreditsURL], list)
+            XCTAssertEqual(refreshes.count, 0, list)
+        }
+    }
+
+    func testRedeemedExactCreditDoesNotRedirectClaimToNearbyCredit() async {
+        let list = """
+        {"credits":[
+            {"status":"redeemed","expires_at":1800000000},
+            {"id":"nearby","expires_at":1800000000.25}
+        ],"available_count":1}
+        """
+        let (service, http) = makeService(listBody: Data(list.utf8))
+        let result = await service.claim(creditExpiringAt: Self.expiry, redeemRequestID: "redeem-1")
+        XCTAssertEqual(result, .noCredit)
+        XCTAssertEqual(http.requests.map(\.url), [CodexUsageClient.resetCreditsURL])
     }
 
     func testClaimWithNoMatchingCreditIsNoCreditWithoutConsuming() async {
