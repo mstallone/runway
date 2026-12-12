@@ -83,7 +83,7 @@ You can spend a reset credit from that floating card (opened either from the **R
 Safeguards, because a claim is irreversible:
 
 - Claiming is always a two-click flow behind the floating hover card. Nothing is claimed automatically.
-- Each claim targets one explicit credit (re-matched against a fresh credit list at claim time) and carries an idempotency key, so a retry after a network error can never spend a second credit.
+- Each claim targets one explicit credit (re-matched against a fresh credit list at claim time) and carries an idempotency key, so a retry after a network error can never spend a second credit. Runway prefers an exact expiry match. If none exists, only a single available credit within one second qualifies.
 - If the credit was used elsewhere meanwhile (CLI or web), the card says it is no longer available and refreshes. If your usage does not need a reset, Codex refuses without spending the credit and the card says so. After a claim resets usage, the remaining Use buttons disable ("Nothing to reset right now") until the card is reopened.
 
 When Weekly is Always Visible and exhausted, the dashboard replaces its bar with **Usage Exhausted** and its reset time (matching your Reset Times setting, with the complementary format on hover), and temporarily hides the other Always Visible bars until a refresh reports available usage. On Demand rows and saved settings are preserved; independent model pools affect only their own session bar. See [Dashboard](../dashboard.md) for details.

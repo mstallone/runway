@@ -119,6 +119,17 @@ final class CodexResetClaimTests: XCTestCase {
         XCTAssertNil(CodexResetClaimService.creditID(in: body, expiringAt: Self.expiry.addingTimeInterval(3600)))
     }
 
+    func testExactExpiryWinsAndAmbiguousFallbackDoesNotMatch() {
+        let time = Self.expiry.timeIntervalSince1970
+        let nearby: [[String: Any]] = [
+            ["id": "earlier", "expires_at": time - 0.25],
+            ["id": "later", "expires_at": time + 0.25]
+        ]
+        XCTAssertNil(CodexResetClaimService.creditID(in: ["credits": nearby], expiringAt: Self.expiry))
+        let credits = nearby + [["id": "exact", "expires_at": time]]
+        XCTAssertEqual(CodexResetClaimService.creditID(in: ["credits": credits], expiringAt: Self.expiry), "exact")
+    }
+
     func testCreditMatchingSkipsNonAvailableStatusButKeepsMissingStatus() throws {
         let redeemed = try XCTUnwrap(ProviderParse.jsonObject(Self.listBody(status: "redeemed")))
         XCTAssertNil(CodexResetClaimService.creditID(in: redeemed, expiringAt: Self.expiry))
