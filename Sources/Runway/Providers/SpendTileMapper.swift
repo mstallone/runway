@@ -19,54 +19,38 @@ enum SpendTileMapper {
         modelUsage: ModelUsageSeries? = nil,
         modelSourceNote: String? = nil
     ) {
-        let today = dayKey(from: now)
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now).map(dayKey(from:))
-
-        if let entry = usage.daily.first(where: { dayKey(fromUsageDate: $0.date) == today }), hasUsage(entry) {
-            lines.append(dayUsageLine(label: "Today", entry: entry, estimated: estimated,
-                                      unknownModels: sortedModels(unknownModelsByDay[today]),
-                                      modelBreakdown: modelBreakdown(
-                                        modelUsage,
-                                        days: [today],
-                                        totalTokens: entry.totalTokens,
-                                        totalCostUSD: entry.costUSD,
-                                        sourceNote: modelSourceNote
-                                      )))
-        }
-        if let entry = usage.daily.first(where: { dayKey(fromUsageDate: $0.date) == yesterday }), hasUsage(entry) {
-            lines.append(dayUsageLine(label: "Yesterday", entry: entry, estimated: estimated,
-                                      unknownModels: sortedModels(yesterday.flatMap { unknownModelsByDay[$0] }),
-                                      modelBreakdown: modelBreakdown(
-                                        modelUsage,
-                                        days: Set([yesterday].compactMap { $0 }),
-                                        totalTokens: entry.totalTokens,
-                                        totalCostUSD: entry.costUSD,
-                                        sourceNote: modelSourceNote
-                                      )))
+        let daily = usage.daily.compactMap { entry -> DailyUsageEntry? in
+            guard let day = dayKey(fromUsageDate: entry.date) else { return nil }
+            return DailyUsageEntry(date: day, totalTokens: entry.totalTokens, costUSD: entry.costUSD)
         }
 
-        let totalTokens = usage.daily.reduce(0) { $0 + $1.totalTokens }
-        let costSamples = usage.daily.compactMap(\.costUSD)
-        let totalCost = costSamples.isEmpty ? nil : costSamples.reduce(0, +)
-        if totalTokens > 0 || (totalCost ?? 0) > 0 {
-            let allUnknown = unknownModelsByDay.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-            lines.append(.values(label: "Last 30 Days",
-                                 values: spendValues(tokens: totalTokens, costUSD: totalCost, estimated: estimated),
-                                 unknownModels: sortedModels(allUnknown),
-                                 modelBreakdown: modelBreakdown(
-                                    modelUsage,
-                                    days: Set(usage.daily.compactMap { dayKey(fromUsageDate: $0.date) }),
-                                    totalTokens: totalTokens,
-                                    totalCostUSD: totalCost,
-                                    sourceNote: modelSourceNote
-                                 )))
-        }
-    }
+        func appendPeriod(_ label: String, days: Set<String>) {
+            let rows = daily.filter { days.contains($0.date) }
+            let tokens = rows.reduce(0) { $0 + $1.totalTokens }
+            let costs = rows.compactMap(\.costUSD)
+            let cost = costs.isEmpty ? nil : costs.reduce(0, +)
+            guard tokens > 0 || (cost ?? 0) > 0 else { return }
 
-    /// A period with any real usage: tokens used, dollars priced, or both. A zero-token, zero-cost day
-    /// is idle and gets no tile (→ "No data"), not a fabricated `$0.00 · 0 tokens`.
-    private static func hasUsage(_ entry: DailyUsageEntry) -> Bool {
-        entry.totalTokens > 0 || (entry.costUSD ?? 0) > 0
+            var unknown: Set<String> = []
+            for (day, models) in unknownModelsByDay where days.contains(day) {
+                unknown.formUnion(models)
+            }
+            lines.append(.values(
+                label: label,
+                values: spendValues(tokens: tokens, costUSD: cost, estimated: estimated),
+                unknownModels: unknown.sorted(),
+                modelBreakdown: modelBreakdown(
+                    modelUsage, days: Set(rows.map(\.date)), totalTokens: tokens,
+                    totalCostUSD: cost, sourceNote: modelSourceNote
+                )
+            ))
+        }
+
+        appendPeriod("Today", days: [dayKey(from: now)])
+        if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now) {
+            appendPeriod("Yesterday", days: [dayKey(from: yesterday)])
+        }
+        appendPeriod("Last 30 Days", days: UsageHistoryWindow.dayKeys(through: now))
     }
 
     /// Append the Usage Trend chart line: one bar per calendar day over the window, value = tokens used
@@ -168,27 +152,11 @@ enum SpendTileMapper {
         return nil
     }
 
-    private static func dayUsageLine(
-        label: String,
-        entry: DailyUsageEntry,
-        estimated: Bool,
-        unknownModels: [String],
-        modelBreakdown: ModelUsageBreakdown?
-    ) -> MetricLine {
-        .values(label: label, values: spendValues(tokens: entry.totalTokens, costUSD: entry.costUSD, estimated: estimated),
-                unknownModels: unknownModels, modelBreakdown: modelBreakdown)
-    }
-
-    /// Stable, de-duplicated display order for a period's unknown-model names (the set is unordered).
-    private static func sortedModels(_ models: Set<String>?) -> [String] {
-        (models ?? []).sorted()
-    }
-
     /// One period's spend as raw values: the estimated dollars followed by the measured token count,
     /// rendered combined as "$4.08 · 1.2M tokens". The token value carries the "tokens" unit (the same
     /// way Codex credits carry "credits"), so the three spend tiles read consistently.
     ///
-    /// Only called for a period with real usage (see `hasUsage`). Some token-only callers may not provide
+    /// Only called for a period with real usage. Some token-only callers may not provide
     /// a dollar value. `estimated` flags locally calculated dollars with the ⓘ; token counts are always
     /// measured, never flagged.
     private static func spendValues(tokens: Int, costUSD: Double?, estimated: Bool) -> [MetricValue] {

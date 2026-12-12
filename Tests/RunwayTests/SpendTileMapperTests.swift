@@ -75,6 +75,46 @@ final class SpendTileMapperTests: XCTestCase {
                         MetricValue(number: 450, kind: .count, label: "tokens")])
     }
 
+    func testDailyTilesCombineRowsForTheSameCalendarDay() {
+        let usage = DailyUsageSeries(daily: [
+            DailyUsageEntry(date: "20260626", totalTokens: 3, costUSD: 1),
+            DailyUsageEntry(date: "2026-06-26", totalTokens: 4, costUSD: 2),
+            DailyUsageEntry(date: "2026-06-25", totalTokens: 0, costUSD: nil),
+            DailyUsageEntry(date: "20260625", totalTokens: 5, costUSD: nil)
+        ])
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendTokenUsage(usage, to: &lines, now: day(2026, 6, 26))
+        XCTAssertEqual(values(lines, "Today")?.map(\.number), [3, 7])
+        XCTAssertEqual(values(lines, "Yesterday")?.map(\.number), [5])
+        XCTAssertEqual(values(lines, "Last 30 Days")?.map(\.number), [3, 12])
+    }
+
+    func testWindowIncludesOldestDayAndExcludesPastAndFutureRows() {
+        let usage = DailyUsageSeries(daily: [
+            DailyUsageEntry(date: "2026-05-26", totalTokens: 8, costUSD: 4),
+            DailyUsageEntry(date: "2026-05-27", totalTokens: 2, costUSD: 1),
+            DailyUsageEntry(date: "2026-06-27", totalTokens: 6, costUSD: 3)
+        ])
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendTokenUsage(
+            usage, to: &lines, now: day(2026, 6, 26),
+            unknownModelsByDay: ["2026-05-26": ["old"], "2026-06-20": ["recent"], "2026-06-27": ["future"]]
+        )
+        guard case .values(_, let values, _, _, let unknown, _) = line(lines, "Last 30 Days") else {
+            return XCTFail("Expected usage from the oldest day in the window")
+        }
+        XCTAssertEqual(values.map(\.number), [1, 2])
+        XCTAssertEqual(unknown, ["recent"])
+    }
+
+    func testOnlyOutOfWindowActivityLeavesAllSpendTilesEmpty() {
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendTokenUsage(
+            series([("2026-05-26", 8), ("2026-06-27", 6)]), to: &lines, now: day(2026, 6, 26)
+        )
+        XCTAssertTrue(lines.isEmpty)
+    }
+
     func testReportedZeroDayLeavesAllTilesUnbacked() {
         // The only reported day is an explicit zero-token Yesterday: Today is absent, Yesterday is idle,
         // and the 30-day total is zero, so nothing is appended.
