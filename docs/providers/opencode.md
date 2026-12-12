@@ -10,7 +10,7 @@ Tracks your OpenCode-hosted usage: the **Go** subscription and the **Zen** pay-a
 | Weekly | Go usage this week, as a percent (resets Monday UTC) |
 | Monthly | Go usage this billing cycle, as a percent |
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go and Zen) |
-| Usage Trend | A day-by-day chart of tokens over the last month |
+| Usage Trend | Daily tokens for today and the previous 30 days. Idle windows show **No data**. |
 
 When you have the Go subscription, Runway shows "Go" in the provider's header.
 
