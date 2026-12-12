@@ -336,6 +336,13 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(Formatters.compactDuration(3599), "1h") // Countdown rounds up.
     }
 
+    func testClaimOnlyReducesTheCountOnceAcrossRefresh() {
+        XCTAssertEqual(RateLimitResetsDetail.remainingCount(reported: 2, beforeLastClaim: nil), 2)
+        XCTAssertEqual(RateLimitResetsDetail.remainingCount(reported: 2, beforeLastClaim: 2), 1)
+        XCTAssertEqual(RateLimitResetsDetail.remainingCount(reported: 1, beforeLastClaim: 2), 1)
+        XCTAssertEqual(RateLimitResetsDetail.remainingCount(reported: 0, beforeLastClaim: 2), 0)
+    }
+
     func testResetsPopoverContentResolvesEmptyCountOnlyAndTimeline() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -351,10 +358,14 @@ final class ResetDisplayTests: XCTestCase {
 
         // Expiries present -> the timeline.
         let expiries = [now.addingTimeInterval(4 * 24 * 3600)]
-        guard case .timeline(let entries) = RateLimitResetsDetail.content(count: 1, expiries: expiries, now: now) else {
-            return XCTFail("expected timeline")
-        }
-        XCTAssertEqual(entries.count, 1)
+        let entries = RateLimitResetsDetail.entries(from: expiries, now: now)
+        XCTAssertEqual(RateLimitResetsDetail.content(count: 1, expiries: expiries, now: now),
+                       .timeline(entries, unknownCount: 0))
+        XCTAssertEqual(RateLimitResetsDetail.content(count: 2, expiries: expiries, now: now),
+                       .timeline(entries, unknownCount: 1))
+        XCTAssertEqual(RateLimitResetsDetail.content(count: 0, expiries: expiries, now: now), .empty)
+        XCTAssertEqual(RateLimitResetsDetail.content(count: 1, expiries: expiries + expiries, now: now),
+                       .unknownExpiries(count: 1))
     }
 
     func testDeadlineLabelSharesFormatAcrossPrefixesAndModes() {
