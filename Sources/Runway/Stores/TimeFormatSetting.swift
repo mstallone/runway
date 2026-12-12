@@ -34,6 +34,11 @@ enum TimeFormatSetting: String, Hashable, Sendable, CaseIterable, UserDefaultsBa
         return date.formatted(style)
     }
 
+    func dateAndTime(_ date: Date, base: Locale = .current) -> String {
+        let locale = self == .auto ? base : Self.formatStyle(for: self, base: base).locale
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+    }
+
     private static func formatStyle(for setting: TimeFormatSetting, base: Locale) -> Date.FormatStyle {
         let key = StyleKey(setting: setting, locale: base)
         return styleCache.withLock { cache in
