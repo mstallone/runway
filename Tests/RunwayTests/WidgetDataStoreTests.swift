@@ -705,7 +705,7 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertTrue(data.hasData)
         XCTAssertFalse(data.isBounded)
         XCTAssertEqual(data.unboundedDetail, "1 available")
-        XCTAssertEqual(data.menuBarValue, "1 resets")
+        XCTAssertEqual(data.menuBarValue, "1 reset")
     }
 
     func testZeroRateLimitResetsStillFlagsResetPopoverForEmptyState() async {
@@ -745,6 +745,7 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertTrue(data.expiriesAt.isEmpty)
         XCTAssertNil(data.expirySeverity())          // no dot at zero
         XCTAssertEqual(data.unboundedDetail, "0 available")
+        XCTAssertEqual(data.menuBarValue, "0 resets")
     }
 
     func testBoundedDollarAndCountTrayValuesHonorMeterStyleWithoutPercentConversion() async {

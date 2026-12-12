@@ -61,7 +61,14 @@ enum MetricFormatter {
     static func string(for value: MetricValue, style: Style) -> String {
         let text = number(value.number, kind: value.kind, style: style, currencyCode: value.currencyCode)
         guard let label = value.label, !label.isEmpty else { return text }
+        if value.kind == .count, text == "1", ["credits", "tokens", "resets"].contains(label) {
+            return "1 \(label.dropLast())"
+        }
         return "\(text) \(label)"
+    }
+
+    static func compactTokens(_ count: Double) -> String {
+        string(for: MetricValue(number: count, kind: .count, label: "tokens"), style: .row)
     }
 
     /// Dollars per million tokens for legends and tooltips — dollar formatting plus a fixed `/MTok`

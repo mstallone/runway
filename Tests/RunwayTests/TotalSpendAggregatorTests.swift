@@ -33,6 +33,19 @@ final class TotalSpendAggregatorTests: XCTestCase {
         return .values(label: label, values: values)
     }
 
+    @MainActor
+    func testBreakdownAnnouncesProviderCount() {
+        let snapshots = [
+            "claude": snapshot(claude, lines: [spendLine("Today", dollars: 2)]),
+            "cursor": snapshot(cursor, lines: [spendLine("Today", dollars: 3)])
+        ]
+        for providers in [[claude], [claude, cursor]] {
+            let total = TotalSpendAggregator.total(for: .today, providers: providers, snapshots: snapshots)
+            let chart = TotalSpendBreakdown(projection: total.projection(for: .cost))
+            XCTAssertTrue(chart.chartAccessibilityLabel.hasSuffix(providers.count == 1 ? "1 provider" : "2 providers"))
+        }
+    }
+
     func testSumsDollarsAndTokensAcrossProviders() {
         let snapshots = [
             "claude": snapshot(claude, lines: [spendLine("Today", dollars: 2.50, tokens: 100_000, estimated: true)]),

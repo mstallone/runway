@@ -98,7 +98,7 @@ enum TerminalDashboardProjection {
                     formattedValue = entry.totalTokens > 0 ? "\(costStr) · \(tokStr)" : costStr
                 } else {
                     share = min(max(Double(entry.totalTokens) / denominator, 0), 1)
-                    formattedValue = "\(MetricFormatter.number(Double(entry.totalTokens), kind: .count, style: .row)) tokens"
+                    formattedValue = MetricFormatter.compactTokens(Double(entry.totalTokens))
                 }
                 return TerminalModelSpendRow(model: entry.model, valueText: formattedValue, share: share)
             }
