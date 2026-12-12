@@ -124,6 +124,18 @@ final class UsageTrendTests: XCTestCase {
         XCTAssertTrue(allZero.isEmpty, "a fully idle window has no trend to draw")
     }
 
+    func testTrendIgnoresActivityOutsideAnIdleWindow() {
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendUsageTrend(
+            DailyUsageSeries(daily: [
+                DailyUsageEntry(date: "2026-05-21", totalTokens: 100, costUSD: nil),
+                DailyUsageEntry(date: "2026-06-22", totalTokens: 200, costUSD: nil)
+            ]),
+            to: &lines, now: date(2026, 6, 21), note: "n"
+        )
+        XCTAssertTrue(lines.isEmpty)
+    }
+
     func testChartLineCodableRoundTrips() throws {
         let line = MetricLine.chart(
             label: "Usage Trend",
