@@ -49,43 +49,53 @@ private struct HoverCardModifier<UpdateKey: Equatable, CardContent: View>: ViewM
         let updateKey: UpdateKey
     }
 
-    @ViewBuilder
     func body(content view: Content) -> some View {
-        if disabled || !isEnabled {
-            view
-                .onAppear { HoverCardPresenter.shared.dismiss(id: id) }
-                .onDisappear { HoverCardPresenter.shared.dismiss(id: id) }
-        } else {
-            // Mount the invisible AppKit anchor only while hovered or open so idle dashboard rows
-            // carry zero extra `NSViewRepresentable` views during scroll and layout passes.
-            let needsAnchor = state.overInline || state.isPresented
-            let syncToken = SyncToken(
+        // Keep one structural view tree regardless of `isEnabled` / `disabled` so toggling hover
+        // eligibility inside an animated transaction (such as expanding a card with an expiring
+        // reset dot) never destroys and recreates `view` mid-spring. Short-circuit `@Observable`
+        // state reads behind `active` so inactive rows never subscribe to hover state churn.
+        let active = !disabled && isEnabled
+        let shouldPresent = active && state.isPresented
+        // Mount the invisible AppKit anchor only while active and hovered/open so idle dashboard
+        // rows (and off-screen share-card renders where `disabled == true`) carry zero extra
+        // `NSViewRepresentable` views.
+        let needsAnchor = active && (state.overInline || state.isPresented)
+        let syncToken: SyncToken? = active
+            ? SyncToken(
                 presentationID: state.presentationID,
                 treatment: treatment,
                 updateKey: updateKey
             )
-            view
-                .background {
-                    if needsAnchor {
-                        TooltipAnchorView(anchor: anchor, onAttach: syncIfPresented)
-                    }
+            : nil
+        view
+            .background {
+                if needsAnchor {
+                    TooltipAnchorView(anchor: anchor, onAttach: syncIfPresented)
                 }
-                .onChange(of: state.isPresented) { _, presented in
-                    if presented {
-                        presentCurrent()
-                    } else {
-                        HoverCardPresenter.shared.dismiss(id: id)
-                    }
-                }
-                // Only push live content updates into the open floating card when the card's actual
-                // inputs or surface treatment change — never on unrelated parent hover/tick re-renders.
-                .onChange(of: syncToken) { _, _ in
-                    syncIfPresented()
-                }
-                .onDisappear {
+            }
+            .onChange(of: active) { _, isActive in
+                if !isActive {
+                    state.dismiss()
                     HoverCardPresenter.shared.dismiss(id: id)
                 }
-        }
+            }
+            .onChange(of: shouldPresent) { _, presented in
+                if presented {
+                    presentCurrent()
+                } else {
+                    HoverCardPresenter.shared.dismiss(id: id)
+                }
+            }
+            // Only push live content updates into the open floating card when the card's actual
+            // inputs or surface treatment change — never on unrelated parent hover/tick re-renders.
+            .onChange(of: syncToken) { _, token in
+                if token != nil {
+                    syncIfPresented()
+                }
+            }
+            .onDisappear {
+                HoverCardPresenter.shared.dismiss(id: id)
+            }
     }
 
     private func syncIfPresented() {

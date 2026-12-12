@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Runway
 
@@ -63,6 +65,90 @@ final class ProviderSectionHeaderTests: XCTestCase {
         XCTAssertNil(ProviderSectionHeader.hiddenResetExpirySeverity(isExpanded: true, soonestExpiry: withinTwoDays, now: now))
         XCTAssertNil(ProviderSectionHeader.hiddenResetExpirySeverity(isExpanded: nil, soonestExpiry: withinTwoDays, now: now))
         XCTAssertNil(ProviderSectionHeader.hiddenResetExpirySeverity(isExpanded: false, soonestExpiry: nil, now: now))
+    }
+
+    func testResetExpiryDotSlotSeverityStaysStableAcrossExpandAndCollapse() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let beyondWeek = now.addingTimeInterval(WidgetData.expiryWarningWindow + 60)
+        let withinWeek = now.addingTimeInterval(WidgetData.expiryWarningWindow - 60)
+        let withinTwoDays = now.addingTimeInterval(WidgetData.expiryCriticalWindow - 60)
+
+        // Keeping the dot slot severity constant across `isExpanded` false <-> true keeps the
+        // trailing `Plan ›` HStack width identical during expand/collapse animations.
+        XCTAssertEqual(
+            ProviderSectionHeader.resetExpiryDotSlotSeverity(isExpanded: false, soonestExpiry: withinWeek, now: now),
+            .warning
+        )
+        XCTAssertEqual(
+            ProviderSectionHeader.resetExpiryDotSlotSeverity(isExpanded: true, soonestExpiry: withinWeek, now: now),
+            .warning
+        )
+        XCTAssertEqual(
+            ProviderSectionHeader.resetExpiryDotSlotSeverity(isExpanded: true, soonestExpiry: withinTwoDays, now: now),
+            .critical
+        )
+        // Non-expandable headers and non-urgent expiries reserve no dot slot.
+        XCTAssertNil(ProviderSectionHeader.resetExpiryDotSlotSeverity(isExpanded: nil, soonestExpiry: withinTwoDays, now: now))
+        XCTAssertNil(ProviderSectionHeader.resetExpiryDotSlotSeverity(isExpanded: false, soonestExpiry: beyondWeek, now: now))
+        XCTAssertNil(ProviderSectionHeader.resetExpiryDotSlotSeverity(isExpanded: true, soonestExpiry: nil, now: now))
+    }
+
+    func testHoverCardPreservesChildViewIdentityWhenIsEnabledToggles() {
+        @MainActor final class MountTracker {
+            var appearCount = 0
+        }
+        struct HostView: View {
+            let isEnabled: Bool
+            let tooltipsDisabled: Bool
+            let hoverState: HoverPopoverState
+            let tracker: MountTracker
+
+            var body: some View {
+                Text("Ultra")
+                    .onAppear { tracker.appearCount += 1 }
+                    .hoverCard(state: hoverState, isEnabled: isEnabled, updateKey: 0) {
+                        Text("Popover")
+                    }
+                    .environment(\.hoverTooltipsDisabled, tooltipsDisabled)
+            }
+        }
+
+        let tracker = MountTracker()
+        let hoverState = HoverPopoverState()
+        let hosting = NSHostingView(
+            rootView: HostView(isEnabled: true, tooltipsDisabled: false, hoverState: hoverState, tracker: tracker)
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 40),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(tracker.appearCount, 1)
+
+        // Mark the hover card presented/pinned, then disable it: identity stays intact AND state dismisses cleanly.
+        hoverState.setPinned(true)
+        hoverState.inlineHover(true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Toggling `isEnabled` and `hoverTooltipsDisabled` must keep the wrapped view's structural
+        // identity intact instead of remounting it.
+        hosting.rootView = HostView(isEnabled: false, tooltipsDisabled: false, hoverState: hoverState, tracker: tracker)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(hoverState.isPresented)
+        XCTAssertFalse(hoverState.isPinned)
+
+        hosting.rootView = HostView(isEnabled: true, tooltipsDisabled: true, hoverState: hoverState, tracker: tracker)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        hosting.rootView = HostView(isEnabled: true, tooltipsDisabled: false, hoverState: hoverState, tracker: tracker)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(tracker.appearCount, 1)
     }
 
     func testResolvedCardOnDemandResetCreditsOnlyInspectsOnDemandRowsWithData() {

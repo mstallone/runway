@@ -129,15 +129,28 @@ struct ProviderSectionHeader: View {
         return severity == .normal ? nil : severity
     }
 
+    /// Urgency severity for the dot's layout slot, independent of `isExpanded`: keeping the 6pt
+    /// slot present (faded to opacity 0 while expanded) prevents the trailing `Plan ›` cluster
+    /// from changing width and shifting horizontally during expand/collapse spring animations.
+    static func resetExpiryDotSlotSeverity(
+        isExpanded: Bool?,
+        soonestExpiry: Date?,
+        now: Date = Date()
+    ) -> WidgetData.MeterSeverity? {
+        guard isExpanded != nil else { return nil }
+        return hiddenResetExpirySeverity(isExpanded: false, soonestExpiry: soonestExpiry, now: now)
+    }
+
     var body: some View {
-        // Subscribe to the 30s dashboard clock only while this collapsed header hides an On Demand
-        // reset expiry, so crossing the 7d / 48h threshold updates live without waking static cards.
+        // Subscribe to the 30s dashboard clock whenever this expandable header carries an On Demand
+        // reset expiry so crossing the 7d / 48h threshold updates live without waking static cards.
         let soonestExpiry = onDemandResetCredits?.soonestExpiry
-        let _ = (isExpanded == false && soonestExpiry != nil) ? clock?.halfMinute : nil
-        let expirySeverity = Self.hiddenResetExpirySeverity(
+        let _ = (isExpanded != nil && soonestExpiry != nil) ? clock?.halfMinute : nil
+        let dotSlotSeverity = Self.resetExpiryDotSlotSeverity(
             isExpanded: isExpanded,
             soonestExpiry: soonestExpiry
         )
+        let expirySeverity = isExpanded == false ? dotSlotSeverity : nil
         let hasResetHoverPopover = expirySeverity != nil && onDemandResetCredits != nil
         // One baseline-aligned row. The words (name, stale tag, plan) share the name's text baseline;
         // the glyphs (provider mark, spinner, notice) have no baseline of their own, so each is
@@ -189,14 +202,17 @@ struct ProviderSectionHeader: View {
             // Trailing cluster (`• Plan ›`): hovering this compact block when an expiring reset dot
             // is showing opens the same RateLimitResetsDetail timeline popover as the row itself.
             HStack(alignment: .firstTextBaseline, spacing: Self.itemSpacing) {
-                // Expiring On Demand reset indicator sits just left of the plan title so every card's
-                // plan label stays aligned on the same trailing column (and never jumps on expand).
-                if let severity = expirySeverity {
+                // Expiring On Demand reset indicator sits just left of the plan title. Reserve its
+                // 6pt slot while expanded (at opacity 0) so expanding/collapsing never resizes the
+                // trailing cluster or slides the plan name and chevron horizontally.
+                if let dotSeverity = dotSlotSeverity {
                     Circle()
-                        .fill(Theme.meterFill(severity))
+                        .fill(Theme.meterFill(dotSeverity))
                         .frame(width: 6, height: 6)
                         .centeredOnHeaderCapHeight()
-                        .accessibilityLabel(WidgetData.expiryStatusAccessibilityLabel(severity))
+                        .opacity(expirySeverity != nil ? 1 : 0)
+                        .accessibilityHidden(expirySeverity == nil)
+                        .accessibilityLabel(WidgetData.expiryStatusAccessibilityLabel(dotSeverity))
                 }
                 // The plan always sits at the trailing edge, so every card's is found in one place
                 // whatever the name's length.
