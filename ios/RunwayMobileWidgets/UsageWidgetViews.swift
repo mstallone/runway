@@ -228,11 +228,12 @@ private struct SmallUsageView: View {
         switch mode {
         case .cost:
             guard usage.today?.cost != nil, let tokens = usage.today?.tokens, tokens > 0 else { return nil }
-            return "\(UsageFormat.tokens(Double(tokens))) tokens"
+            return UsageFormat.count(Double(tokens), label: "tokens")
         case .tokens:
             guard let today = usage.today else { return nil }
-            guard let cost = today.cost else { return "tokens" }
-            return "tokens · \(UsageFormat.dollars(cost))"
+            let unit = today.tokens == 1 ? "token" : "tokens"
+            guard let cost = today.cost else { return unit }
+            return "\(unit) · \(UsageFormat.dollars(cost))"
         }
     }
 }
