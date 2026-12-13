@@ -3,6 +3,15 @@ import Runway
 @testable import RunwayCLI
 
 final class DashboardRendererTests: XCTestCase {
+    func testSingleTokenPeakUsesANumericChartAxis() {
+        let points = [
+            TerminalChartPoint(label: "Mon", value: 0, valueLabel: "0 tokens"),
+            TerminalChartPoint(label: "Tue", value: 1, valueLabel: "1 token")
+        ]
+        let lines = TerminalPalette(mode: .none).renderBarChart(points: points, width: 40)
+        XCTAssertTrue(lines[0].hasPrefix("   1 │"), lines[0])
+    }
+
     func testColorModeDetectionRespectsNoColorDumbTermAndTrueColor() {
         XCTAssertEqual(
             ColorMode.detect(environment: ["COLORTERM": "truecolor", "TERM": "xterm-256color"], noColorFlag: false, isTTY: true),

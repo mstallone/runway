@@ -267,12 +267,21 @@ enum UsageFormat {
         }
     }
 
+    static func count(_ number: Double, label: String?) -> String {
+        let text = tokens(number)
+        guard let label, !label.isEmpty else { return text }
+        if (label == "tokens" || label == "credits"), text == tokens(1) {
+            return "\(text) \(label.dropLast())"
+        }
+        return "\(text) \(label)"
+    }
+
     static func value(_ value: MetricValueWire) -> String {
         switch value.kind {
         // "~" marks spend imputed locally by the Mac rather than measured or billed.
         case .dollars: return (value.estimated ? "~" : "") + currency(value.number, code: value.currencyCode)
         case .percent: return String(format: "%.0f%%", value.number)
-        case .count: return tokens(value.number) + (value.label.map { " \($0)" } ?? "")
+        case .count: return count(value.number, label: value.label)
         }
     }
 

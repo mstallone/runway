@@ -7,6 +7,8 @@ The dashboard shows:
 - **Across Your Macs**: Today, Yesterday, and Last 30 Days spend and token tiles plus a usage trend, summed per day from every device's history (the same additive model the Mac uses).
 - **One section per Mac**: that device's live snapshot, one collapsed row per provider showing the account name, its plan, and the percent of the weekly quota still left (blank for providers with no weekly meter). Expanding a row shows its metrics (quota meters with reset countdowns, spend tiles, status badges, charts), warnings, and refresh errors. The record's age sits in the section header. A Mac whose Keychain login is waiting to be connected shows the same muted key glyph the Mac uses, since only that Mac can load it.
 
+Token and credit labels use the singular when the displayed count is one.
+
 Data refreshes on launch, on returning to the foreground, and with pull-to-refresh. Liveness is bounded by the Macs' five-minute publish cadence.
 
 ## Widgets
