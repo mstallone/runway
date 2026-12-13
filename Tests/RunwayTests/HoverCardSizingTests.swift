@@ -5,6 +5,19 @@ import XCTest
 
 @MainActor
 final class HoverCardSizingTests: XCTestCase {
+    func testPartialTimelineKeepsItsFooterWhileClaimedCreditDisappears() {
+        let claimed = Date()
+        let remaining = claimed.addingTimeInterval(3600)
+        let key = RateLimitResetsDetail.Entry.Key(date: claimed, ordinal: 0)
+        func height(count: Int) -> CGFloat {
+            let card = RateLimitResetsDetail(count: count, expiries: [remaining])
+            let content = RateLimitResetsDetail.content(count: count, expiries: [remaining])
+            let rows = VStack { card.creditRows(content, claimingKey: key) }
+            return NSHostingView(rootView: rows.frame(width: 236)).fittingSize.height
+        }
+        XCTAssertGreaterThan(height(count: 2), height(count: 1))
+    }
+
     func testPinnedResetCardCanShrinkAndGrowWithoutLockingPanelHeight() throws {
         let window = NSWindow(
             contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 120),
