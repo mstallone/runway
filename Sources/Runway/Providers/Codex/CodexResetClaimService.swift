@@ -309,14 +309,17 @@ final class CodexResetClaimService {
     static func creditID(in body: [String: Any], expiringAt expiry: Date) throws -> String? {
         guard let credits = body["credits"] as? [[String: Any]] else { throw CodexUsageError.invalidResponse }
         var available = 0
-        var exactUnavailable = false
+        var nearbyUnavailable: [Date] = []
         var nearby: [(date: Date, id: String)] = []
         for credit in credits {
             switch (credit["status"] ?? "available") as? String {
             case "available":
                 available += 1
             case "redeemed", "redeeming", "consumed", "expired":
-                if CodexUsageMapper.parseExpiry(credit["expires_at"]) == expiry { exactUnavailable = true }
+                if let date = CodexUsageMapper.parseExpiry(credit["expires_at"]),
+                   abs(date.timeIntervalSince(expiry)) < 1 {
+                    nearbyUnavailable.append(date)
+                }
                 continue
             default:
                 throw CodexUsageError.invalidResponse
@@ -336,8 +339,9 @@ final class CodexResetClaimService {
         if let exact = nearby.first(where: { $0.date == expiry }) { return exact.id }
         // A partial list cannot establish either absence or a unique approximate match.
         guard count == available else { throw CodexUsageError.invalidResponse }
-        if exactUnavailable { return nil }
-        guard nearby.count <= 1 else { throw CodexUsageError.invalidResponse }
+        if nearby.isEmpty || nearbyUnavailable.contains(expiry) { return nil }
+        // Cached expiries lose fractional seconds. An unavailable credit can match that same second.
+        guard nearby.count == 1, nearbyUnavailable.isEmpty else { throw CodexUsageError.invalidResponse }
         return nearby.first?.id
     }
 

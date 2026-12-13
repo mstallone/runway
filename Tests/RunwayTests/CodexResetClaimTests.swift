@@ -173,6 +173,8 @@ final class CodexResetClaimTests: XCTestCase {
             #"{"credits":[],"available_count":1}"#,
             #"{"credits":[{"id":"a","expires_at":1800000000.25}],"available_count":2}"#,
             #"{"credits":[{"id":"a","expires_at":1799999999.75},{"id":"b","expires_at":1800000000.25}]}"#,
+            // A cached whole-second expiry could refer to the redeemed credit.
+            #"{"credits":[{"status":"redeemed","expires_at":1800000000.25},{"id":"b","expires_at":1800000000.75}]}"#,
             #"{"credits":[{"id":"a","expires_at":"unknown"}]}"#,
             #"{"credits":[{"expires_at":1800000000}]}"#,
             #"{"credits":[{"id":"  ","expires_at":1800000000}]}"#,
