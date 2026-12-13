@@ -106,11 +106,11 @@ struct DashboardView: View {
                     .foregroundStyle(.secondary)
             } else {
                 // A day can have measured tokens with no priced cost — never claim "$0.00" then.
-                Text(cost.map(UsageFormat.dollars) ?? "\(UsageFormat.tokens(Double(tokens))) tokens")
+                Text(cost.map(UsageFormat.dollars) ?? UsageFormat.count(Double(tokens), label: "tokens"))
                     .font(.headline)
                     .monospacedDigit()
                 if cost != nil, tokens > 0 {
-                    Text("\(UsageFormat.tokens(Double(tokens))) tokens")
+                    Text(UsageFormat.count(Double(tokens), label: "tokens"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
