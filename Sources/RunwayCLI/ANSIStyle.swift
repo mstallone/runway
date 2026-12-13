@@ -273,7 +273,7 @@ struct TerminalPalette: Sendable {
 
     private func compactAxisLabel(_ label: String) -> String {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        for suffix in [" tokens", " credits", " requests"] {
+        for suffix in [" token", " tokens", " credits", " requests"] {
             if trimmed.lowercased().hasSuffix(suffix) {
                 return String(trimmed.dropLast(suffix.count))
             }
