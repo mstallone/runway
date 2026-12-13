@@ -5,6 +5,16 @@ import XCTest
 /// End-to-end wire contract tests: encodes real macOS `DeviceSnapshotDocument` payloads and decodes
 /// them through the real iOS `SyncWire` types so Mac schema additions can never silently break iOS.
 final class IOSSyncWireContractTests: XCTestCase {
+    func testCountLabelsFollowTheDisplayedNumber() {
+        func count(_ number: Double, _ label: String) -> String {
+            UsageFormat.value(MetricValueWire(number: number, kind: .count, label: label, estimated: false))
+        }
+        XCTAssertEqual(count(1, "tokens"), "1 token")
+        XCTAssertEqual(count(1.001, "credits"), "1 credit")
+        XCTAssertEqual(count(2, "tokens"), "2 tokens")
+        XCTAssertEqual(count(1, "USD"), "1 USD")
+    }
+
     func testMacSnapshotWithNonUSDCurrencyAndLineTitlesDecodesOnIOS() throws {
         let now = Date(timeIntervalSince1970: 1_780_000_000)
         let claude = ProviderSnapshot(
