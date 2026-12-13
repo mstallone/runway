@@ -188,6 +188,8 @@ final class HoverCardPresenter {
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.animationBehavior = .none
+        // The presenter sets the frame. Keep fittingSize without changing window limits during layout.
+        host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
     }
 
