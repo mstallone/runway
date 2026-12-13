@@ -84,12 +84,6 @@ struct RateLimitResetsDetail: View {
     var body: some View {
         let visible = visibleExpiries
         let resolvedContent = Self.content(count: remainingCount, expiries: visible)
-        let visibleKeys: Set<Entry.Key> = {
-            if case .timeline(let entries, _) = resolvedContent {
-                return Set(entries.map(\.key))
-            }
-            return []
-        }()
         VStack(alignment: .leading, spacing: HoverDetailMetrics.sectionSpacing) {
             HoverDetailHeader(title: "Rate Limit Resets") {
                 Text("\(remainingCount) available")
@@ -104,27 +98,7 @@ struct RateLimitResetsDetail: View {
                 bannerView(banner)
                     .transition(.scaleOrInstant(scale: 0.95, anchor: .top))
             }
-            // The claim's forced refresh can remove the in-flight credit from `expiries` a beat before
-            // the outcome resolves; keep the "Resetting…" row alive across that gap so the spinner
-            // hands off to the banner instead of blinking out.
-            if let claimingKey, !visibleKeys.contains(claimingKey) {
-                claimingRow().transition(.opacity)
-                if case .timeline(let entries, _) = resolvedContent {
-                    timeline(entries)
-                }
-            } else {
-                switch resolvedContent {
-                case .timeline(let entries, let unknownCount):
-                    timeline(entries)
-                    if unknownCount > 0 {
-                        Text("Expiry unknown for \(unknownCount) more")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                case .unknownExpiries(let count): unknownExpiriesState(count)
-                case .empty: emptyState
-                }
-            }
+            creditRows(resolvedContent, claimingKey: claimingKey)
         }
         .padding(.horizontal, HoverDetailMetrics.horizontalPadding)
         .padding(.vertical, HoverDetailMetrics.verticalPadding)
@@ -140,6 +114,27 @@ struct RateLimitResetsDetail: View {
                     cancelConfirm()
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    func creditRows(_ resolvedContent: Content, claimingKey: Entry.Key?) -> some View {
+        switch resolvedContent {
+        case .timeline(let entries, let unknownCount):
+            // Refresh can remove the claimed credit before the result banner replaces the spinner.
+            if let claimingKey, !entries.contains(where: { $0.key == claimingKey }) {
+                claimingRow().transition(.opacity)
+            }
+            timeline(entries)
+            if unknownCount > 0 {
+                Text("Expiry unknown for \(unknownCount) more")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case _ where claimingKey != nil:
+            claimingRow().transition(.opacity)
+        case .unknownExpiries(let count): unknownExpiriesState(count)
+        case .empty: emptyState
         }
     }
 
