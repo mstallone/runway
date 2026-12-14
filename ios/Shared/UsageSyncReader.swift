@@ -2,11 +2,9 @@ import CloudKit
 import Foundation
 import os
 
-/// One synced device as this app displays it: the live snapshot is required (it is what the phone
-/// exists to show); history rides along for the combined totals.
+/// One synced device with a readable snapshot. Combined usage includes histories independently.
 struct DeviceUsage: Identifiable {
     var snapshot: SnapshotDocument
-    var history: HistoryDocument?
 
     var id: String { snapshot.deviceID }
 }
@@ -22,6 +20,11 @@ struct CombinedUsage {
         var id: String { date }
     }
 
+    static let empty = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
+
+    /// The local day used to build the window, even when Today has no usage.
+    private(set) var dayKey: String?
+    fileprivate var histories: [HistoryDocument] = []
     var today: Day?
     var yesterday: Day?
     var last30Cost: Double?
@@ -29,6 +32,11 @@ struct CombinedUsage {
     var trend: [Day]
     /// Models some Mac couldn't price inside the window — their spend is missing from the totals.
     var unknownModels: [String] = []
+
+    mutating func reanchor(to now: Date) {
+        guard let dayKey, dayKey != UsageSyncReader.dayKeyFormatter().string(from: now) else { return }
+        self = UsageSyncReader.combine(histories, now: now)
+    }
 
     /// Whether anything in the window deserves the combined section: usage, cost, or a warning.
     var hasData: Bool {
@@ -60,7 +68,7 @@ struct UsageSyncReader: Sendable {
     struct FetchResult {
         var payloads: [Payload] = []
         var devices: [DeviceUsage] = []
-        var combined = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
+        var combined = CombinedUsage.empty
         var unreadableNotice: String?
         /// How many history payloads specifically were skipped. `combined` is built from
         /// histories alone, so only these make its totals undercount — an unreadable snapshot
@@ -68,7 +76,7 @@ struct UsageSyncReader: Sendable {
         var unreadableHistories = 0
         /// How many history payloads decoded — evidence a Mac has synced even when no snapshot
         /// decoded (`devices` requires a readable snapshot, so it can be empty regardless).
-        var historyCount = 0
+        var historyCount: Int { combined.histories.count }
     }
 
     private let log: Logger
@@ -163,7 +171,7 @@ struct UsageSyncReader: Sendable {
             if let history { histories.append(history) } else { unreadableHistories += 1 }
             if let snapshot = decodePayload(SnapshotDocument.self, data: record.snapshot, name: record.name, key: "snapshot", decoder: decoder),
                SyncWire.snapshotSchemas.contains(snapshot.schema) {
-                loaded.append(DeviceUsage(snapshot: snapshot, history: history))
+                loaded.append(DeviceUsage(snapshot: snapshot))
             } else {
                 unreadableSnapshots += 1
             }
@@ -176,8 +184,7 @@ struct UsageSyncReader: Sendable {
             devices: loaded.sorted { $0.snapshot.updatedAt > $1.snapshot.updatedAt },
             combined: Self.combine(histories, now: now),
             unreadableNotice: notice,
-            unreadableHistories: unreadableHistories,
-            historyCount: histories.count
+            unreadableHistories: unreadableHistories
         )
     }
 
@@ -242,7 +249,7 @@ struct UsageSyncReader: Sendable {
     }
 
     /// Day-sums every device's series inside the Mac's 30-day window (today + 30 previous days).
-    private static func combine(_ histories: [HistoryDocument], now: Date) -> CombinedUsage {
+    fileprivate static func combine(_ histories: [HistoryDocument], now: Date) -> CombinedUsage {
         let calendar = wireCalendar
         let formatter = dayKeyFormatter()
         let todayKey = formatter.string(from: now)
@@ -285,6 +292,8 @@ struct UsageSyncReader: Sendable {
             CombinedUsage.Day(date: key, tokens: tokens[key] ?? 0, cost: sawCost.contains(key) ? cost[key] : nil)
         }
         return CombinedUsage(
+            dayKey: todayKey,
+            histories: histories,
             today: day(todayKey),
             yesterday: day(yesterdayKey),
             last30Cost: sawCost.isEmpty ? nil : cost.values.reduce(0, +),

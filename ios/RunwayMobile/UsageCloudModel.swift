@@ -10,7 +10,7 @@ import os
 @Observable
 final class UsageCloudModel {
     private(set) var devices: [DeviceUsage] = []
-    private(set) var combined = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
+    private(set) var combined = CombinedUsage.empty
     private var isLoading = false
     private(set) var lastError: String?
     private(set) var cachedAt: Date?
@@ -45,18 +45,21 @@ final class UsageCloudModel {
         cachedAt = nil
         hasDashboard = false
         devices = []
-        combined = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
+        combined = .empty
     }
 
     private func display(_ result: UsageSyncReader.FetchResult, cachedAt: Date? = nil) {
         devices = result.devices
         combined = result.combined
+        combined.reanchor(to: Date())
         lastError = result.unreadableNotice
         self.cachedAt = cachedAt
         hasDashboard = true
     }
 
     func refresh() async {
+        // A foreground refresh can arrive while yesterday’s iCloud request is still running.
+        combined.reanchor(to: Date())
         guard !isLoading else { return }
         isLoading = true
         let startGeneration = generation
