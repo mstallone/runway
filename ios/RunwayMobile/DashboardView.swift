@@ -210,7 +210,7 @@ private struct ProviderCard: View {
                 // The headline number while the card is collapsed. Providers without a weekly meter
                 // leave the trailing edge empty rather than showing a different window's number.
                 if let weekly = provider.weeklyRemainingPercent {
-                    Text(String(format: "%.0f%%", weekly))
+                    Text(weekly)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()

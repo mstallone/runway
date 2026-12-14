@@ -89,15 +89,15 @@ extension ProviderSnapshotWire {
     /// fallback. Providers with two weekly windows (Codex's Spark, Antigravity's Claude pool) list
     /// the primary one first, so the first match wins; providers with no weekly meter (Cursor,
     /// Copilot) show nothing rather than borrowing another window's number.
-    var weeklyRemainingPercent: Double? {
+    var weeklyRemainingPercent: String? {
         weeklyPercent { label, _ in label.localizedCaseInsensitiveContains("weekly") }
             ?? weeklyPercent { _, periodMs in periodMs.map { (6...8).contains($0 / 86_400_000) } ?? false }
     }
 
-    private func weeklyPercent(where matches: (String, Int?) -> Bool) -> Double? {
+    private func weeklyPercent(where matches: (String, Int?) -> Bool) -> String? {
         for case .progress(let label, let used, let limit, _, _, let periodMs) in lines
         where limit > 0 && matches(label, periodMs) {
-            return min(max(limit - used, 0) / limit * 100, 100)
+            return UsageFormat.percent(limit - used, limit: limit)
         }
         return nil
     }
@@ -276,11 +276,19 @@ enum UsageFormat {
         return "\(text) \(label)"
     }
 
+    static func percent(_ amount: Double, limit: Double = 100) -> String {
+        guard limit > 0 else { return "0%" }
+        // Preserve exact half percentages like 14.5 when the wire already uses a 100-point scale.
+        let value = limit == 100 ? amount : amount / limit * 100
+        guard value.isFinite else { return "0%" }
+        return "\(Int(min(max(value, 0), 100).rounded()))%"
+    }
+
     static func value(_ value: MetricValueWire) -> String {
         switch value.kind {
         // "~" marks spend imputed locally by the Mac rather than measured or billed.
         case .dollars: return (value.estimated ? "~" : "") + currency(value.number, code: value.currencyCode)
-        case .percent: return String(format: "%.0f%%", value.number)
+        case .percent: return percent(value.number)
         case .count: return count(value.number, label: value.label)
         }
     }
@@ -293,7 +301,7 @@ enum UsageFormat {
 
     static func remaining(_ remaining: Double, limit: Double, format: ProgressFormatWire) -> String {
         switch format.kind {
-        case .percent: return String(format: "%.0f%% left", limit > 0 ? remaining / limit * 100 : 0)
+        case .percent: return percent(remaining, limit: limit) + " left"
         case .dollars:
             return "\(currency(remaining, code: format.currencyCode)) of \(currency(limit, code: format.currencyCode)) left"
         case .count:

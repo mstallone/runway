@@ -5,6 +5,23 @@ import XCTest
 /// End-to-end wire contract tests: encodes real macOS `DeviceSnapshotDocument` payloads and decodes
 /// them through the real iOS `SyncWire` types so Mac schema additions can never silently break iOS.
 final class IOSSyncWireContractTests: XCTestCase {
+    func testPercentagesMatchMacRoundingAndBounds() {
+        let format = ProgressFormatWire(kind: .percent)
+        for remaining in [14.5, 28.5, 57.5, -1, 105] {
+            let expected = MetricFormatter.number(remaining, kind: .percent, style: .row)
+            let provider = ProviderSnapshotWire(
+                providerID: "codex", displayName: "Codex", refreshedAt: Date(),
+                lines: [.progress(label: "Weekly", used: 100 - remaining, limit: 100,
+                                  format: format, resetsAt: nil, periodDurationMs: nil)]
+            )
+            XCTAssertEqual(provider.weeklyRemainingPercent, expected)
+            XCTAssertEqual(UsageFormat.remaining(remaining, limit: 100, format: format), expected + " left")
+            XCTAssertEqual(UsageFormat.value(.init(number: remaining, kind: .percent, estimated: false)), expected)
+        }
+        XCTAssertEqual(UsageFormat.remaining(1, limit: 4, format: format), "25% left")
+        XCTAssertEqual(UsageFormat.remaining(1, limit: 0, format: format), "0% left")
+    }
+
     func testCountLabelsFollowTheDisplayedNumber() {
         func count(_ number: Double, _ label: String) -> String {
             UsageFormat.value(MetricValueWire(number: number, kind: .count, label: label, estimated: false))
