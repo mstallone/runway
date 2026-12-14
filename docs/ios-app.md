@@ -9,7 +9,11 @@ The dashboard shows:
 
 Token and credit labels use the singular when the displayed count is one.
 
-Data refreshes on launch, on returning to the foreground, and with pull-to-refresh. Liveness is bounded by the Macs' five-minute publish cadence.
+The app opens directly to the dashboard and refreshes in the background. Before the first sync, dashes stand in for unknown totals. On later launches, Runway shows the last synced dashboard and its age while checking for updates. It recalculates Today and Yesterday using the current date.
+
+The app keeps the last sync in a protected local cache excluded from backups. It only restores data for the same identifiable iCloud account and clears the cache on sign-out, an account change, or an empty sync.
+
+Data also refreshes on returning to the foreground and with pull-to-refresh. Liveness is bounded by the Macs' five-minute publish cadence.
 
 ## Widgets
 

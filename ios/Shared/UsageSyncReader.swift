@@ -42,8 +42,12 @@ struct CombinedUsage {
 /// single-writer-per-record invariant is preserved.
 struct UsageSyncReader: Sendable {
     static let zoneName = "UsageHistory"
-    static let historyKey = "history"
-    static let snapshotKey = "snapshot"
+    /// Only the two usage fields are needed to rebuild the dashboard offline.
+    struct Payload: Codable, Sendable {
+        let name: String
+        let history: Data?
+        let snapshot: Data?
+    }
 
     #if DEBUG
     static let containerID = "iCloud.com.mattstallone.runway.dev"
@@ -54,6 +58,7 @@ struct UsageSyncReader: Sendable {
     /// Everything one full fetch yields. `unreadableNotice` is non-nil when any payload had to be
     /// skipped — a newer schema must say "update", never silently drop a device.
     struct FetchResult {
+        var payloads: [Payload] = []
         var devices: [DeviceUsage] = []
         var combined = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
         var unreadableNotice: String?
@@ -70,6 +75,13 @@ struct UsageSyncReader: Sendable {
 
     init(logCategory: String = "sync") {
         log = Logger(subsystem: "com.mattstallone.runway.mobile", category: logCategory)
+    }
+
+    /// The iCloud account's local identity token, archived for comparison and storage. Nil when
+    /// the system can't identify the account — callers treat that as "unverifiable: don't cache".
+    static func currentAccountToken() -> Data? {
+        guard let token = FileManager.default.ubiquityIdentityToken else { return nil }
+        return try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
     }
 
     func accountStatus() async throws -> CKAccountStatus {
@@ -100,14 +112,16 @@ struct UsageSyncReader: Sendable {
         }
     }
 
-    private func fetchAllRecords(in database: CKDatabase) async throws -> [CKRecord] {
+    private func fetchAllRecords(in database: CKDatabase) async throws -> [Payload] {
         let zoneID = CKRecordZone.ID(zoneName: Self.zoneName, ownerName: CKCurrentUserDefaultName)
-        var records: [CKRecord] = []
+        var records: [Payload] = []
         var token: CKServerChangeToken?
         while true {
             let changes = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
             for (_, result) in changes.modificationResultsByID {
-                records.append(try result.get().record)
+                let record = try result.get().record
+                records.append(Payload(name: record.recordID.recordName, history: record["history"] as? Data,
+                                       snapshot: record["snapshot"] as? Data))
             }
             token = changes.changeToken
             if !changes.moreComing { break }
@@ -117,15 +131,15 @@ struct UsageSyncReader: Sendable {
 
     /// Decodes one payload field, logging the concrete failure (record + error) so wire drift is
     /// diagnosable locally while the UI keeps its friendly aggregate notice.
-    private func decodePayload<T: Decodable>(_ type: T.Type, record: CKRecord, key: String, decoder: JSONDecoder) -> T? {
-        guard let data = record[key] as? Data else {
-            log.warning("record \(record.recordID.recordName, privacy: .public) has no \(key, privacy: .public) payload")
+    private func decodePayload<T: Decodable>(_ type: T.Type, data: Data?, name: String, key: String, decoder: JSONDecoder) -> T? {
+        guard let data else {
+            log.warning("record \(name, privacy: .public) has no \(key, privacy: .public) payload")
             return nil
         }
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
-            log.warning("record \(record.recordID.recordName, privacy: .public) \(key, privacy: .public) payload undecodable: \(String(describing: error), privacy: .public)")
+            log.warning("record \(name, privacy: .public) \(key, privacy: .public) payload undecodable: \(String(describing: error), privacy: .public)")
             return nil
         }
     }
@@ -133,7 +147,7 @@ struct UsageSyncReader: Sendable {
     /// Rebuilds display state and attaches a user-facing notice when any payload was unreadable.
     /// A skipped payload is never silent: a newer schema on one Mac must say "update", not quietly
     /// drop that device (or undercount "Across Your Macs" when only its history payload is newer).
-    private func apply(_ records: [CKRecord], now: Date) -> FetchResult {
+    func apply(_ records: [Payload], now: Date) -> FetchResult {
         let decoder = SyncWire.decoder()
         var loaded: [DeviceUsage] = []
         var histories: [HistoryDocument] = []
@@ -147,7 +161,7 @@ struct UsageSyncReader: Sendable {
             // separately: only missing histories undercount the combined totals.
             let history = validatedHistory(from: record, decoder: decoder)
             if let history { histories.append(history) } else { unreadableHistories += 1 }
-            if let snapshot = decodePayload(SnapshotDocument.self, record: record, key: Self.snapshotKey, decoder: decoder),
+            if let snapshot = decodePayload(SnapshotDocument.self, data: record.snapshot, name: record.name, key: "snapshot", decoder: decoder),
                SyncWire.snapshotSchemas.contains(snapshot.schema) {
                 loaded.append(DeviceUsage(snapshot: snapshot, history: history))
             } else {
@@ -158,6 +172,7 @@ struct UsageSyncReader: Sendable {
         let notice = unreadable == 0 ? nil :
             "Some synced usage couldn’t be read (\(unreadable) newer or invalid \(unreadable == 1 ? "entry" : "entries")). Update Runway on your Macs and iPhone."
         return FetchResult(
+            payloads: records,
             devices: loaded.sorted { $0.snapshot.updatedAt > $1.snapshot.updatedAt },
             combined: Self.combine(histories, now: now),
             unreadableNotice: notice,
@@ -170,12 +185,12 @@ struct UsageSyncReader: Sendable {
     /// `UsageHistoryDocument.validate()` for the fields this app consumes: duplicate days,
     /// negative or non-finite values, and malformed day keys count as unreadable rather than
     /// feeding `combine` confident wrong totals.
-    private func validatedHistory(from record: CKRecord, decoder: JSONDecoder) -> HistoryDocument? {
-        guard let decoded = decodePayload(HistoryDocument.self, record: record, key: Self.historyKey, decoder: decoder),
+    private func validatedHistory(from record: Payload, decoder: JSONDecoder) -> HistoryDocument? {
+        guard let decoded = decodePayload(HistoryDocument.self, data: record.history, name: record.name, key: "history", decoder: decoder),
               SyncWire.historySchemas.contains(decoded.schema)
         else { return nil }
         guard Self.isValid(decoded) else {
-            log.warning("record \(record.recordID.recordName, privacy: .public) history payload semantically invalid")
+            log.warning("record \(record.name, privacy: .public) history payload semantically invalid")
             return nil
         }
         return decoded

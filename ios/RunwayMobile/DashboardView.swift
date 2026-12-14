@@ -4,6 +4,8 @@ import SwiftUI
 struct DashboardView: View {
     var model: UsageCloudModel
 
+    private var awaitingFirstSync: Bool { !model.hasDashboard && model.lastError == nil }
+
     var body: some View {
         NavigationStack {
             List {
@@ -14,7 +16,7 @@ struct DashboardView: View {
                     }
                 }
 
-                if model.devices.isEmpty, !model.combined.hasData, model.lastError == nil, model.lastRefreshAt != nil {
+                if model.devices.isEmpty, !model.combined.hasData, model.lastError == nil, model.hasDashboard {
                     Section {
                         ContentUnavailableView(
                             "Waiting for Your Macs",
@@ -27,22 +29,22 @@ struct DashboardView: View {
                 // Combined totals stand on the history payloads alone — they must show even when
                 // no snapshot decoded (and hide when no history did, instead of hollow tiles).
                 // An all-unpriced window has an empty trend but still needs its warning shown.
-                if model.combined.hasData {
+                if model.combined.hasData || awaitingFirstSync {
                     combinedSection
                 }
 
                 ForEach(model.devices) { device in
                     deviceSection(device)
                 }
+                if let date = model.cachedAt {
+                    Text("Last synced \(date, format: .relative(presentation: .named))")
+                        .listRowBackground(Color.clear)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("Runway")
             .refreshable { await model.refresh() }
-            .overlay(alignment: .bottom) {
-                if model.isLoading, model.devices.isEmpty {
-                    ProgressView()
-                        .padding()
-                }
-            }
         }
     }
 
@@ -101,7 +103,7 @@ struct DashboardView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if empty {
-                Text("No data")
+                Text(awaitingFirstSync ? "—" : "No data")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {

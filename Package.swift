@@ -54,8 +54,6 @@ let package = Package(
         .target(
             name: "RunwayIOSSyncWire",
             path: "ios/Shared",
-            exclude: ["UsageSyncReader.swift"],
-            sources: ["SyncWire.swift"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
