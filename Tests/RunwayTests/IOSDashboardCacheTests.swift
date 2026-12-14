@@ -32,6 +32,19 @@ final class IOSDashboardCacheTests: XCTestCase {
         XCTAssertNil(result.unreadableNotice)
     }
 
+    func testOpenDashboardRollsForwardWithoutAnotherFetch() throws {
+        let formatter = UsageSyncReader.dayKeyFormatter()
+        let day = try XCTUnwrap(formatter.date(from: "2026-12-12"))
+        var usage = UsageSyncReader().apply([payload], now: day).combined
+        XCTAssertEqual(usage.today?.tokens, 42)
+        usage.reanchor(to: try XCTUnwrap(formatter.date(from: "2026-12-13")))
+        XCTAssertNil(usage.today)
+        XCTAssertEqual(usage.yesterday?.tokens, 42)
+        usage.reanchor(to: try XCTUnwrap(formatter.date(from: "2027-01-12")))
+        XCTAssertNil(usage.yesterday)
+        XCTAssertFalse(usage.hasData)
+    }
+
     func testUnknownOrChangedAccountAndEmptySyncDiscardPriorDashboard() async {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

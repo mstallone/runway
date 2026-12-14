@@ -9,7 +9,7 @@ The dashboard shows:
 
 Percentages stay between 0% and 100% and round half points up, matching the Mac. Token and credit labels use the singular when the displayed count is one.
 
-The app opens directly to the dashboard and refreshes in the background. Before the first sync, dashes stand in for unknown totals. On later launches, Runway shows the last synced dashboard and its age while checking for updates. It recalculates Today and Yesterday using the current date.
+The app opens directly to the dashboard and refreshes in the background. Before the first sync, dashes stand in for unknown totals. On later launches, Runway shows the last synced dashboard and its age while checking for updates. If the local date changes while the app is in the background, it recalculates Today, Yesterday, and Last 30 Days from the synced history already in memory before waiting for iCloud.
 
 The app keeps the last sync in a protected local cache excluded from backups. It only restores data for the same identifiable iCloud account and clears the cache on sign-out, an account change, or an empty sync.
 
