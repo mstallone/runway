@@ -100,7 +100,7 @@ enum WidgetUsageCache {
         guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
         do {
             let envelope = try SyncWire.decoder().decode(Envelope.self, from: data)
-            guard envelope.accountToken == currentAccountToken() else {
+            guard envelope.accountToken == UsageSyncReader.currentAccountToken() else {
                 log.info("cached widget usage is for a different iCloud account; discarding")
                 clear()
                 return nil
@@ -114,13 +114,6 @@ enum WidgetUsageCache {
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: key)
-    }
-
-    /// The iCloud account's local identity token, archived for comparison and storage. Nil when
-    /// the system can't identify the account — callers treat that as "unverifiable: don't cache".
-    static func currentAccountToken() -> Data? {
-        guard let token = FileManager.default.ubiquityIdentityToken else { return nil }
-        return try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
     }
 }
 
@@ -253,7 +246,7 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
         // the fetch is suspended, and results fetched under the old account must be neither
         // rendered nor cached under the new one — the widget's version of the app's generation
         // guard. (A nil token can't detect a switch; those fetches display but never cache.)
-        let accountToken = WidgetUsageCache.currentAccountToken()
+        let accountToken = UsageSyncReader.currentAccountToken()
         do {
             let status = try await reader.accountStatus()
             switch status {
@@ -277,7 +270,7 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
                 return fallbackEntry(now: now, notice: .unavailable, mode: mode)
             }
             let result = try await reader.fetchUsage(now: now)
-            guard accountToken == WidgetUsageCache.currentAccountToken() else {
+            guard accountToken == UsageSyncReader.currentAccountToken() else {
                 WidgetUsageCache.clear()
                 log.info("iCloud account changed during widget fetch; discarding results")
                 return UsageEntry(date: now, usage: nil, notice: .accountChanged, mode: mode)

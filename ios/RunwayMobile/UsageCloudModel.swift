@@ -11,9 +11,12 @@ import os
 final class UsageCloudModel {
     private(set) var devices: [DeviceUsage] = []
     private(set) var combined = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
-    private(set) var isLoading = false
+    private var isLoading = false
     private(set) var lastError: String?
-    private(set) var lastRefreshAt: Date?
+    private(set) var cachedAt: Date?
+    private(set) var hasDashboard = false
+    private let cache = DashboardCache()
+    private var accountToken: Data?
     /// Bumped when the iCloud account changes; a refresh only publishes results if its starting
     /// generation still matches, so an old account's slow fetch can't restore cleared data.
     private var generation = 0
@@ -31,15 +34,26 @@ final class UsageCloudModel {
                 // never repopulate what this clear removes.
                 self.generation += 1
                 self.clearLoadedState()
-                self.lastError = nil
+                await self.cache.clear()
                 await self.refresh()
             }
         }
     }
 
     private func clearLoadedState() {
+        lastError = nil
+        cachedAt = nil
+        hasDashboard = false
         devices = []
         combined = CombinedUsage(today: nil, yesterday: nil, last30Cost: nil, last30Tokens: 0, trend: [])
+    }
+
+    private func display(_ result: UsageSyncReader.FetchResult, cachedAt: Date? = nil) {
+        devices = result.devices
+        combined = result.combined
+        lastError = result.unreadableNotice
+        self.cachedAt = cachedAt
+        hasDashboard = true
     }
 
     func refresh() async {
@@ -62,26 +76,49 @@ final class UsageCloudModel {
     }
 
     private func performRefresh(_ startGeneration: Int) async -> Bool {
+        let account = UsageSyncReader.currentAccountToken()
+        if account != accountToken {
+            clearLoadedState()
+            accountToken = account
+        }
+
+        // The account-change notification can arrive after a fetch completes or fails.
+        func isCurrent() -> Bool {
+            guard startGeneration == generation else { return false }
+            guard account == UsageSyncReader.currentAccountToken() else {
+                generation += 1
+                clearLoadedState()
+                return false
+            }
+            return true
+        }
+
+        if !hasDashboard {
+            let cached = await cache.load(account: account)
+            guard isCurrent() else { return false }
+            if let (result, date) = cached {
+                display(result, cachedAt: date)
+            }
+        }
         do {
             let status = try await reader.accountStatus()
-            guard startGeneration == generation else { return false }
+            guard isCurrent() else { return false }
             if let message = UsageSyncReader.accountMessage(for: status) {
                 // The account is gone or unreachable: the prior account's private usage must not
                 // keep rendering beneath the notice.
                 clearLoadedState()
                 lastError = message
+                await cache.clear()
                 return true
             }
             let result = try await reader.fetchUsage()
-            guard startGeneration == generation else { return false }
-            devices = result.devices
-            combined = result.combined
-            lastError = result.unreadableNotice
-            lastRefreshAt = Date()
+            guard isCurrent() else { return false }
+            display(result)
+            await cache.save(result.payloads, account: account, fetchedAt: Date())
             return true
         } catch {
             log.error("CloudKit refresh failed: \(String(describing: error), privacy: .public)")
-            guard startGeneration == generation else { return false }
+            guard isCurrent() else { return false }
             lastError = error.localizedDescription
             return false
         }
