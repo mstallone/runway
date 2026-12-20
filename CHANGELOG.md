@@ -1,5 +1,62 @@
 # Changelog
 
+## v0.9.4
+
+### New Features
+- Add graphical CLI dashboard, interactive `--watch` TUI, and 390x CLI speedup ([#243](https://github.com/mstallone/runway/pull/243)) by @mstallone
+- Show live CLI loading state when refreshing stale or forced providers ([#245](https://github.com/mstallone/runway/pull/245)) by @mstallone
+- Open the iOS dashboard immediately from cache while iCloud refreshes ([#264](https://github.com/mstallone/runway/pull/264)) by @mstallone
+- Port upstream macOS 27 panel, Antigravity JSON CLI, Launch at Login, alert, and duration improvements ([#242](https://github.com/mstallone/runway/pull/242)) by @mstallone
+
+### Bug Fixes
+- Exclude fast-tier catalog entries from ordinary fuzzy pricing lookups and guard macOS file-protection writes in `DashboardCache` ([#267](https://github.com/mstallone/runway/pull/267)) by @mstallone
+- Recalculate iOS usage totals on return after midnight ([#266](https://github.com/mstallone/runway/pull/266)) by @mstallone
+- Match iOS usage percentages to the Mac ([#265](https://github.com/mstallone/runway/pull/265)) by @mstallone
+- Use sky blue for Codex in Total Spend ([#263](https://github.com/mstallone/runway/pull/263)) by @mstallone
+- Harden Codex reset counts, expiry matching, VoiceOver actions, and hover panel layout during refreshes ([#249](https://github.com/mstallone/runway/pull/249), [#252](https://github.com/mstallone/runway/pull/252), [#253](https://github.com/mstallone/runway/pull/253), [#254](https://github.com/mstallone/runway/pull/254), [#256](https://github.com/mstallone/runway/pull/256), [#257](https://github.com/mstallone/runway/pull/257), [#258](https://github.com/mstallone/runway/pull/258), [#261](https://github.com/mstallone/runway/pull/261), [#262](https://github.com/mstallone/runway/pull/262)) by @mstallone
+- Use singular unit labels for counts displayed as one across macOS, CLI, and iOS ([#250](https://github.com/mstallone/runway/pull/250), [#259](https://github.com/mstallone/runway/pull/259), [#260](https://github.com/mstallone/runway/pull/260)) by @mstallone
+- Aggregate daily spend within the Usage Trend calendar window and show No Data for idle windows ([#251](https://github.com/mstallone/runway/pull/251), [#255](https://github.com/mstallone/runway/pull/255)) by @mstallone
+- Round elapsed snapshot age down to completed minutes ([#248](https://github.com/mstallone/runway/pull/248)) by @mstallone
+- Honor Time Format in reset expiry reminders and align exhausted weekly reset labels with Reset Times ([#241](https://github.com/mstallone/runway/pull/241), [#247](https://github.com/mstallone/runway/pull/247)) by @mstallone
+- Fix horizontal jump animation when expanding headers with reset dots ([#246](https://github.com/mstallone/runway/pull/246)) by @mstallone
+- Fix `--watch` scroll keys and stop `AccountAssemblyCache` directory-mtime churn ([#244](https://github.com/mstallone/runway/pull/244)) by @mstallone
+
+### Chores
+- Refresh bundled LiteLLM and models.dev pricing snapshots for v0.9.4 ([#267](https://github.com/mstallone/runway/pull/267)) by @mstallone
+
+---
+
+### Changelog
+**Full Changelog**: [v0.9.3...v0.9.4](https://github.com/mstallone/runway/compare/v0.9.3...v0.9.4)
+
+- [91ded3b](https://github.com/mstallone/runway/commit/91ded3b512532edd269516629788d0fed756b516) Prepare v0.9.4 pricing snapshots, fuzzy fast-tier guard, and macOS cache test fix (#267) by @mstallone
+- [3d511f7](https://github.com/mstallone/runway/commit/3d511f7b67f94aa56b7447c97cac5f87cdb93575) Recalculate iOS usage totals on return after midnight (#266) by @mstallone
+- [cebbca3](https://github.com/mstallone/runway/commit/cebbca392efb0fe3bfcb988a59134349a50c75ec) Match iOS usage percentages to the Mac (#265) by @mstallone
+- [ae1b575](https://github.com/mstallone/runway/commit/ae1b57572d6e9363b1b5594ae68088f874a8fc22) Open the iOS dashboard immediately while iCloud refreshes (#264) by @mstallone
+- [8400b23](https://github.com/mstallone/runway/commit/8400b23e75ff2c038329edce6941dd86bb90e605) Use sky blue for Codex in Total Spend (#263) by @mstallone
+- [3951062](https://github.com/mstallone/runway/commit/39510622d510c9b2b5d2d7a169cd7d77d13d9b83) Keep the unknown expiry count visible during a reset refresh (#262) by @mstallone
+- [f972264](https://github.com/mstallone/runway/commit/f9722641d6615953a3691ae580e7e83f8e35d56f) Reject ambiguous Codex reset matches after expiry precision loss (#261) by @mstallone
+- [542f33a](https://github.com/mstallone/runway/commit/542f33a882c8cbf8ed0b76653393e17f1085a116) Use singular token and credit labels for iOS counts displayed as one (#260) by @mstallone
+- [47fac6e](https://github.com/mstallone/runway/commit/47fac6ef5edd90646251e9fd9baab315aedfb39a) Keep a one-token peak numeric on the CLI chart axis (#259) by @mstallone
+- [f731713](https://github.com/mstallone/runway/commit/f7317138800564f03b7ddcdf6220ec0645a9c377) Prevent hover panel layout loops during Codex resets (#258) by @mstallone
+- [2caab21](https://github.com/mstallone/runway/commit/2caab21ccab4faff3eac296dd37737d2136e2e23) Keep the VoiceOver reset action in sync with the Use button (#257) by @mstallone
+- [b07bfb2](https://github.com/mstallone/runway/commit/b07bfb2a00f7b55f43a2de6f71cdb57bc60e9c22) Keep Codex resets visible when a credit lookup is inconclusive (#256) by @mstallone
+- [f01bc44](https://github.com/mstallone/runway/commit/f01bc4467ad0a631eedfafa972eddd8001918004) Aggregate daily spend within the Usage Trend calendar window (#255) by @mstallone
+- [a4fdaaf](https://github.com/mstallone/runway/commit/a4fdaafd4d74bb18d2fd929dfbce8aa2651c8d5f) Keep reported reset totals when expiry dates are incomplete (#254) by @mstallone
+- [2b53128](https://github.com/mstallone/runway/commit/2b53128ea3b8d930192bbc0bd22d968ed95d0c8d) Share percentage formatting and safely read reset counts (#253) by @mstallone
+- [803d0a2](https://github.com/mstallone/runway/commit/803d0a2ba1f56975193e00f36d7415820e8b1206) Prefer exact Codex reset expiry matches (#252) by @mstallone
+- [307af2e](https://github.com/mstallone/runway/commit/307af2e530c54f45fbefc82d1350d0368806a4dc) Use singular units for counts displayed as one (#250) by @mstallone
+- [dba24a0](https://github.com/mstallone/runway/commit/dba24a06dfb1d61495eaeea9de87b36b6b4d484a) Show No Data for an idle Usage Trend window (#251) by @mstallone
+- [1879d6d](https://github.com/mstallone/runway/commit/1879d6d0f8469ae6034a314e64d86f98eb58eef0) Keep the Codex reset count when the dedicated count is out of range (#249) by @mstallone
+- [cd5cd3f](https://github.com/mstallone/runway/commit/cd5cd3f9c8f9f5a10a3f97098d808b0d40d4f42c) Round elapsed snapshot age down to completed minutes (#248) by @mstallone
+- [828db56](https://github.com/mstallone/runway/commit/828db567a9d2b61913a6d5c90e1e3e528e65a68b) Honor Time Format in reset expiry reminders (#247) by @mstallone
+- [1ef7867](https://github.com/mstallone/runway/commit/1ef78670b2881d282ca271ae30fe98c602cc5168) Fix horizontal jump animation when expanding headers with reset dots (#246) by @mstallone
+- [9a56fd7](https://github.com/mstallone/runway/commit/9a56fd76c9246b2211c0a65ff4f1da4d0c4f2873) Show live CLI loading state when refreshing stale or forced providers (#245) by @mstallone
+- [3a94a49](https://github.com/mstallone/runway/commit/3a94a49bd1e3638d7e335e829f9dd05b9a990a35) Fix --watch scroll keys and stop AccountAssemblyCache directory-mtime churn (#244) by @mstallone
+- [77146a2](https://github.com/mstallone/runway/commit/77146a21d1ae5638c6faa7e7ecc3c1cf8bf2b7e9) Add graphical CLI dashboard, interactive --watch TUI, and 390x CLI speedup (#243) by @mstallone
+- [67e2473](https://github.com/mstallone/runway/commit/67e2473421a2bac2b2d62426a21b057289dcbbff) Port upstream macOS 27 panel, Antigravity JSON CLI, Launch at Login, alert, and duration improvements (#242) by @mstallone
+- [ff2d004](https://github.com/mstallone/runway/commit/ff2d0040abde3882542bff6f9d0d651a14d43c3a) Align exhausted weekly reset label with Reset Times setting and hover card (#241) by @mstallone
+
 ## v0.9.3
 
 ### New Features
