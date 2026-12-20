@@ -34,6 +34,7 @@ struct PricingCatalog: Sendable, Equatable {
         }
         let normalizedModel = Self.normalizedKey(model)
         let modelIsBatch = model.hasSuffix(":batch")
+        let modelIsFast = Self.containsKey(model.lowercased(), key: "fast")
         var best: (key: String, rates: ModelRates)?
         for (key, rates) in entries {
             // Skip keys that cannot beat the current best before running boundary matching.
@@ -41,9 +42,10 @@ struct PricingCatalog: Sendable, Equatable {
                 if key.count < current.key.count { continue }
                 if key.count == current.key.count && key >= current.key { continue }
             }
-            // Batch prices describe a separate request mode, not a longer spelling of the model.
+            // Batch and fast-tier prices describe separate billing tiers, not longer spellings of the model.
             guard !key.hasSuffix(":batch") || modelIsBatch else { continue }
             guard Self.keyMatches(candidate: key, model: model, normalizedModel: normalizedModel) else { continue }
+            guard modelIsFast || !Self.containsKey(key.lowercased(), key: "fast") else { continue }
             best = (key, rates)
         }
         return best

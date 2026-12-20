@@ -74,6 +74,17 @@ final class ModelPricingTests: XCTestCase {
         XCTAssertEqual(pricing.resolve(model: "openrouter/anthropic/claude-opus-5:batch")?.inputPerMillion, 2.5)
     }
 
+    func testOrdinaryFuzzyLookupDoesNotSelectFastTierPrices() throws {
+        let pricing = try makePricing(primary: [
+            "cloudflare/@cf/zai-org/glm-5.2": rates(1.4, 4.4),
+            "qwen_ai_platform/glm-5.2-fast-preview": rates(2.2, 7.702),
+            "xai/grok-4-1-fast-reasoning": rates(0.2, 0.5)
+        ])
+        XCTAssertEqual(pricing.resolve(model: "glm-5.2")?.inputPerMillion, 1.4)
+        XCTAssertEqual(pricing.resolve(model: "glm-5.2")?.outputPerMillion, 4.4)
+        XCTAssertEqual(pricing.resolve(model: "grok-4-1-fast-reasoning")?.inputPerMillion, 0.2)
+    }
+
     func testPrefixedModelPrefersExactBaseOverUnrequestedVariant() throws {
         let pricing = try makePricing(primary: [
             "gpt-5.5": rates(5, 30),

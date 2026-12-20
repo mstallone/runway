@@ -41,7 +41,13 @@ actor DashboardCache {
         }
         do {
             let data = try PropertyListEncoder().encode(Entry(account: account, payloads: payloads, fetchedAt: fetchedAt))
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            #if os(iOS)
+            let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtection]
+            #else
+            // macOS 27+ rejects `.completeFileProtection` outside an iOS Data Protection container (EPERM).
+            let writeOptions: Data.WritingOptions = [.atomic]
+            #endif
+            try data.write(to: url, options: writeOptions)
         } catch {
             log.error("Cannot save dashboard cache: \(error)")
             clear()
