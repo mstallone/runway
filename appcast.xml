@@ -3,6 +3,38 @@
     <channel>
         <title>Runway</title>
         <item>
+            <title>0.9.4</title>
+            <pubDate>Sun, 20 Dec 2026 04:31:01 +0000</pubDate>
+            <sparkle:version>766</sparkle:version>
+            <sparkle:shortVersionString>0.9.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+### New Features
+- Add graphical CLI dashboard, interactive `--watch` TUI, and 390x CLI speedup ([#243](https://github.com/mstallone/runway/pull/243)) by @mstallone
+- Show live CLI loading state when refreshing stale or forced providers ([#245](https://github.com/mstallone/runway/pull/245)) by @mstallone
+- Open the iOS dashboard immediately from cache while iCloud refreshes ([#264](https://github.com/mstallone/runway/pull/264)) by @mstallone
+- Port upstream macOS 27 panel, Antigravity JSON CLI, Launch at Login, alert, and duration improvements ([#242](https://github.com/mstallone/runway/pull/242)) by @mstallone
+
+### Bug Fixes
+- Exclude fast-tier catalog entries from ordinary fuzzy pricing lookups and guard macOS file-protection writes in `DashboardCache` ([#267](https://github.com/mstallone/runway/pull/267)) by @mstallone
+- Recalculate iOS usage totals on return after midnight ([#266](https://github.com/mstallone/runway/pull/266)) by @mstallone
+- Match iOS usage percentages to the Mac ([#265](https://github.com/mstallone/runway/pull/265)) by @mstallone
+- Use sky blue for Codex in Total Spend ([#263](https://github.com/mstallone/runway/pull/263)) by @mstallone
+- Harden Codex reset counts, expiry matching, VoiceOver actions, and hover panel layout during refreshes ([#249](https://github.com/mstallone/runway/pull/249), [#252](https://github.com/mstallone/runway/pull/252), [#253](https://github.com/mstallone/runway/pull/253), [#254](https://github.com/mstallone/runway/pull/254), [#256](https://github.com/mstallone/runway/pull/256), [#257](https://github.com/mstallone/runway/pull/257), [#258](https://github.com/mstallone/runway/pull/258), [#261](https://github.com/mstallone/runway/pull/261), [#262](https://github.com/mstallone/runway/pull/262)) by @mstallone
+- Use singular unit labels for counts displayed as one across macOS, CLI, and iOS ([#250](https://github.com/mstallone/runway/pull/250), [#259](https://github.com/mstallone/runway/pull/259), [#260](https://github.com/mstallone/runway/pull/260)) by @mstallone
+- Aggregate daily spend within the Usage Trend calendar window and show No Data for idle windows ([#251](https://github.com/mstallone/runway/pull/251), [#255](https://github.com/mstallone/runway/pull/255)) by @mstallone
+- Round elapsed snapshot age down to completed minutes ([#248](https://github.com/mstallone/runway/pull/248)) by @mstallone
+- Honor Time Format in reset expiry reminders and align exhausted weekly reset labels with Reset Times ([#241](https://github.com/mstallone/runway/pull/241), [#247](https://github.com/mstallone/runway/pull/247)) by @mstallone
+- Fix horizontal jump animation when expanding headers with reset dots ([#246](https://github.com/mstallone/runway/pull/246)) by @mstallone
+- Fix `--watch` scroll keys and stop `AccountAssemblyCache` directory-mtime churn ([#244](https://github.com/mstallone/runway/pull/244)) by @mstallone
+
+### Chores
+- Refresh bundled LiteLLM and models.dev pricing snapshots for v0.9.4 ([#267](https://github.com/mstallone/runway/pull/267)) by @mstallone
+
+]]></description>
+            <enclosure url="https://github.com/mstallone/runway/releases/download/v0.9.4/Runway-0.9.4.dmg" length="26532981" type="application/octet-stream" sparkle:edSignature="ZADMfeWwpTPFKv+nPYSakQzf2+vusQoaYwkoe9kYI814RQD6wwEfudOEF0FcFJgxrnlnWJhnkErsDlWOUbreCg=="/>
+        </item>
+        <item>
             <title>0.9.3</title>
             <pubDate>Tue, 08 Dec 2026 05:23:41 +0000</pubDate>
             <sparkle:version>738</sparkle:version>
